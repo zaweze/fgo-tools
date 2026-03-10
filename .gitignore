@@ -10,6 +10,6 @@ build/
 .DS_Store  
 *.log 
 .lingma/
-/data/basic_servant.json
-/data/extra_traits.json
-/data/toplogin.json
+/data/*.json
+/data/servant_details/
+/public/images/servants/*
