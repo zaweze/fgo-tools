@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" type="image/x-icon" href="/favicon.ico">
+    <title>FGO 从者列表</title>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<h1>FGO从者列表</h1>
+
+<!-- 筛选器 -->
+<div class="filters">
+    <div class="filter-sections">
+        <!-- 一般筛选 -->
+        <div class="filter-section collapsed">
+            <h2>一般筛选</h2>
+
+            <div>
+                <div class="filter-line">
+                    <div class="filter-label">职阶:</div>
+                    <div class="filter-options" id="class-filters">
+                        <div class="filter-actions-inline">
+                            <button class="select-all-btn" data-filter-type="classes">全</button>
+                            <button class="invert-selection-btn" data-filter-type="classes">反</button>
+                            <button class="clear-selection-btn" data-filter-type="classes">清</button>
+                        </div>
+                        <!-- 职阶筛选项将通过JavaScript动态生成 -->
+                    </div>
+                </div>
+
+                <div class="filter-line">
+                    <div class="filter-label">稀有度:</div>
+                    <div class="filter-options" id="rarity-filters">
+                        <div class="filter-actions-inline">
+                            <button class="select-all-btn" data-filter-type="rarities">全</button>
+                            <button class="invert-selection-btn" data-filter-type="rarities">反</button>
+                            <button class="clear-selection-btn" data-filter-type="rarities">清</button>
+                        </div>
+                        <div class="filter-option" data-value="0">0星</div>
+                        <div class="filter-option" data-value="1">1星</div>
+                        <div class="filter-option" data-value="2">2星</div>
+                        <div class="filter-option" data-value="3">3星</div>
+                        <div class="filter-option" data-value="4">4星</div>
+                        <div class="filter-option" data-value="5">5星</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 特性筛选 -->
+        <div class="filter-section collapsed">
+            <h2>特性筛选
+                <span class="tooltip-icon">?</span>
+                <div class="filter-tooltip">
+                    筛选结果也包含只在特定阶段战斗形象或特定灵衣形象下才具有选定特性的从者，这些特殊情况会在结果中进行提示
+                </div>
+            </h2>
+
+            <div>
+                <div class="filter-line">
+                    <div class="filter-label">性别:</div>
+                    <div class="filter-options" id="gender-filters">
+                        <div class="filter-actions-inline">
+                            <button class="select-all-btn" data-filter-type="genders">全</button>
+                            <button class="invert-selection-btn" data-filter-type="genders">反</button>
+                            <button class="clear-selection-btn" data-filter-type="genders">清</button>
+                        </div>
+                        <div class="filter-option" data-value="genderMale">男性</div>
+                        <div class="filter-option" data-value="genderFemale">女性</div>
+                        <div class="filter-option" data-value="genderUnknown">其他</div>
+                    </div>
+                </div>
+
+                <div class="filter-line">
+                    <div class="filter-label">属性1:</div>
+                    <div class="filter-options" id="chaotic-alignments-filters">
+                        <div class="filter-actions-inline">
+                            <button class="select-all-btn" data-filter-type="chaoticAlignments">全</button>
+                            <button class="invert-selection-btn" data-filter-type="chaoticAlignments">反</button>
+                            <button class="clear-selection-btn" data-filter-type="chaoticAlignments">清</button>
+                        </div>
+                        <div class="filter-option" data-value="alignmentLawful">秩序</div>
+                        <div class="filter-option" data-value="alignmentChaotic">混沌</div>
+                        <div class="filter-option" data-value="alignmentNeutral">中立</div>
+                    </div>
+                </div>
+
+                <div class="filter-line">
+                    <div class="filter-label">属性2:</div>
+                    <div class="filter-options" id="other-alignments-filters">
+                        <div class="filter-actions-inline">
+                            <button class="select-all-btn" data-filter-type="otherAlignments">全</button>
+                            <button class="invert-selection-btn" data-filter-type="otherAlignments">反</button>
+                            <button class="clear-selection-btn" data-filter-type="otherAlignments">清</button>
+                        </div>
+                        <div class="filter-option" data-value="alignmentGood">善</div>
+                        <div class="filter-option" data-value="alignmentBalanced">中庸</div>
+                        <div class="filter-option" data-value="alignmentEvil">恶</div>
+                        <div class="filter-option" data-value="alignmentMadness">狂</div>
+                        <div class="filter-option" data-value="alignmentSummer">夏</div>
+                    </div>
+                </div>
+
+                <div class="filter-line">
+                    <div class="filter-label">副属性:</div>
+                    <div class="filter-options" id="attributes-filters">
+                        <div class="filter-actions-inline">
+                            <button class="select-all-btn" data-filter-type="attributes">全</button>
+                            <button class="invert-selection-btn" data-filter-type="attributes">反</button>
+                            <button class="clear-selection-btn" data-filter-type="attributes">清</button>
+                        </div>
+                        <div class="filter-option" data-value="attributeSky">天</div>
+                        <div class="filter-option" data-value="attributeEarth">地</div>
+                        <div class="filter-option" data-value="attributeHuman">人</div>
+                        <div class="filter-option" data-value="attributeStar">星</div>
+                        <div class="filter-option" data-value="attributeBeast">兽</div>
+                    </div>
+                </div>
+
+                <div class="filter-line">
+                    <div class="filter-label">其他特性:</div>
+                    <div class="filter-options" id="other-traits-filters">
+                        <div class="filter-actions-inline">
+                            <button class="select-all-btn" data-filter-type="otherTraits">全</button>
+                            <button class="invert-selection-btn" data-filter-type="otherTraits">反</button>
+                            <button class="clear-selection-btn" data-filter-type="otherTraits">清</button>
+                        </div>
+                        <!-- 其他特性筛选项将通过 JavaScript 动态生成 -->
+                    </div>
+                </div>
+
+                <div class="filter-line">
+                    <div class="filter-label">
+                        牵绊礼装特性:
+                        <span class="tooltip-icon">?</span>
+                        <div class="filter-tooltip" style="white-space: normal; max-width: 300px;">
+                            <strong>注意：</strong>该维度下如果多选，则表示需同时满足这些筛选项
+                        </div>
+                    </div>
+                    <div class="filter-options" id="bond-ce-filters">
+                        <div class="filter-actions-inline">
+                            <button class="select-all-btn" data-filter-type="bondCe">全</button>
+                            <button class="invert-selection-btn" data-filter-type="bondCe">反</button>
+                            <button class="clear-selection-btn" data-filter-type="bondCe">清</button>
+                        </div>
+                        <div class="filter-option" data-value="FSNServant">Fate/stay night 从者</div>
+                        <div class="filter-option" data-value="havingAnimalsCharacteristics">兽科从者</div>
+                        <div class="filter-option" data-value="livingHuman">活在当下的人类</div>
+                        <div class="filter-option" data-value="lawfulAndGood">秩序且善</div>
+                        <div class="filter-option" data-value="casterClass">术阶</div>
+                        <div class="filter-option" data-value="riderClass">骑阶</div>
+                        <div class="filter-option" data-value="hasCostume">持有灵衣</div>
+                        <div class="filter-option" data-value="lawfulAndFemale">秩序且女性</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 拥有状态筛选 -->
+        <div class="filter-section">
+            <h2>拥有状态筛选</h2>
+
+            <div>
+                <div class="filter-line">
+                    <div class="filter-label">是否拥有:</div>
+                    <div class="filter-options" id="owned-filters">
+                        <div class="filter-actions-inline">
+                            <button class="select-all-btn" data-filter-type="owned">全</button>
+                            <button class="invert-selection-btn" data-filter-type="owned">反</button>
+                            <button class="clear-selection-btn" data-filter-type="owned">清</button>
+                        </div>
+                        <div class="filter-option selected" data-value="owned">拥有</div>
+                        <div class="filter-option" data-value="not-owned">未拥有</div>
+                    </div>
+                </div>
+            </div>
+
+            <div>
+                <div class="filter-line">
+                    <div class="filter-label">牵绊可升级:</div>
+                    <div class="filter-options" id="friendship-upgrade-filters">
+                        <div class="filter-actions-inline">
+                            <button class="select-all-btn" data-filter-type="friendshipUpgrade">全</button>
+                            <button class="invert-selection-btn" data-filter-type="friendshipUpgrade">反</button>
+                            <button class="clear-selection-btn" data-filter-type="friendshipUpgrade">清</button>
+                        </div>
+                        <div class="filter-option" data-value="yes">是</div>
+                        <div class="filter-option" data-value="no">否</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 搜索筛选 -->
+        <div class="filter-section">
+            <div class="filter-line">
+                <div class="filter-label">搜索:</div>
+                <div class="filter-options">
+                    <input type="text" id="servant-search" placeholder="输入从者ID、序号或名称进行搜索..." style="width: 100%; padding: 3px;">
+                </div>
+            </div>
+        </div>
+
+    </div> <!-- 结束 filter-sections 容器 -->
+
+    <div class="filter-actions">
+        <button id="reset-filters" class="reset">重置筛选</button>
+        <button id="team-bond-planner-btn" class="team-bond-planner">组队牵绊规划</button>
+    </div>
+
+    <div class="filter-summary" id="filter-summary">
+        当前显示: 全部从者
+    </div>
+</div> <!-- 结束 filters 容器 -->
+
+<div id="loading">加载中...</div>
+<div id="page-info" class="page-info"></div>
+<div id="servant-list"></div>
+<div id="pagination" class="pagination"></div>
+<div id="error-message"></div>
+
+<!-- 组队牵绊规划面板 -->
+<div id="team-bond-panel" class="team-bond-panel">
+    <div class="team-bond-panel-overlay"></div>
+    <div class="team-bond-panel-content">
+        <div class="team-bond-panel-header">
+            <div class="header-left">
+                <button id="team-bond-panel-toggle" class="toggle-btn">
+                    <svg width="16" height="36" viewBox="0 0 16 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M6 2L14 18L6 34" stroke="#007bff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                </button>
+                <h2>组队牵绊规划</h2>
+            </div>
+        </div>
+        <div class="team-bond-panel-body">
+            <!-- 组队条件配置区域 -->
+            <div class="team-config">
+                <div class="config-section">
+                    <div class="config-label">通用礼装选择</div>
+                    <div class="config-options">
+                        <!-- 己方礼装 - 第一行 -->
+                        <div class="option-row">
+                            <span class="option-title">己方：</span>
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="own-lunch" checked>
+                                <span>迦勒底午餐时光 (10%)</span>
+                            </label>
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="own-bond5" checked>
+                                <span>牵绊 5% 通用加成礼装 (5%) (最多</span>
+                                <input type="number" id="own-bond5-max" min="1" max="4" value="4" style="width: 28px;">
+                                <span>张)</span>
+                            </label>
+                        </div>
+                        <!-- 助战礼装 - 第二行 -->
+                        <div class="option-row">
+                            <span class="option-title">助战：</span>
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="support-tea" checked>
+                                <span>迦勒底午茶时光 (15%)</span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="config-section">
+                    <div class="config-label">特性礼装选择（对己方和助战同时生效）</div>
+                    <div class="config-options" id="trait-ce-options">
+                        <!-- 特性礼装选项将通过 JS 动态生成 -->
+                    </div>
+                </div>
+
+                <div class="config-section">
+                    <div class="config-label">从者筛选条件</div>
+                    <div class="config-options">
+                        <div class="option-row">
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="servant-owned" checked>
+                                <span>只选择已拥有从者</span>
+                            </label>
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="servant-upgradable" checked>
+                                <span>只选择牵绊可升级从者</span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 操作按钮栏 -->
+                <div class="action-bar">
+                    <button id="btn-generate-random" class="action-btn" onclick="generateOptimizedRandomTeam()">
+                        🎲 随机生成优化队伍
+                    </button>
+                    <button id="btn-calculate-optimal" class="action-btn" onclick="calculateOptimalBond()">
+                        ⚡ 计算当前最优牵绊
+                    </button>
+                </div>
+            </div>
+
+            <!-- 组队显示区域 -->
+            <div class="team-display">
+                <div class="team-slots">
+                    <!-- 6 个从者位置 -->
+                    <div class="team-slot" data-slot="1">
+                        <div class="slot-header">
+                            <span class="slot-label">前排 1</span>
+                        </div>
+                        <div class="slot-servant">
+                            <div class="slot-placeholder">从者 1</div>
+                            <div class="slot-cost">0</div>
+                            <div class="support-badge">助战</div>
+                        </div>
+                        <div class="slot-ce">
+                            <div class="slot-placeholder">概念礼装</div>
+                            <div class="slot-cost">0</div>
+                            <div class="slot-bonus-rate">+0%</div>
+                        </div>
+                        <div class="slot-bonus">
+                            <div class="bonus-details"></div>
+                        </div>
+                    </div>
+                    <div class="team-slot" data-slot="2">
+                        <div class="slot-header">
+                            <span class="slot-label">前排 2</span>
+                        </div>
+                        <div class="slot-servant">
+                            <div class="slot-placeholder">从者 2</div>
+                            <div class="slot-cost">0</div>
+                            <div class="support-badge">助战</div>
+                        </div>
+                        <div class="slot-ce">
+                            <div class="slot-placeholder">概念礼装</div>
+                            <div class="slot-cost">0</div>
+                            <div class="slot-bonus-rate">+0%</div>
+                        </div>
+                        <div class="slot-bonus">
+                            <div class="bonus-details"></div>
+                        </div>
+                    </div>
+                    <div class="team-slot" data-slot="3">
+                        <div class="slot-header">
+                            <span class="slot-label">前排 3</span>
+                        </div>
+                        <div class="slot-servant">
+                            <div class="slot-placeholder">从者 3</div>
+                            <div class="slot-cost">0</div>
+                            <div class="support-badge">助战</div>
+                        </div>
+                        <div class="slot-ce">
+                            <div class="slot-placeholder">概念礼装</div>
+                            <div class="slot-cost">0</div>
+                            <div class="slot-bonus-rate">+0%</div>
+                        </div>
+                        <div class="slot-bonus">
+                            <div class="bonus-details"></div>
+                        </div>
+                    </div>
+                    <div class="team-slot" data-slot="4">
+                        <div class="slot-header">
+                            <span class="slot-label">后排 4</span>
+                        </div>
+                        <div class="slot-servant">
+                            <div class="slot-placeholder">从者 4</div>
+                            <div class="slot-cost">0</div>
+                            <div class="support-badge">助战</div>
+                        </div>
+                        <div class="slot-ce">
+                            <div class="slot-placeholder">概念礼装</div>
+                            <div class="slot-cost">0</div>
+                            <div class="slot-bonus-rate">+0%</div>
+                        </div>
+                        <div class="slot-bonus">
+                            <div class="bonus-details"></div>
+                        </div>
+                    </div>
+                    <div class="team-slot" data-slot="5">
+                        <div class="slot-header">
+                            <span class="slot-label">后排 5</span>
+                        </div>
+                        <div class="slot-servant">
+                            <div class="slot-placeholder">从者 5</div>
+                            <div class="slot-cost">0</div>
+                            <div class="support-badge">助战</div>
+                        </div>
+                        <div class="slot-ce">
+                            <div class="slot-placeholder">概念礼装</div>
+                            <div class="slot-cost">0</div>
+                            <div class="slot-bonus-rate">+0%</div>
+                        </div>
+                        <div class="slot-bonus">
+                            <div class="bonus-details"></div>
+                        </div>
+                    </div>
+                    <div class="team-slot" data-slot="6">
+                        <div class="slot-header">
+                            <span class="slot-label">后排 6</span>
+                        </div>
+                        <div class="slot-servant">
+                            <div class="slot-placeholder">从者 6</div>
+                            <div class="slot-cost">0</div>
+                            <div class="support-badge">助战</div>
+                        </div>
+                        <div class="slot-ce">
+                            <div class="slot-placeholder">概念礼装</div>
+                            <div class="slot-cost">0</div>
+                            <div class="slot-bonus-rate">+0%</div>
+                        </div>
+                        <div class="slot-bonus">
+                            <div class="bonus-details"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 队伍统计信息 -->
+                <div class="team-stats">
+                    <div class="stat-item">
+                        <span class="stat-label">总 Cost:</span>
+                        <span class="stat-value" id="team-total-cost">0</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-label">队伍牵绊总加成:</span>
+                        <span class="stat-value" id="team-bond-gain">0%</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script type="module" src="/app.js?v={{v}}"></script>
+<script type="module" src="/teamBondPlanner.js?v={{v}}"></script>
+</body>
+</html>

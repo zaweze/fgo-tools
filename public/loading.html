@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FGO从者列表 - 数据加载中</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #f5f5f5;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+        }
+
+        .loading-container {
+            text-align: center;
+            max-width: 600px;
+            margin: 0 auto;
+            background: white;
+            padding: 40px;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+        }
+
+        .loading-spinner {
+            width: 50px;
+            height: 50px;
+            border: 5px solid #f3f3f3;
+            border-top: 5px solid #007bff;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 20px;
+        }
+
+        @keyframes spin {
+            0% {
+                transform: rotate(0deg);
+            }
+            100% {
+                transform: rotate(360deg);
+            }
+        }
+
+        .loading-text {
+            font-size: 18px;
+            color: #333;
+            margin: 20px 0;
+        }
+
+        .loading-subtext {
+            font-size: 14px;
+            color: #666;
+            margin-top: 10px;
+        }
+
+        .loading-info {
+            margin: 20px 0;
+            font-size: 14px;
+            color: #666;
+        }
+    </style>
+</head>
+<body>
+<div class="loading-container">
+    <div class="loading-spinner"></div>
+    <div class="loading-text">正在加载最新数据...</div>
+    <div class="loading-subtext">请稍候，数据更新完成后将自动跳转</div>
+    <div class="loading-info" id="loading-info">检查更新状态</div>
+</div>
+
+<script>
+    // 检查数据更新状态
+    async function checkDataStatus() {
+        try {
+            const response = await fetch('/api/data-status');
+            const data = await response.json();
+
+            if (!data.isUpdating) {
+                // 数据更新完成，跳转到主页面
+                window.location.href = '/';
+            } else {
+                // 仍在更新中，继续检查
+                document.getElementById('loading-info').textContent = '数据更新中...';
+                setTimeout(checkDataStatus, 1000); // 每秒检查一次
+            }
+        } catch (error) {
+            console.error('检查数据状态时出错:', error);
+            document.getElementById('loading-info').textContent = '连接错误，正在重试...';
+            setTimeout(checkDataStatus, 2000); // 出错后稍后重试
+        }
+    }
+
+    // 启动检查
+    checkDataStatus();
+</script>
+</body>
+</html>

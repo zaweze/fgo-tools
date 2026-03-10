@@ -1,0 +1,139 @@
+// ==================== 共享配置常量 ====================
+
+// 队伍规模
+export const TEAM_SIZE = 6;
+export const OWN_SERVANT_COUNT = 5;
+
+// 牵绊礼装特性映射表
+export const BOND_CE_TRAIT_MAP = {
+    'hasCostume': {name: '持有灵衣', bonusRate: 0.2, cost: 12},
+    'havingAnimalsCharacteristics': {name: '兽科从者', bonusRate: 0.2, cost: 12},
+    'livingHuman': {name: '活在当下的人类', bonusRate: 0.2, cost: 12},
+    'lawfulAndGood': {name: '秩序且善', bonusRate: 0.2, cost: 12},
+    'casterClass': {name: '术阶', bonusRate: 0.2, cost: 12},
+    'riderClass': {name: '骑阶', bonusRate: 0.2, cost: 12},
+    'lawfulAndFemale': {name: '秩序且女性', bonusRate: 0.2, cost: 12},
+    'FSNServant': {name: 'Fate/stay night 从者', bonusRate: 0.1, cost: 9}
+};
+
+// 通用加成礼装配置
+export const UNIVERSAL_BOND_CES = {
+    'caldel_lunch': {
+        id: 'universal_caldel_lunch',
+        name: '迦勒底午餐时光',
+        bonusRate: 0.1,  // 10% 加成
+        cost: 12,
+        maxCount: 1,  // 最多使用 1 张
+        description: '所有从者无条件加成 10%'
+    },
+    'caldel_tea': {
+        id: 'universal_caldel_tea',
+        name: '迦勒底午茶时光',
+        ownBonusRate: 0.05,  // 自己装备时 5% 加成
+        supportBonusRate: 0.15,  // 助战装备时 15% 加成
+        cost: 12,
+        maxCount: 1,  // 最多使用 1 张
+        description: '自己装备时所有从者 +5%，助战装备时所有从者 +15%'
+    },
+    'bond_5_ce': {
+        id: 'universal_bond_5_ce',
+        name: '牵绊 5% 通用加成礼装',
+        bonusRate: 0.05,  // 5% 加成
+        cost: 12,
+        maxCount: 4,  // 最多使用 4 张
+        description: '所有从者无条件加成 5%'
+    }
+};
+
+// 特性名称映射表 - 将英文特性名映射为中文名称
+export const traitNameMap = {
+    'rider': 'Rider',
+    'caster': 'Caster',
+    'assassin': 'Assassin',
+    'berserker': 'Berserker',
+    'shielder': 'Shielder',
+    'ruler': 'Ruler',
+    'avenger': 'Avenger',
+    'moonCancer': 'MoonCancer',
+    'alterEgo': 'AlterEgo',
+    'foreigner': 'Foreigner',
+    'pretender': 'Pretender',
+    'beast': 'Beast',
+    'servant': '从者',
+    'genderMale': '男性',
+    'genderFemale': '女性',
+    'genderUnknown': '其他',
+    'alignmentLawful': '秩序',
+    'alignmentChaotic': '混沌',
+    'alignmentNeutral': '中立',
+    'alignmentGood': '善',
+    'alignmentBalanced': '中庸',
+    'alignmentEvil': '恶',
+    'alignmentMadness': '狂',
+    'alignmentSummer': '夏',
+    'attributeSky': '天',
+    'attributeEarth': '地',
+    'attributeHuman': '人',
+    'attributeStar': '星',
+    'attributeBeast': '兽',
+    'extra': 'EXTRA',
+    'roman': '罗马',
+    'dragon': '龙',
+    'giant': '巨人',
+    'superGiant': '超巨大',
+    'threatToHumanity': '人类的威胁',
+    'divine': '神性',
+    'divineSpirit': '神灵',
+    'humanoid': '人型',
+    'greekMythologyMales': '希腊神话系男性',
+    'childServant': '孩童从者',
+    'summerModeServant': '夏日模式从者',
+    'valkyrie': '瓦尔基里',
+    'saberClassServant': 'Saber职阶从者',
+    'skyOrEarthServant': '拥有天或地之力的从者',
+    'arthur': '亚瑟',
+    'associatedToTheArgo': '阿耳戈船相关人员',
+    'brynhildsBeloved': '所爱之人',
+    'bunnyServant': '兔女郎系从者',
+    'canFlyInSpace': '能宇宙飞行的从者',
+    'demonBeast': '魔兽',
+    'demonic': '魔性',
+    'demonicBeastServant': '魔兽型从者',
+    'divineOrDemonOrUndead': '神性或恶魔或死灵',
+    'dragonSlayer': '屠龙者',
+    'existenceOutsideTheDomain': '领域外生命',
+    'fae': '妖精',
+    'feminineLookingServant': '女性长相的从者',
+    'fairyTaleServant': '童话特性从者',
+    'FSNServant': 'Fate/stay night从者',
+    'genji': '源氏',
+    'groupServant': '多人构成一骑的从者',
+    'hasCostume': '持有灵衣',
+    'hasGoddessMetamorphosis': '持有女神变生',
+    'havingAnimalsCharacteristics': '兽科从者',
+    'hominidaeServant': '人科从者',
+    'immuneToPigify': '猪化无效',
+    'king': '王',
+    'knightsOfTheRound': '圆桌骑士',
+    'lamia': '蛇',
+    'levitating': '浮游着的',
+    'livingHuman': '活在当下的人类',
+    'mechanical': '机械',
+    'moon': '月',
+    'nobunaga': '信长',
+    'notBasedOnServant': '非从者',
+    'riding': '骑乘',
+    'ryozanpaku': '梁山泊',
+    'illya': '伊莉雅',
+    'oni': '鬼',
+    'saberface': '阿尔托莉雅脸',
+    'sakuraSeries': '樱系列系',
+    'shuten': '酒吞童子',
+    'servantsWithSkyAttribute': '拥有天之力的从者',
+    'shinsengumiServant': '新选组从者',
+    'skyOrEarthExceptPseudoAndDemiServant': '天地从者(拟似从者和亚从者除外)',
+    'standardClassServant': '七骑士从者',
+    'weakToEnumaElish': '被EA特攻',
+    'wildbeast': '猛兽',
+    'yuMeiren': '虞美人'
+};

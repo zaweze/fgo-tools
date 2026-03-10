@@ -1,0 +1,1466 @@
+body {
+    font-family: Arial, sans-serif;
+    margin: 0;
+    padding: 20px;
+    background-color: #f5f5f5;
+}
+
+h1 {
+    color: #333;
+    text-align: center;
+}
+
+#servant-list {
+    max-width: 1200px;
+    margin: 0 auto;
+    background: white;
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+    overflow: visible; /* 允许 tooltip 等悬浮元素显示 */
+}
+
+.servant-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: auto;
+}
+
+.servant-table th {
+    background-color: #f8f9fa;
+    padding: 4px 8px;
+    text-align: left;
+    border: none;
+}
+
+.servant-table td {
+    padding: 2px 8px;
+    border: none;
+    vertical-align: middle;
+}
+
+.servant-table th:nth-child(1), /* 序号 */
+.servant-table th:nth-child(2), /* 头像 */
+.servant-table th:nth-child(4), /* 职阶 */
+.servant-table th:nth-child(5), /* 稀有度 */
+.servant-table td:nth-child(1), /* 序号 */
+.servant-table td:nth-child(2), /* 头像 */
+.servant-table td:nth-child(4), /* 职阶 */
+.servant-table td:nth-child(5) /* 稀有度 */
+{
+    text-align: center;
+}
+
+.servant-table th:nth-child(1), /* 序号 */
+.servant-table td:nth-child(1) /* 序号 */
+{
+    width: 1%;
+    white-space: nowrap;
+}
+
+.servant-table th:nth-child(7), /* 牵绊等级 */
+.servant-table td:nth-child(7) /* 牵绊等级 */
+{
+    white-space: nowrap;
+}
+
+.servant-table td:nth-child(7) /* 牵绊等级 */
+{
+    width: 1%;
+}
+
+.servant-table th:nth-child(8), /* 下一级所需牵绊 */
+.servant-table td:nth-child(8) /* 下一级所需牵绊 */
+{
+    width: 1%;
+    white-space: nowrap;
+}
+
+.servant-table tr {
+    height: 54px;
+    border-bottom: 1px solid #dee2e6;
+}
+
+.servant-table tr:nth-child(even) {
+    background-color: #f8f9fa;
+}
+
+.servant-table tr:hover {
+    background-color: #e9ecef;
+}
+
+
+.servant-image {
+    width: 50px;
+    height: 50px;
+    object-fit: contain;
+    margin: 0px;
+    vertical-align: middle;
+}
+
+/* 头像容器 - 限制宽高和溢出 */
+.servant-image-container {
+    display: inline-block;
+    width: 50px;
+    height: 50px;
+    position: relative; /* 为问号标记提供定位上下文 */
+    overflow: visible; /* 允许 tooltip 显示在容器外 */
+}
+
+.costume-list {
+    font-size: 11px;
+    color: #007bff;
+}
+
+.costume-list div {
+    margin-bottom: 0px;
+}
+
+/* 灵衣列表截断和悬停提示样式 */
+.costume-list-truncated {
+    position: relative;
+}
+
+.costume-list-truncated:hover .costume-tooltip {
+    display: block;
+}
+
+.costume-tooltip {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    background-color: #fff;
+    border: 1px solid #ccc;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+    padding: 8px;
+    z-index: 1000;
+    font-size: 12px;
+    white-space: nowrap;
+    max-height: 200px;
+    overflow-y: auto;
+}
+
+.costume-tooltip div {
+    margin-bottom: 2px;
+}
+
+.rarity-5,
+.rarity-4 {
+    color: #FFD700; /* 金色 */
+    font-weight: bold;
+    text-shadow: 0 0 3px rgba(255, 215, 0, 0.8);
+}
+
+.rarity-3 {
+    color: #C0C0C0; /* 银色 */
+    font-weight: bold;
+    text-shadow: 0 0 3px rgba(192, 192, 192, 0.8);
+}
+
+.rarity-2,
+.rarity-1 {
+    color: #CD7F32; /* 铜色 */
+    font-weight: bold;
+    text-shadow: 0 0 3px rgba(205, 127, 50, 0.8);
+}
+
+.rarity-0 {
+    color: #888888; /* 灰色 */
+    font-weight: bold;
+    text-shadow: 0 0 3px rgba(136, 136, 136, 0.8);
+}
+
+.rarity-0,
+.rarity-1,
+.rarity-2,
+.rarity-3,
+.rarity-4,
+.rarity-5 {
+    letter-spacing: -2px;
+}
+
+.max-indicator {
+    color: #FFD700; /* 金色 */
+    font-weight: bold;
+    background-color: #FFD70020; /* 淡金色背景 */
+    padding: 1px 3px;
+    border-radius: 3px;
+}
+
+.pending-indicator {
+    color: #87CEEB; /* 天空蓝色 */
+    font-weight: bold;
+    background-color: #87CEEB20; /* 淡蓝色背景 */
+    padding: 1px 3px;
+    border-radius: 3px;
+}
+
+.current-rank {
+    font-weight: bold;
+    font-size: 1.4em;
+}
+
+.progress-bar-container {
+    width: 100%;
+    height: 18px;
+    background-color: #e0e0e0;
+    border-radius: 9px;
+    overflow: hidden;
+    margin: 2px 0;
+    position: relative;
+}
+
+.progress-bar {
+    height: 100%;
+    background-color: #4CAF50;
+    transition: width 0.3s ease;
+    position: relative;
+}
+
+.progress-percent {
+    font-size: 11px;
+    color: #000000;
+    text-align: center;
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 2;
+    width: 100%;
+    font-weight: bold;
+    background-color: rgba(255, 255, 255, 0.7);
+    padding: 0 2px;
+    border-radius: 2px;
+}
+
+#error-message {
+    text-align: center;
+    color: red;
+    margin-top: 15px;
+}
+
+#loading {
+    text-align: center;
+    font-size: 16px;
+    margin: 15px;
+}
+
+/* 分页样式 */
+.pagination {
+    display: flex;
+    justify-content: center;
+    margin: 15px 0;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+.pagination button {
+    padding: 6px 10px;
+    background-color: #fff;
+    border: 1px solid #ddd;
+    cursor: pointer;
+    border-radius: 4px;
+}
+
+.pagination button:hover {
+    background-color: #f5f5f5;
+}
+
+.pagination button.active {
+    background-color: #007bff;
+    color: white;
+    border-color: #007bff;
+}
+
+.pagination button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.page-info {
+    text-align: center;
+    margin: 8px 0;
+    color: #666;
+}
+
+/* 筛选器样式 */
+.filters {
+    max-width: 1200px;
+    margin: 0 auto 15px;
+    background: white;
+    padding: 10px;
+    border-radius: 6px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+}
+
+.filter-section {
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #dee2e6;
+}
+
+.filter-section:last-child {
+    margin-bottom: 0;
+    border-bottom: none;
+}
+
+.filter-section h2 {
+    margin: 0 0 10px 0;
+    color: #333;
+    font-size: 16px;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+    position: relative; /* 为提示框提供定位上下文 */
+}
+
+.filter-section h2::before {
+    content: '▼ ';
+    margin-right: 5px;
+    transition: transform 0.3s ease;
+}
+
+.filter-section.collapsed h2::before {
+    content: '► ';
+    margin-right: 5px;
+}
+
+.filter-section.collapsed > div {
+    display: none;
+}
+
+.filter-actions {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid #dee2e6;
+}
+
+.tooltip-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background-color: #6c757d;
+    color: white;
+    font-size: 12px;
+    font-weight: bold;
+    margin-left: 8px;
+    cursor: pointer;
+}
+
+/* 特性筛选标题的提示框样式 */
+.filter-section h2 .filter-tooltip {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    background-color: #fff;
+    border: 1px solid #ccc;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+    padding: 8px;
+    z-index: 1000;
+    font-size: 14px; /* 字号改为 14px */
+    white-space: nowrap;
+    max-height: 200px;
+    overflow-y: auto;
+    margin-top: 5px;
+}
+
+.filter-section h2:hover .filter-tooltip {
+    display: block;
+}
+
+/* filter-label 中的提示框样式 */
+.filter-label {
+    position: relative;
+    display: inline-block;
+}
+
+.filter-label .filter-tooltip {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    background-color: #fff;
+    border: 1px solid #ccc;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+    padding: 8px;
+    z-index: 1000;
+    font-size: 14px;
+    white-space: normal;
+    max-width: 300px;
+    margin-top: 5px;
+}
+
+.filter-label:hover .filter-tooltip {
+    display: block;
+}
+
+.filter-line {
+    display: table-row;
+}
+
+.filter-line:last-child {
+    margin-bottom: 0;
+}
+
+.filter-label {
+    font-weight: bold;
+    display: table-cell;
+    padding-right: 10px;
+    vertical-align: top;
+    min-width: 60px;
+    white-space: nowrap;
+}
+
+.filter-options {
+    display: table-cell;
+    padding-bottom: 5px;
+}
+
+.filter-actions-inline {
+    display: inline-block;
+    margin-right: 10px;
+}
+
+.filter-actions-inline button {
+    margin-right: 2px;
+    padding: 2px 2px;
+    background-color: #f8f9fa;
+    color: #333;
+    border: 1px solid #ccc;
+    border-radius: 3px;
+    cursor: pointer;
+    font-size: 12px;
+}
+
+.filter-actions-inline button:hover {
+    background-color: #e9ecef;
+}
+
+.filter-option {
+    display: inline-block;
+    padding: 1px 8px;
+    background-color: #e9ecef;
+    border: 1px solid #ced4da;
+    border-radius: 3px;
+    cursor: pointer;
+    user-select: none;
+    margin: 1px;
+}
+
+.filter-option:hover {
+    background-color: #dee2e6;
+}
+
+.filter-option.selected {
+    background-color: #007bff;
+    color: white;
+    border-color: #007bff;
+}
+
+/* 排序样式 */
+.servant-table th {
+    user-select: none;
+    position: relative;
+}
+
+.servant-table th.sortable {
+    cursor: pointer;
+}
+
+.servant-table th.sortable:hover {
+    background-color: #e9ecef;
+}
+
+.sort-indicator {
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 12px;
+    opacity: 0.3;
+}
+
+.sortable .sort-indicator {
+    opacity: 0.3;
+}
+
+.sortable:hover .sort-indicator {
+    opacity: 0.6;
+}
+
+.servant-table th.sorted-asc .sort-indicator {
+    opacity: 1;
+}
+
+.servant-table th.sorted-asc .sort-indicator::after {
+    content: '↑';
+}
+
+.servant-table th.sorted-desc .sort-indicator {
+    opacity: 1;
+}
+
+.servant-table th.sorted-desc .sort-indicator::after {
+    content: '↓';
+}
+
+.filter-actions button {
+    padding: 4px 12px;
+    background-color: #007bff;
+    color: white;
+    border: none;
+    border-radius: 3px;
+    cursor: pointer;
+}
+
+.filter-actions button:hover {
+    background-color: #0056b3;
+}
+
+.filter-actions button.reset {
+    background-color: #6c757d;
+}
+
+.filter-actions button.reset:hover {
+    background-color: #545b62;
+}
+
+.filter-summary {
+    margin-top: 5px;
+    color: #666;
+    font-style: italic;
+}
+
+.no-data {
+    text-align: center;
+    padding: 20px;
+}
+
+.traits-list {
+    font-size: 12px;
+    color: #28a745;
+}
+
+.traits-list div {
+    margin-bottom: 2px;
+}
+
+.friendship-rank-container {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 2px;
+}
+
+.diamond-rank {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    background-color: #666666; /* 修改为(102,102,102) */
+    transform: rotate(45deg);
+    margin: 3px;
+    position: relative;
+    vertical-align: middle;
+    border: 1px solid #666666; /* 修改为与背景色相同 */
+    padding: 1px;
+}
+
+.diamond-rank.level-1 {
+    background: radial-gradient(circle, #FFFFFF, #3284C5); /* 蓝色中心发光渐变，中心接近白色 */
+    border-color: #2A6C98;
+}
+
+.diamond-rank.level-2 {
+    background: radial-gradient(circle, #FFFFFF, #54CB66); /* 绿色中心发光渐变，中心接近白色 */
+    border-color: #40A850;
+}
+
+.diamond-rank.level-3 {
+    background: radial-gradient(circle, #FFFFFF, #BEFD5D); /* 黄绿色中心发光渐变，中心接近白色 */
+    border-color: #A4C846;
+}
+
+.diamond-rank.level-4 {
+    background: radial-gradient(circle, #FFFFFF, #FFF909); /* 黄色中心发光渐变，中心接近白色 */
+    border-color: #FFD700;
+}
+
+.diamond-rank.level-5 {
+    background: radial-gradient(circle, #FFFFFF, #FFC7EE); /* 粉色中心发光渐变，中心接近白色 */
+    border-color: #E6B3D9;
+}
+
+.diamond-rank.level-6 {
+    background: radial-gradient(circle, #FFFFFF, #E8C1FF); /* 紫色中心发光渐变，中心接近白色 */
+    border-color: #D4B7FF;
+}
+
+.diamond-rank.level-7 {
+    background: radial-gradient(circle, #FFFFFF, #A3FFFF); /* 青色中心发光渐变，中心接近白色 */
+    border-color: #80DFFF;
+}
+
+.diamond-rank.level-8 {
+    background: radial-gradient(circle, #FFFFFF, #E2FF05); /* 亮绿色中心发光渐变，中心接近白色 */
+    border-color: #D4E800;
+}
+
+.diamond-rank.level-9 {
+    background: radial-gradient(circle, #FFFFFF, #F6EDB5); /* 橙黄色中心发光渐变，中心接近白色 */
+    border-color: #D4C892;
+}
+
+.diamond-rank.level-10 {
+    background: radial-gradient(circle, #FFFFFF, #FEFECA); /* 浅黄色中心发光渐变，中心接近白色 */
+    border-color: #EAEAC3;
+}
+
+.diamond-rank.partially-filled {
+    /* 基础样式，实际背景由内联样式动态设置 */
+}
+
+.diamond-rank.level-1 {
+    background: radial-gradient(circle, #FFFFFF, #3284C5); /* 蓝色中心发光渐变，中心接近白色 */
+    border-color: #2A6C98;
+}
+
+.diamond-rank.level-2 {
+    background: radial-gradient(circle, #FFFFFF, #54CB66); /* 绿色中心发光渐变，中心接近白色 */
+    border-color: #40A850;
+}
+
+.diamond-rank.level-3 {
+    background: radial-gradient(circle, #FFFFFF, #BEFD5D); /* 黄绿色中心发光渐变，中心接近白色 */
+    border-color: #A4C846;
+}
+
+.diamond-rank.level-4 {
+    background: radial-gradient(circle, #FFFFFF, #FFF909); /* 黄色中心发光渐变，中心接近白色 */
+    border-color: #FFD700;
+}
+
+.diamond-rank.level-5 {
+    background: radial-gradient(circle, #FFFFFF, #FFC7EE); /* 粉色中心发光渐变，中心接近白色 */
+    border-color: #E6B3D9;
+}
+
+.diamond-rank.level-6 {
+    background: radial-gradient(circle, #FFFFFF, #E8C1FF); /* 紫色中心发光渐变，中心接近白色 */
+    border-color: #D4B7FF;
+}
+
+.diamond-rank.level-7 {
+    background: radial-gradient(circle, #FFFFFF, #A3FFFF); /* 青色中心发光渐变，中心接近白色 */
+    border-color: #80DFFF;
+}
+
+.diamond-rank.level-8 {
+    background: radial-gradient(circle, #FFFFFF, #E2FF05); /* 亮绿色中心发光渐变，中心接近白色 */
+    border-color: #D4E800;
+}
+
+.diamond-rank.level-9 {
+    background: radial-gradient(circle, #FFFFFF, #F6EDB5); /* 橙黄色中心发光渐变，中心接近白色 */
+    border-color: #D4C892;
+}
+
+.diamond-rank.level-10 {
+    background: radial-gradient(circle, #FFFFFF, #FEFECA); /* 浅黄色中心发光渐变，中心接近白色 */
+    border-color: #EAEAC3;
+}
+
+/* 为部分填充的菱形定义颜色变量 */
+.diamond-rank.partially-filled.level-1 {
+    --level-color: #3284C5;
+}
+
+.diamond-rank.partially-filled.level-2 {
+    --level-color: #54CB66;
+}
+
+.diamond-rank.partially-filled.level-3 {
+    --level-color: #BEFD5D;
+}
+
+.diamond-rank.partially-filled.level-4 {
+    --level-color: #FFF909;
+}
+
+.diamond-rank.partially-filled.level-5 {
+    --level-color: #FFC7EE;
+}
+
+.diamond-rank.partially-filled.level-6 {
+    --level-color: #E8C1FF;
+}
+
+.diamond-rank.partially-filled.level-7 {
+    --level-color: #A3FFFF;
+}
+
+.diamond-rank.partially-filled.level-8 {
+    --level-color: #E2FF05;
+}
+
+.diamond-rank.partially-filled.level-9 {
+    --level-color: #F6EDB5;
+}
+
+.diamond-rank.partially-filled.level-10 {
+    --level-color: #FEFECA;
+}
+
+.diamond-rank.large {
+    width: 24px;
+    height: 24px;
+    vertical-align: middle;
+    margin: 4px;
+    border: 1px solid #888888;
+    padding: 1px;
+    background: linear-gradient(135deg, #F4F4C6 20%, #56ADC9 50%, #C6C5F3 80%); /* 斜向渐变：(244,244,198)、(86,173,201)、(198,197,243)*/
+}
+
+.diamond-rank-container {
+    display: inline-block;
+    margin-left: 4px;
+    vertical-align: middle;
+}
+
+.diamond-rank-row {
+    display: block;
+    line-height: 1;
+    margin: 2px 0;
+}
+
+.diamond-rank-row br {
+    display: block;
+    content: "";
+    margin-top: 2px;
+    line-height: 1;
+}
+
+.friendship-rank-10-container {
+    display: block;
+    width: max-content;
+}
+
+.friendship-rank-row {
+    display: block;
+    line-height: 1;
+    margin: 2px 0;
+}
+
+.next-friendship-container {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+}
+
+.next-friendship-value {
+    font-weight: bold;
+    color: #2196F3;
+}
+
+.next-friendship-progress {
+    width: 100%;
+    margin-top: 2px;
+}
+
+/* 从者名称单元格样式 */
+.servant-name-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    position: relative;
+}
+
+/* 带圈问号标记样式 */
+.trait-mark {
+    display: inline-block;
+    width: 14px; /* 稍微缩小尺寸 */
+    height: 14px;
+    line-height: 14px;
+    text-align: center;
+    background-color: #2196F3; /* 蓝色背景 */
+    color: white; /* 白色问号 */
+    border-radius: 50%;
+    font-size: 12px; /* 调整字体大小 */
+    font-weight: bold;
+    user-select: none;
+    position: absolute; /* 绝对定位 */
+    top: 2px; /* 从顶部向内偏移 2px */
+    right: 2px; /* 从右侧向内偏移 2px */
+    z-index: 10; /* 确保在容器内的最上层 */
+}
+
+/* 特性来源提示容器 - 参照灵衣提示样式 */
+.servant-trait-tooltip-container {
+    display: none;
+    position: absolute;
+    top: 100%; /* 显示在头像下方 */
+    left: 50%; /* 居中显示 */
+    transform: translateX(-50%); /* 向左移动自身宽度的一半 */
+    background-color: #fff;
+    border: 1px solid #ccc;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+    padding: 8px;
+    z-index: 1000;
+    font-size: 12px;
+    white-space: nowrap;
+    max-height: 200px;
+    overflow-y: auto;
+    margin-top: 5px; /* 与头像保持一点距离 */
+}
+
+.servant-trait-tooltip-container strong {
+    display: block;
+    margin-bottom: 6px;
+    color: #333;
+    font-size: 13px;
+}
+
+.servant-trait-tooltip-container ul {
+    margin: 0;
+    padding-left: 20px;
+}
+
+.servant-trait-tooltip-container li {
+    margin-bottom: 2px;
+    line-height: 1.4;
+    color: #555;
+}
+
+/* 悬停头像容器时显示提示 - 参照灵衣列表交互方式 */
+.servant-image-container:hover .servant-trait-tooltip-container {
+    display: block;
+}
+
+/* 组队牵绊规划面板样式 */
+.team-bond-panel {
+    visibility: hidden;
+    position: fixed;
+    top: 0;
+    right: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 9999;
+    opacity: 0;
+    transition: visibility 0s linear 0.3s, opacity 0.3s ease;
+}
+
+.team-bond-panel.active {
+    visibility: visible;
+    opacity: 1;
+    transition-delay: 0s;
+}
+
+.team-bond-panel-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background-color: rgba(0, 0, 0, 0.5);
+    opacity: 0;
+    transition: opacity 0.3s ease;
+}
+
+.team-bond-panel.active .team-bond-panel-overlay {
+    opacity: 1;
+}
+
+.team-bond-panel-content {
+    position: absolute;
+    top: 0;
+    right: -100%;
+    width: auto; /* 改为自动宽度 */
+    min-width: 950px; /* 最小宽度：6 * 148px + 5 * 6px 间距 + padding */
+    max-width: 90vw; /* 最大宽度为视口的 90% */
+    height: 100%;
+    background-color: white;
+    box-shadow: -2px 0 10px rgba(0, 0, 0, 0.2);
+    transition: right 0.3s ease;
+    overflow-y: auto;
+    overflow-x: visible; /* 允许内容溢出显示 */
+}
+
+.team-bond-panel.active .team-bond-panel-content {
+    right: 0;
+}
+
+.team-bond-panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 5px 20px;
+    background-color: #f8f9fa;
+    border-bottom: 1px solid #dee2e6;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    height: 50px;
+}
+
+.header-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.toggle-btn {
+    background-color: #e9ecef;
+    border: 1px solid #ced4da;
+    border-radius: 4px;
+    width: 32px;
+    height: 40px;
+    cursor: pointer;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.2s ease;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.toggle-btn:hover {
+    background-color: #dee2e6;
+    border-color: #adb5bd;
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.15);
+}
+
+.toggle-btn:active {
+    background-color: #ced4da;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+    transform: translateY(1px);
+}
+
+.toggle-btn svg {
+    width: 18px;
+    height: 30px;
+}
+
+.toggle-btn:hover svg path {
+    stroke: #0056b3;
+}
+
+.team-bond-panel-header h2 {
+    margin: 0;
+    color: #333;
+    font-size: 18px;
+}
+
+.close-btn {
+    background: none;
+    border: none;
+    font-size: 28px;
+    color: #666;
+    cursor: pointer;
+    padding: 0;
+    width: 30px;
+    height: 30px;
+    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: color 0.2s ease;
+}
+
+.close-btn:hover {
+    color: #333;
+}
+
+/* 关闭按钮样式已移除 */
+
+.team-bond-panel-body {
+    padding: 20px;
+}
+
+/* 组队条件配置区域样式 */
+.team-config {
+    background-color: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 0;
+    margin-bottom: 15px;
+}
+
+/* 通用礼装和特性礼装的标签样式统一 */
+.team-config .config-label {
+    font-size: 16px;
+    font-weight: bold;
+    color: #333;
+    margin: 0 0 10px 0;
+    display: flex;
+    align-items: center;
+    cursor: default;
+    position: relative;
+    padding: 8px 0;
+    border-bottom: 2px solid #dee2e6;
+}
+
+.team-config .config-label::before {
+    content: '▼ ';
+    margin-right: 5px;
+    transition: transform 0.3s ease;
+}
+
+.config-section {
+    margin-bottom: 0;
+    background-color: transparent;
+    padding: 6px 0;
+    border-radius: 0;
+    border: none;
+}
+
+.config-section:last-child {
+    margin-bottom: 0;
+}
+
+.config-options {
+    display: flex;
+    flex-direction: column; /* 垂直排列，每行独立 */
+    gap: 12px;
+}
+
+.option-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+/* 通用礼装选项样式 */
+.option-row .checkbox-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    background-color: #e9ecef;
+    border: 1px solid #ced4da;
+    border-radius: 3px;
+    margin: 0;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.option-row .checkbox-label:hover {
+    background-color: #dee2e6;
+    border-color: #adb5bd;
+}
+
+/* 特性礼装选项横向排列 */
+#trait-ce-options {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+/* 特性礼装选项样式（与通用礼装保持一致） */
+#trait-ce-options .checkbox-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    background-color: #e9ecef;
+    border: 1px solid #ced4da;
+    border-radius: 3px;
+    margin: 0;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+#trait-ce-options .checkbox-label:hover {
+    background-color: #dee2e6;
+    border-color: #adb5bd;
+}
+
+.option-title {
+    font-weight: bold;
+    display: inline-block;
+    padding-right: 10px;
+    min-width: 60px;
+    white-space: nowrap;
+    color: #333;
+}
+
+.checkbox-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    font-size: 13px;
+    color: #212529;
+    user-select: none;
+}
+
+.checkbox-label input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    cursor: pointer;
+    margin: 0;
+}
+
+.checkbox-label input[type="number"] {
+    width: 28px; /* 刚好显示 1 位数字 */
+    padding: 2px 4px;
+    font-size: 13px;
+    border: 1px solid #ced4da;
+    border-radius: 3px;
+    text-align: center;
+}
+
+.checkbox-label input[type="number"]:focus {
+    outline: none;
+    border-color: #007bff;
+    box-shadow: 0 0 0 2px rgba(0, 123, 255, 0.25);
+}
+
+.checkbox-label:hover {
+    color: #007bff;
+}
+
+/* 操作按钮栏样式 */
+.action-bar {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 15px;
+    padding: 12px 0;
+    background-color: transparent;
+    border-radius: 0;
+    border: none;
+}
+
+.action-btn {
+    padding: 10px 20px;
+    font-size: 14px;
+    font-weight: bold;
+    color: white;
+    background-color: #007bff;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.action-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+    transform: none !important;
+    box-shadow: none !important;
+}
+
+.action-btn:hover {
+    background-color: #0056b3;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 8px rgba(0, 123, 255, 0.3);
+}
+
+.action-btn:active {
+    transform: translateY(0);
+    box-shadow: 0 2px 4px rgba(0, 123, 255, 0.2);
+}
+
+#btn-generate-random {
+    background-color: #28a745; /* 绿色 - 生成队伍 */
+}
+
+#btn-generate-random:hover {
+    background-color: #218838;
+}
+
+#btn-calculate-optimal {
+    background-color: #ffc107; /* 黄色 - 计算最优 */
+    color: #212529; /* 深色文字 */
+}
+
+#btn-calculate-optimal:hover {
+    background-color: #e0a800;
+}
+
+.team-display {
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+    align-items: center; /* 居中对齐 */
+}
+
+.team-slots {
+    display: grid;
+    grid-template-columns: repeat(6, 148px); /* 固定每列 148px */
+    gap: 10px; /* 增加间隙到 10px */
+    justify-content: center; /* 居中对齐 */
+}
+
+.team-slot {
+    height: 590px; /* 固定总高度：header(约 25) + servant(375) + ce(50) + bonus(130) + 边框间距 (约 10) */
+    width: 148px; /* 固定宽度与立绘一致 */
+    border: 2px dashed #ced4da;
+    border-radius: 8px;
+    padding: 0;
+    background-color: #f8f9fa;
+    display: flex;
+    flex-direction: column;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    position: relative;
+    overflow: hidden;
+    box-sizing: content-box; /* 边框不计入宽度 */
+}
+
+.team-slot:hover {
+    border-color: #007bff;
+    background-color: #e9ecef;
+    transform: translateY(-2px);
+}
+
+.slot-header {
+    padding: 6px 10px;
+    background-color: #e9ecef;
+    border-bottom: 1px solid #dee2e6;
+    text-align: center;
+}
+
+.slot-label {
+    font-size: 13px;
+    font-weight: bold;
+    color: #495057;
+}
+
+/* 前排位置（1-3）使用蓝色 */
+.team-slot[data-slot="1"] .slot-label,
+.team-slot[data-slot="2"] .slot-label,
+.team-slot[data-slot="3"] .slot-label {
+    color: #007bff;
+}
+
+/* 后排位置（4-6）使用灰色 */
+.team-slot[data-slot="4"] .slot-label,
+.team-slot[data-slot="5"] .slot-label,
+.team-slot[data-slot="6"] .slot-label {
+    color: #6c757d;
+}
+
+.support-badge {
+    position: absolute;
+    top: 4px;
+    left: 4px;
+    background-color: #dc3545;
+    color: white;
+    font-size: 11px;
+    font-weight: bold;
+    padding: 2px 6px;
+    border-radius: 3px;
+    display: none; /* 默认隐藏，只有当该位置是助战时才显示 */
+}
+
+.slot-servant {
+    flex: 0 0 375px; /* 固定尺寸：不增长、不收缩、基准 375px */
+    display: flex;
+    flex-direction: column; /* 垂直排列：名字在上，立绘在下 */
+    align-items: center;
+    justify-content: flex-start; /* 从顶部开始对齐 */
+    border-bottom: 1px solid #dee2e6;
+    background-color: #ffffff;
+    position: relative;
+    width: 100%; /* 占满父容器宽度 */
+    height: 375px; /* 固定高度与立绘一致 */
+    padding: 0; /* 移除内边距，让立绘完全填充 */
+
+    /* 背景图片样式 */
+    background-size: contain;
+    background-position: center bottom;
+    background-repeat: no-repeat;
+}
+
+/* 无立绘时显示问号标记 */
+.slot-servant[data-no-image]::after {
+    content: attr(data-no-image);
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 48px;
+    font-weight: bold;
+    color: #666;
+    z-index: 0; /* 在背景色之上，名字之下 */
+}
+
+.slot-servant .slot-placeholder {
+    color: #9a6800; /* 从者名字颜色改为棕色 */
+    font-size: 13px; /* 稍微减小字体 */
+    text-align: center;
+    line-height: 1.3;
+    word-wrap: break-word; /* 长名字自动换行 */
+    overflow-wrap: break-word; /* 兼容更多浏览器 */
+    max-width: 90%; /* 限制最大宽度，留出边距 */
+    font-weight: 500; /* 稍微加粗名字 */
+    margin-top: 10px; /* 顶部间距 */
+    margin-bottom: 0; /* 移除底部间距 */
+    z-index: 1; /* 确保名字在最上层 */
+
+    /* 白底样式 */
+    background-color: rgba(255, 255, 255, 0.95); /* 半透明白底 */
+    padding: 3px 6px; /* 上下 3px，左右 6px - 紧凑一些 */
+    border-radius: 4px; /* 圆角 */
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1); /* 轻微阴影 */
+    display: inline-block; /* 元素宽度与文字一致 */
+    height: auto; /* 高度自适应文字 */
+}
+
+.slot-ce .slot-placeholder {
+    color: #9a6800; /* 礼装名字颜色改为棕色 */
+}
+
+.slot-ce {
+    flex: 0 0 50px; /* 固定高度 50px（减小 10px）*/
+    display: flex;
+    align-items: flex-start; /* 顶部对齐 */
+    justify-content: center;
+    border-bottom: 1px solid #dee2e6;
+    background-color: #f8f9fa;
+    position: relative;
+    padding-top: 6px; /* 顶部间距 */
+}
+
+.slot-ce .slot-placeholder {
+    white-space: nowrap; /* 礼装名称不换行 */
+}
+
+.slot-bonus {
+    flex: 0 0 130px; /* 固定高度 130px */
+    display: flex;
+    align-items: flex-start; /* 从顶部开始对齐 */
+    justify-content: center;
+    background-color: #f1f3f5;
+    padding: 8px 0; /* 移除左右 padding，只保留上下 */
+    overflow: visible; /* 允许内容溢出显示 */
+}
+
+.bonus-details {
+    font-size: 11px;
+    color: #495057;
+    text-align: center;
+    padding: 4px;
+    line-height: 1.4;
+    width: 100%; /* 占满宽度 */
+    white-space: nowrap; /* 文字不换行 */
+}
+
+.bonus-detail-item {
+    display: block;
+    margin-bottom: 2px;
+    color: #28a745;
+    font-weight: bold;
+    word-wrap: break-word; /* 长单词自动换行 */
+}
+
+.bonus-total {
+    display: block;
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px solid #dee2e6;
+    font-size: 13px;
+    font-weight: bold;
+    color: #007bff;
+    word-wrap: break-word; /* 长单词自动换行 */
+}
+
+.slot-cost {
+    position: absolute;
+    bottom: 4px;
+    right: 6px;
+    font-size: 12px;
+    font-weight: bold;
+    color: #495057;
+    background-color: rgba(255, 255, 255, 0.9);
+    padding: 2px 6px;
+    border-radius: 3px;
+    border: 1px solid #ced4da;
+}
+
+.slot-placeholder {
+    color: #6c757d;
+    font-size: 14px;
+    text-align: center;
+}
+
+.slot-bonus-rate {
+    position: absolute;
+    bottom: 4px;
+    left: 6px;
+    font-size: 11px;
+    font-weight: bold;
+    color: #28a745;
+    background-color: rgba(255, 255, 255, 0.9);
+    padding: 2px 5px;
+    border-radius: 3px;
+    border: 1px solid #28a745;
+}
+
+.team-stats {
+    background-color: #f8f9fa;
+    border-radius: 8px;
+    padding: 12px 15px;
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 15px;
+    border: 1px solid #dee2e6;
+    margin-top: 10px;
+}
+
+.stat-item {
+    text-align: center;
+}
+
+.stat-label {
+    display: block;
+    font-size: 12px;
+    color: #666;
+    margin-bottom: 5px;
+}
+
+.stat-value {
+    display: block;
+    font-size: 20px;
+    font-weight: bold;
+    color: #007bff;
+}
+
+/* Cost 超限警告样式 */
+.cost-exceeded {
+    color: #dc3545 !important; /* 红色 */
+}
+
+/* 按钮样式 */
+.filter-actions button.team-bond-planner {
+    background-color: #28a745;
+    margin-left: 10px;
+}
+
+.filter-actions button.team-bond-planner:hover {
+    background-color: #218838;
+}
+
+/* 响应式设计 */
+@media (max-width: 1200px) {
+    .team-slots {
+        grid-template-columns: repeat(3, 1fr);
+    }
+}
+
+@media (max-width: 768px) {
+    .team-slots {
+        grid-template-columns: repeat(2, 1fr);
+    }
+
+    .team-stats {
+        grid-template-columns: 1fr;
+    }
+}

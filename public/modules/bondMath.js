@@ -1,0 +1,643 @@
+import { BOND_CE_TRAIT_MAP, UNIVERSAL_BOND_CES, TEAM_SIZE } from './constants.js?v=4';
+import { filterServantsByCriteria } from './utils.js?v=4';
+
+/**
+ * 获取牵绊礼装的加成率
+ * @param {string} traitValue - 特性值
+ * @returns {number} - 加成率
+ */
+export function getBondCEBonusRate(traitValue) {
+    if (BOND_CE_TRAIT_MAP && BOND_CE_TRAIT_MAP[traitValue]) {
+        return BOND_CE_TRAIT_MAP[traitValue].bonusRate || 0.2;
+    }
+    return 0.2; // 默认 20%
+}
+
+/**
+ * 获取牵绊礼装的 cost
+ * @param {*} ce - 礼装对象
+ * @param {string} traitValue - 特性值
+ * @returns {number} - cost 值
+ */
+export function getBondCECost(ce, traitValue) {
+    // 如果礼装对象有指定 cost，优先使用
+    if (ce && ce.cost !== undefined) {
+        return ce.cost;
+    }
+    // 如果是通用加成礼装
+    if (ce && ce.universalType && UNIVERSAL_BOND_CES[ce.universalType]) {
+        return UNIVERSAL_BOND_CES[ce.universalType].cost || 12;
+    }
+    // 否则从配置中获取
+    if (BOND_CE_TRAIT_MAP && BOND_CE_TRAIT_MAP[traitValue]) {
+        return BOND_CE_TRAIT_MAP[traitValue].cost || 12;
+    }
+    return 12; // 默认 12
+}
+
+/**
+ * 根据用户选项筛选从者池
+ * @param {Array} allServants - 所有从者数据
+ * @param {Object} userOptions - 用户筛选选项
+ * @returns {Array} 筛选后的从者池
+ */
+export function filterServantsByUserOptions(allServants, userOptions) {
+    let filteredServants = [...allServants];
+
+    if (userOptions.servantOwned || userOptions.servantUpgradable) {
+        if (userOptions.servantOwned) {
+            // 只选择已拥有从者（根据 status 字段判断，'2'表示拥有）
+            filteredServants = filteredServants.filter(servant => servant.status === '2');
+        }
+
+        if (userOptions.servantUpgradable) {
+            // 只选择牵绊可升级从者
+            filteredServants = filteredServants.filter(servant => {
+                const status = servant.status || '0';
+                const isOwned = status === '2';
+
+                if (!isOwned) {
+                    return false;
+                }
+
+                const friendshipRank = servant.friendshipRank || 0;
+                const friendshipExceedCount = servant.friendshipExceedCount || 0;
+                const bondGrowth = servant.bondGrowth || [];
+                const rankDiff = friendshipRank - friendshipExceedCount;
+
+                // 可升级条件：1. 牵绊等级未达到最高等级；2. 不是待开放状态
+                if (bondGrowth.length > 0 && friendshipRank < bondGrowth.length && rankDiff < 10) {
+                    return true;
+                }
+
+                return false;
+            });
+        }
+
+        if (filteredServants.length === 0) {
+            console.warn('⚠️ 筛选后从者池为空，将使用所有从者');
+            filteredServants = allServants;
+        }
+    }
+
+    return filteredServants;
+}
+
+/**
+ * 构建己方礼装池（包含通用加成礼装和特性加成礼装）
+ * @param {Object} userOptions - 用户选项
+ * @returns {Array} 礼装池数组
+ */
+export function buildOwnCEPool(userOptions) {
+    const cePool = [];
+
+    // 添加迦勒底午餐时光
+    if (userOptions.ownLunch !== false) {
+        for (let i = 0; i < UNIVERSAL_BOND_CES.caldel_lunch.maxCount; i++) {
+            cePool.push({
+                type: 'universal',
+                universalType: 'caldel_lunch',
+                name: UNIVERSAL_BOND_CES.caldel_lunch.name,
+                bonusRate: UNIVERSAL_BOND_CES.caldel_lunch.bonusRate
+            });
+        }
+    }
+
+    // 添加牵绊 5% 通用加成礼装
+    if (userOptions.ownBond5 !== false) {
+        const ownBond5Max = userOptions.ownBond5Max || 4;
+        for (let i = 0; i < ownBond5Max; i++) {
+            cePool.push({
+                type: 'universal',
+                universalType: 'bond_5_ce',
+                name: UNIVERSAL_BOND_CES.bond_5_ce.name,
+                bonusRate: UNIVERSAL_BOND_CES.bond_5_ce.bonusRate
+            });
+        }
+    }
+
+    // 添加牵绊特性加成礼装（仅添加用户勾选的）
+    if (typeof BOND_CE_TRAIT_MAP !== 'undefined' && BOND_CE_TRAIT_MAP) {
+        Object.entries(BOND_CE_TRAIT_MAP).forEach(([traitKey, config]) => {
+            const checkbox = document.getElementById(`trait-${traitKey}`);
+            const isChecked = checkbox?.checked ?? true;
+
+            if (isChecked) {
+                cePool.push({
+                    type: 'trait',
+                    trait: traitKey,
+                    name: typeof config === 'object' ? config.name : config,
+                    bonusRate: config.bonusRate || 0.2
+                });
+            }
+        });
+    }
+
+    return cePool;
+}
+
+/**
+ * 构建助战礼装池
+ * @param {Object} userOptions - 用户选项
+ * @returns {Array} 助战礼装池数组
+ */
+export function buildSupportCEPool(userOptions) {
+    const supportCEPool = [];
+
+    // 添加所有牵绊特性加成礼装（仅添加用户勾选的）
+    if (typeof BOND_CE_TRAIT_MAP !== 'undefined' && BOND_CE_TRAIT_MAP) {
+        Object.entries(BOND_CE_TRAIT_MAP).forEach(([traitKey, config]) => {
+            const checkbox = document.getElementById(`trait-${traitKey}`);
+            const isChecked = checkbox?.checked ?? true;
+
+            if (isChecked) {
+                supportCEPool.push({
+                    type: 'trait',
+                    trait: traitKey,
+                    name: typeof config === 'object' ? config.name : config,
+                    bonusRate: config.bonusRate || 0.2
+                });
+            }
+        });
+    }
+
+    // 添加迦勒底午茶时光（如果用户选择了）
+    if (userOptions.supportTea !== false) {
+        supportCEPool.push({
+            type: 'universal',
+            universalType: 'caldel_tea',
+            name: UNIVERSAL_BOND_CES.caldel_tea.name,
+            ownBonusRate: UNIVERSAL_BOND_CES.caldel_tea.ownBonusRate,
+            supportBonusRate: UNIVERSAL_BOND_CES.caldel_tea.supportBonusRate
+        });
+    }
+
+    return supportCEPool;
+}
+
+/**
+ * 读取用户选项（统一入口）
+ * @returns {Object} 用户选项对象
+ */
+export function readUserOptions() {
+    return {
+        // 礼装选项
+        ownLunch: document.getElementById('own-lunch')?.checked ?? true,
+        ownBond5: document.getElementById('own-bond5')?.checked ?? true,
+        ownBond5Max: parseInt(document.getElementById('own-bond5-max')?.value) || 4,
+        supportTea: document.getElementById('support-tea')?.checked ?? true,
+        // 从者筛选选项
+        servantOwned: document.getElementById('servant-owned')?.checked ?? true,
+        servantUpgradable: document.getElementById('servant-upgradable')?.checked ?? true
+    };
+}
+
+// key: cost 值，value: { id, name, traits }[] (按 cost 分组的从者列表)
+export const servantCostGroupCache = new Map();
+
+// key: 特性值，value: { id, cost }[] (符合该特性的从者列表)
+export const bondCEFilterCache = new Map();
+
+export function buildServantCostGroupCache(filteredServants) {
+    servantCostGroupCache.clear();
+
+    filteredServants.forEach(servant => {
+        const cost = servant.cost || 0;
+        if (!servantCostGroupCache.has(cost)) {
+            servantCostGroupCache.set(cost, []);
+        }
+        servantCostGroupCache.get(cost).push(servant);
+    });
+}
+
+/**
+ * 清除牵绊礼装筛选缓存
+ * @param {string} cacheKey - 可选，指定要清除的缓存键（即特性值），不传则清空所有
+ */
+export function clearBondCEFilterCache(cacheKey = null) {
+    if (cacheKey) {
+        bondCEFilterCache.delete(cacheKey);
+    } else {
+        bondCEFilterCache.clear();
+    }
+}
+
+/**
+ * 清除从者 cost 分组缓存
+ * @param {number} cost - 可选，指定要清除的 cost 值，不传则清空所有
+ */
+export function clearServantCostGroupCache(cost = null) {
+    if (cost !== null && cost !== undefined) {
+        servantCostGroupCache.delete(cost);
+    } else {
+        servantCostGroupCache.clear();
+    }
+}
+
+/**
+ * 自动缓存牵绊礼装特性条件的每一项筛选结果
+ * @param {Array} allServants - 所有从者数据
+ */
+export function cacheBondCETraits(allServants) {
+    if (!allServants || !Array.isArray(allServants) || allServants.length === 0) {
+        return;
+    }
+
+    // 从全局配置获取所有牵绊礼装特性筛选项
+    const bondCeTraits = Object.entries(BOND_CE_TRAIT_MAP).map(([value, config]) => ({
+        value,
+        name: config.name || value
+    }));
+
+    // 遍历每个特性，创建临时筛选条件并执行筛选
+    bondCeTraits.forEach(trait => {
+        // 创建只包含当前特性的筛选条件对象，并增加牵绊可升级维度选"是"
+        const tempFilters = {
+            bondCe: new Set([trait.value]),
+            friendshipUpgrade: new Set(['yes'])  // 增加牵绊可升级选"是"
+        };
+
+        // 使用通用筛选函数获取符合该特性的从者
+        const filteredServants = filterServantsByCriteria(allServants, tempFilters);
+
+        // 提取 id 和 cost 并缓存
+        const cachedResult = filteredServants.map(servant => ({
+            id: servant.id,
+            cost: servant.cost || 0
+        }));
+
+        // 直接使用特性值作为缓存键
+        bondCEFilterCache.set(trait.value, cachedResult);
+    });
+
+    // 为每个从者添加受加成的特性礼装列表
+    allServants.forEach(servant => {
+        // 找出该从者受哪些特性礼装加成
+        const applicableTraits = [];
+
+        bondCeTraits.forEach(trait => {
+            const cachedServants = bondCEFilterCache.get(trait.value) || [];
+            const isMatched = cachedServants.some(s => s.id === servant.id);
+
+            if (isMatched) {
+                applicableTraits.push(trait.value);
+            }
+        });
+
+        // 添加到从者对象上
+        servant.bondCETraits = applicableTraits;
+    });
+}
+
+/**
+ * 计算队伍的总 cost
+ * @param {Array} team - 队伍数组，包含最多 6 个从者 + 礼装组合对象
+ *                      每个元素结构：{ servant: {...}, ce: {...}, isSupport: boolean }
+ * @returns {Object} - 包含总 cost 和详细计算信息
+ */
+export function calculateTeamCost(team) {
+    if (!team || !Array.isArray(team)) {
+        return {
+            totalCost: 0,
+            details: [],
+            error: '无效的队伍数据'
+        };
+    }
+
+    const details = [];
+    let totalCost = 0;
+
+    for (let i = 0; i < Math.min(team.length, TEAM_SIZE); i++) {
+        const teamMember = team[i];
+
+        if (!teamMember) {
+            continue;
+        }
+
+        // 使用 teamMember 的 isSupport 属性
+        const isSupport = !!teamMember.isSupport;
+
+        // teamMember 结构：{ servant: {...}, ce: {...}, isSupport: boolean }
+        const servant = teamMember.servant;
+        const ce = teamMember.ce || {}; // 礼装对象
+
+        if (!servant) {
+            console.warn(`位置 ${i + 1} 缺少从者信息`);
+            continue;
+        }
+
+        // 获取从者的 cost（直接从 servant 对象中获取）
+        let servantCost = 0;
+        if (!isSupport) {
+            servantCost = servant.cost || 0;
+        }
+        // 助战从者的 cost 为 0
+
+        // 获取礼装的 cost
+        let ceCost = 0;
+        if (!isSupport && teamMember.ce) {
+            // 非助战位置且有礼装时才计算 cost
+            ceCost = getBondCECost(teamMember.ce, teamMember.ce.trait);
+        }
+        // 助战位置的礼装 cost 为 0
+
+        // 该位置的总 cost = 从者 cost + 礼装 cost
+        const positionTotalCost = servantCost + ceCost;
+        totalCost += positionTotalCost;
+
+        details.push({
+            index: i + 1,
+            servantId: servant.id,
+            servantName: servant.name || `从者${servant.id}`,
+            ceId: ce.id || null,
+            ceName: ce.name || '牵绊礼装',
+            isSupport: isSupport,
+            servantCost: servantCost,
+            ceCost: ceCost,
+            totalCost: positionTotalCost
+        });
+    }
+
+    return {
+        totalCost: totalCost,
+        details: details,
+        summary: {
+            servantsCount: team.length,
+            ownServantsCount: team.filter(m => m && !m.isSupport).length,
+            supportServantCount: team.filter(m => m && m.isSupport).length,
+            totalServantCost: details.reduce((sum, d) => sum + d.servantCost, 0),
+            totalCECost: details.reduce((sum, d) => sum + d.ceCost, 0)
+        }
+    };
+}
+
+/**
+ * 验证队伍是否有效
+ * @param {Array} team - 队伍数组
+ *                      每个元素结构：{ servant: {...}, ce: {...}, isSupport: boolean }
+ * @returns {Object} - 验证结果
+ */
+export function validateTeam(team) {
+    if (!team || !Array.isArray(team)) {
+        return {valid: false, error: '队伍必须是数组格式'};
+    }
+
+    if (team.length > TEAM_SIZE) {
+        return {valid: false, error: `队伍最多只能有${TEAM_SIZE}个从者`};
+    }
+
+    if (team.length === 0) {
+        return {valid: false, error: '队伍不能为空'};
+    }
+
+    // 检查是否有且只有一个助战
+    const supportCount = team.filter(m => m && m.isSupport).length;
+    if (supportCount === 0) {
+        return {valid: false, error: '队伍必须包含一个助战从者'};
+    }
+    if (supportCount > 1) {
+        return {valid: false, error: '队伍中只能有一个助战从者'};
+    }
+
+    // 检查是否有重复的从者（助战从者除外）
+    const ownServants = team.filter(m => m && !m.isSupport);
+    const uniqueIds = new Set(ownServants.map(s => s.id));
+    if (uniqueIds.size !== ownServants.length) {
+        return {valid: false, error: '自己的从者不能重复'};
+    }
+
+    return {valid: true, error: null};
+}
+
+/**
+ * 计算队伍的总牵绊获取量（包含通用加成礼装）
+ * @param {Array} team - 队伍数组，包含最多 6 个从者 + 礼装组合对象
+ *                      每个元素结构：{ servant: {...}, ce: {...}, isSupport: boolean }
+ * @returns {Object} - 包含总牵绊获取量和详细计算信息
+ */
+export function calculateTeamBondGain(team) {
+    if (!team || !Array.isArray(team)) {
+        return {
+            totalBondGain: 0,
+            details: [],
+            error: '无效的队伍数据'
+        };
+    }
+
+    const details = [];
+
+    // 收集队伍中所有从者（包括助战）装备的牵绊礼装信息
+    const teamCEList = [];  // [{trait, position, isSupport}, ...]
+
+    // 收集通用加成礼装
+    const universalCEs = [];
+
+    // 记录每个从者吃到的礼装加成（在函数开始时就初始化）
+    const servantCEBonusMap = new Map();  // key: servant.id, value: [{trait, bonus, ceIndex}, ...]
+
+    for (let i = 0; i < Math.min(team.length, TEAM_SIZE); i++) {
+        const teamMember = team[i];
+        if (!teamMember || !teamMember.servant) continue;
+
+        const ce = teamMember.ce;
+        const position = i + 1; // 位置序号（1-6）
+        const isSupport = !!teamMember.isSupport;
+
+        if (ce && ce.trait) {
+            // 特性加成礼装
+            teamCEList.push({
+                trait: ce.trait,
+                position: position,
+                isSupport: isSupport
+            });
+        }
+        // 检查是否是通用加成礼装
+        if (ce && UNIVERSAL_BOND_CES[ce.universalType]) {
+            universalCEs.push({
+                ...UNIVERSAL_BOND_CES[ce.universalType],
+                isSupport: isSupport,
+                position: position
+            });
+        }
+    }
+
+    // 遍历队伍中的每张牵绊礼装 - 特性加成礼装部分
+    teamCEList.forEach((ceInfo) => {
+        const cachedList = bondCEFilterCache.get(ceInfo.trait);
+        if (!cachedList) return;
+
+        // 统计队伍中符合该礼装条件的己方从者数量
+        let matchCount = 0;
+        for (let i = 0; i < Math.min(team.length, TEAM_SIZE); i++) {
+            const teamMember = team[i];
+            // 只统计非助战位置的己方从者
+            if (!teamMember || !teamMember.servant || teamMember.isSupport) continue;
+
+            const servant = teamMember.servant;
+            // 检查该从者是否在该礼装的筛选结果中
+            const isMatch = cachedList.some(cached => cached.id === servant.id);
+
+            if (isMatch) {
+                matchCount++;
+                // 记录该从者吃到这张礼装的加成
+                const bonusRate = getBondCEBonusRate(ceInfo.trait);
+                const ceBonusItem = {
+                    trait: ceInfo.trait,
+                    bonus: bonusRate,
+                    ceIndex: ceInfo.position,  // 使用礼装所在的位置序号
+                    isUniversal: false
+                };
+                if (!servantCEBonusMap.has(servant.id)) {
+                    servantCEBonusMap.set(servant.id, []);
+                }
+                servantCEBonusMap.get(servant.id).push(ceBonusItem);
+            }
+        }
+    });
+
+    // 计算通用加成礼装的加成
+    universalCEs.forEach((universalCE) => {
+        const ownServantsCount = team.filter(m => m && !m.isSupport && m.servant).length;
+
+        if (universalCE.id === 'universal_caldel_lunch') {
+            // 迦勒底午餐时光：所有从者 +10%
+
+            // 记录每个从者吃到的加成
+            team.forEach((teamMember, i) => {
+                if (!teamMember || !teamMember.servant || teamMember.isSupport) return;
+                const ceBonusItem = {
+                    universalName: universalCE.name,
+                    bonus: universalCE.bonusRate,
+                    ceIndex: universalCE.position,  // 使用礼装所在的位置序号
+                    isUniversal: true
+                };
+                if (!servantCEBonusMap.has(teamMember.servant.id)) {
+                    servantCEBonusMap.set(teamMember.servant.id, []);
+                }
+                servantCEBonusMap.get(teamMember.servant.id).push(ceBonusItem);
+            });
+        } else if (universalCE.id === 'universal_caldel_tea') {
+            // 迦勒底午茶时光：根据装备位置决定加成
+            // 记录每个从者吃到的加成
+            team.forEach((teamMember, i) => {
+                if (!teamMember || !teamMember.servant || teamMember.isSupport) return;
+                const bonusRate = universalCE.isSupport ? universalCE.supportBonusRate : universalCE.ownBonusRate;
+                const ceBonusItem = {
+                    universalName: universalCE.name,
+                    bonus: bonusRate,
+                    ceIndex: universalCE.position,  // 使用礼装所在的位置序号
+                    isUniversal: true
+                };
+                if (!servantCEBonusMap.has(teamMember.servant.id)) {
+                    servantCEBonusMap.set(teamMember.servant.id, []);
+                }
+                servantCEBonusMap.get(teamMember.servant.id).push(ceBonusItem);
+            });
+        } else if (universalCE.id === 'universal_bond_5_ce') {
+            // 牵绊 5% 通用加成礼装：所有从者 +5%
+
+            // 记录每个从者吃到的加成
+            team.forEach((teamMember, i) => {
+                if (!teamMember || !teamMember.servant || teamMember.isSupport) return;
+                const ceBonusItem = {
+                    universalName: universalCE.name,
+                    bonus: universalCE.bonusRate,
+                    ceIndex: universalCE.position,  // 使用礼装所在的位置序号
+                    isUniversal: true
+                };
+                if (!servantCEBonusMap.has(teamMember.servant.id)) {
+                    servantCEBonusMap.set(teamMember.servant.id, []);
+                }
+                servantCEBonusMap.get(teamMember.servant.id).push(ceBonusItem);
+            });
+        }
+    });
+
+    // 生成每个从者的详细信息
+    for (let i = 0; i < Math.min(team.length, TEAM_SIZE); i++) {
+        const teamMember = team[i];
+
+        // 跳过空位
+        if (!teamMember) {
+            continue;
+        }
+
+        const isSupport = !!teamMember.isSupport;
+        const position = i + 1; // 位置序号（1-6）
+
+        if (!teamMember.servant) {
+            continue;
+        }
+
+        const servant = teamMember.servant;
+        const ce = teamMember.ce;
+
+        // 如果是助战从者，不计入牵绊获取
+        if (isSupport) {
+            details.push({
+                index: i + 1,
+                servantId: servant.id,
+                servantName: servant.name || `从者${servant.id}`,
+                isSupport: true,
+                ceBonusList: [],
+                totalCeBonus: 0,
+                note: '助战从者',
+                isFrontRow: false,
+                frontRowBonus: 1.0
+            });
+            continue;
+        }
+
+        // 计算该从者吃到的所有礼装加成
+        const ceBonusList = servantCEBonusMap.get(servant.id) || [];
+        const totalCeBonus = ceBonusList.reduce((sum, item) => sum + item.bonus, 0);
+
+        // 分离特性加成礼装和通用加成礼装
+        const traitCEBonusList = ceBonusList.filter(item => !item.isUniversal);
+        const universalCEBonusList = ceBonusList.filter(item => item.isUniversal);
+
+        // 判断是否为前排（前 3 个位置）
+        const isFrontRow = position <= 3;
+        // 前排加成系数 1.2，后排 1.0
+        const frontRowBonus = isFrontRow ? 1.2 : 1.0;
+
+        details.push({
+            index: i + 1,
+            servantId: servant.id,
+            servantName: servant.name || `从者${servant.id}`,
+            isSupport: false,
+            ceBonusList: ceBonusList,  // 该从者吃到的所有礼装加成 [{trait, bonus, ceIndex}]
+            traitCEBonusList: traitCEBonusList,  // 特性加成礼装
+            universalCEBonusList: universalCEBonusList,  // 通用加成礼装
+            totalCeBonus: totalCeBonus,  // 该从者的总礼装加成
+            note: totalCeBonus > 0 ? `受到 ${ceBonusList.length} 张礼装加成` : '无加成',
+            isFrontRow: isFrontRow,  // 是否前排
+            frontRowBonus: frontRowBonus  // 前排加成系数
+        });
+    }
+
+    // 重新计算考虑前排加成后的总牵绊获取量
+    let adjustedTotalBondGain = 0;
+    details.forEach(detail => {
+        if (!detail.isSupport) {
+            // 前排加成：(1 + 礼装加成) × 1.2 - 1
+            // 例如：礼装加成 35%，前排获得 (1 + 0.35) × 1.2 - 1 = 1.62 - 1 = 0.62 (62%)
+            const baseWithBonus = 1 + detail.totalCeBonus;
+            const frontRowMultiplier = detail.frontRowBonus;
+            const finalBondGain = baseWithBonus * frontRowMultiplier - 1;
+            adjustedTotalBondGain += finalBondGain;
+        }
+    });
+
+    return {
+        totalBondGain: adjustedTotalBondGain,  // 总牵绊获取量（考虑前排加成）
+        details: details,
+        summary: {
+            servantsCount: team.length,  // 队伍总人数
+            totalCEBonus: adjustedTotalBondGain,  // 礼装总加成（考虑前排加成后的实际值）
+            adjustedTotalBondGain: adjustedTotalBondGain,  // 调整后的总牵绊获取量
+            bondGainPercentage: `${(adjustedTotalBondGain * 100).toFixed(1)}%`,  // 总牵绊获取百分比
+            frontRowBonusInfo: '前排 (1-3) 牵绊加成 ×1.2'  // 前排加成说明
+        }
+    };
+}
