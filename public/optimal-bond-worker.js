@@ -178,9 +178,9 @@ function evaluateFixedSetup(servantCosts, ownCEs, supportCE, supportPos, servant
     const fullCEPool = [...ownCEs, supportCE];
     const universalBonus = fullCEPool.reduce((sum, ce) => {
         if (!ce) return sum;
-        if (ce.id === 'universal_chaldea_lunchtime') return sum + 0.1;
-        if (ce.id === 'universal_chaldea_teatime') return sum + (ce.currentBonus || 0.05);
-        if (ce.id === 'universal_bond_5_ce') return sum + 0.05;
+        if (ce.universalType === 'chaldea_lunchtime') return sum + 0.1;
+        if (ce.universalType === 'chaldea_teatime') return sum + (ce.currentBonus || 0.05);
+        if (ce.universalType === 'bond_5_ce') return sum + 0.05;
         return sum;
     }, 0);
     
@@ -193,6 +193,7 @@ function evaluateFixedSetup(servantCosts, ownCEs, supportCE, supportPos, servant
         const candidates = servantCostGroups.get(cost) || [];
         let bestS = null;
         let maxExtra = -1;
+        let tiedCandidates = [];
 
         for (const s of candidates) {
             if (usedServantIds.has(s.id)) continue;
@@ -200,14 +201,25 @@ function evaluateFixedSetup(servantCosts, ownCEs, supportCE, supportPos, servant
             if (extra > maxExtra) {
                 maxExtra = extra;
                 bestS = s;
+                tiedCandidates = [s];
+            } else if (extra === maxExtra) {
+                tiedCandidates.push(s);
             }
         }
         if (!bestS) return null;
-        selectedServants.push({ servant: bestS, extraBonus: maxExtra });
+        selectedServants.push({ servant: bestS, extraBonus: maxExtra, alternatives: tiedCandidates });
         usedServantIds.add(bestS.id);
     }
 
-    // 3. 位次优化：将加成最高的从者放在前排
+    // 3. 候选从者去重：从 alternatives 中剔除已经在 team 中的从者
+    const finalTeamIds = new Set(selectedServants.map(s => s.servant.id));
+    selectedServants.forEach(sData => {
+        sData.alternatives = sData.alternatives
+            .filter(alt => !finalTeamIds.has(alt.id))
+            .map(alt => alt.name); // 只保留名字以减小传输体积
+    });
+
+    // 4. 位次优化：将加成最高的从者放在前排
     const isSupportInFront = supportPos < 3;
     const teamBonus = isSupportInFront ? 0.04 : 0;
     
@@ -232,7 +244,8 @@ function evaluateFixedSetup(servantCosts, ownCEs, supportCE, supportPos, servant
             servant: sData.servant, 
             ce: ownCEs[sIdx] || null, 
             isSupport: false,
-            multiplier: totalMultiplier 
+            multiplier: totalMultiplier,
+            alternatives: sData.alternatives // 传递备选列表
         };
         sIdx++;
     });

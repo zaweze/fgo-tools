@@ -497,8 +497,23 @@ async function generateConsolidatedData(basicServants, extraTraits) {
 
 // 检查文件内容是否为 Base64 编码
 function isBase64Content(content) {
+    if (!content || typeof content !== 'string') return false;
+    
+    // 如果开头已经是 { 则很大可能不是 Base64 而是 JSON
+    if (content.trim().startsWith('{')) return false;
+
+    // 针对用户提到的情况：如果 Base64 包含 URL 编码（如 %3D）
+    let testStr = content.trim();
+    if (testStr.includes('%')) {
+        try {
+            testStr = decodeURIComponent(testStr);
+        } catch (e) {
+            // 如果 URL 解码失败，保留原样尝试
+        }
+    }
+
     // 移除换行符和空格
-    const cleanStr = content.replace(/\s/g, '');
+    const cleanStr = testStr.replace(/\s/g, '');
 
     // 检查字符集：只能包含 Base64 字符
     const base64Chars = /^[A-Za-z0-9+/]*={0,2}$/;
@@ -506,21 +521,15 @@ function isBase64Content(content) {
         return false;
     }
 
-    // 检查长度：必须是 4 的倍数
+    // 检查长度：必须是 4 的倍数（这是 Base64 的规范要求）
     if (cleanStr.length % 4 !== 0) {
         return false;
     }
 
-    // 检查填充字符位置
-    const equalsCount = (cleanStr.match(/=/g) || []).length;
-    if (equalsCount > 2) {
-        return false;
-    }
-
-    // 尝试解码验证
+    // 尝试解码并检查结果是否像 JSON 以进行二次确认
     try {
-        Buffer.from(cleanStr, 'base64');
-        return true;
+        const decoded = Buffer.from(cleanStr, 'base64').toString('utf8');
+        return decoded.trim().startsWith('{') || decoded.trim().startsWith('[');
     } catch (error) {
         return false;
     }
@@ -605,8 +614,20 @@ async function copyLatestToploginData() {
         // 检查是否为 Base64 编码
         if (isBase64Content(content)) {
             console.log(`检测到文件内容为 Base64 编码，正在进行解码...`);
+            
+            // 处理可能存在的 URL 编码（如 %3D 转为 =）
+            let cleanBase64 = content.trim();
+            if (cleanBase64.includes('%')) {
+                try {
+                    cleanBase64 = decodeURIComponent(cleanBase64);
+                    console.log('检测到 URL 编码，已完成 URL 解码');
+                } catch (e) {
+                    console.warn('URL 解码失败，尝试直接作为 Base64 处理:', e.message);
+                }
+            }
+
             // Base64 解码
-            const decodedContent = Buffer.from(content.trim(), 'base64').toString('utf8');
+            const decodedContent = Buffer.from(cleanBase64, 'base64').toString('utf8');
 
             // 验证明解码后的内容是否为有效的 JSON
             try {

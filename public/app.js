@@ -67,7 +67,7 @@ document.addEventListener('DOMContentLoaded', function () {
         })
     ])
         .then(([servants, user]) => {
-            if (servants) {
+            if (servants && Array.isArray(servants)) {
                 // 预计算和缓存数据，提升筛选和搜索性能
                 allServants = servants.map(servant => {
                     const extractedTraits = getAllServantTraits(servant);
@@ -108,6 +108,9 @@ document.addEventListener('DOMContentLoaded', function () {
                 if (user) {
                     window.masterUser = user;
                 }
+            } else {
+                const errorMsg = (servants && servants.error) ? servants.error : '返回的从者数据格式不正确';
+                throw new Error(errorMsg);
             }
         })
         .catch(error => {

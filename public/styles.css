@@ -620,9 +620,7 @@ h1 {
     border-color: #EAEAC3;
 }
 
-.diamond-rank.partially-filled {
-    /* 基础样式，实际背景由内联样式动态设置 */
-}
+
 
 .diamond-rank.level-1 {
     background: radial-gradient(circle, #FFFFFF, #3284C5); /* 蓝色中心发光渐变，中心接近白色 */
@@ -1201,7 +1199,7 @@ h1 {
 }
 
 .team-slot {
-    height: 545px; /* 调整高度以适配 1/4 上移布局 */
+    min-height: 545px; /* 改为最小高度，允许向下扩展 */
     width: 148px;
     border: 2px dashed #ced4da;
     border-radius: 8px;
@@ -1212,7 +1210,7 @@ h1 {
     cursor: pointer;
     transition: all 0.2s ease;
     position: relative;
-    overflow: hidden;
+    overflow: visible; /* 修改为 visible 确保内容不被裁剪 */
     box-sizing: content-box;
 }
 
@@ -1500,4 +1498,49 @@ h1 {
     .team-stats {
         grid-template-columns: 1fr;
     }
+}
+
+/* 可替换从者列表样式 */
+.slot-alternatives {
+    background-color: rgba(255, 255, 255, 0.85);
+    border-top: 1px solid rgba(0, 0, 0, 0.05);
+    padding: 6px 8px;
+    font-size: 11px;
+    z-index: 6;
+    backdrop-filter: blur(4px);
+    max-height: 150px; /* 稍微增加最大高度 */
+    overflow-y: auto;
+    width: 100%;
+    box-sizing: border-box;
+    flex-shrink: 0; /* 防止在 Flex 布局中被压缩 */
+}
+
+.alternatives-label {
+    font-weight: bold;
+    color: #6c757d;
+    margin-bottom: 3px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.alternatives-list {
+    color: #495057;
+    line-height: 1.4;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.alternative-item {
+    background-color: rgba(0, 123, 255, 0.1);
+    color: #007bff;
+    padding: 1px 4px;
+    border-radius: 3px;
+    white-space: nowrap;
+}
+
+.no-alternatives {
+    color: #adb5bd;
+    font-style: italic;
 }

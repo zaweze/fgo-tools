@@ -210,6 +210,29 @@ function updateTeamDisplay(team) {
         } else if (bonusRate) {
             bonusRate.textContent = '0%';
         }
+
+        // --- 新增：更新可替换从者列表 ---
+        let alternativesContainer = slotElement.querySelector('.slot-alternatives');
+        if (!alternativesContainer) {
+            alternativesContainer = document.createElement('div');
+            alternativesContainer.className = 'slot-alternatives';
+            slotElement.appendChild(alternativesContainer);
+        }
+
+        if (teamMember && teamMember.alternatives && teamMember.alternatives.length > 0) {
+            const listHtml = teamMember.alternatives.map(name => `<span class="alternative-item">${name}</span>`).join('');
+            alternativesContainer.innerHTML = `
+                <div class="alternatives-label">
+                    <svg t="1710214000000" viewBox="0 0 1024 1024" version="1.1" xmlns="http://www.w3.org/2000/svg" p-id="4256" width="12" height="12"><path d="M512 0a512 512 0 1 0 512 512A512 512 0 0 0 512 0z m0 928a416 416 0 1 1 416-416 416 416 0 0 1-416 416z" fill="#666666" p-id="4257"></path><path d="M544 256h-64v288h224v-64H544V256z" fill="#666666" p-id="4258"></path></svg>
+                    <span>同加成可选:</span>
+                </div>
+                <div class="alternatives-list">${listHtml}</div>
+            `;
+            alternativesContainer.style.display = 'block';
+        } else {
+            alternativesContainer.innerHTML = '';
+            alternativesContainer.style.display = 'none';
+        }
     }
 
     updateTeamStats(team);
