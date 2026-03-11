@@ -294,8 +294,8 @@ h1 {
 }
 
 .filter-section {
-    margin-bottom: 10px;
-    padding-bottom: 8px;
+    margin-bottom: 4px; /* 从 10px 减小 */
+    padding-bottom: 4px; /* 从 8px 减小 */
     border-bottom: 1px solid #dee2e6;
 }
 
@@ -305,13 +305,14 @@ h1 {
 }
 
 .filter-section h2 {
-    margin: 0 0 10px 0;
+    margin: 0 0 6px 0;
     color: #333;
-    font-size: 16px;
+    font-size: 14px;
     display: flex;
     align-items: center;
     cursor: pointer;
-    position: relative; /* 为提示框提供定位上下文 */
+    position: relative;
+    user-select: none; /* 防止频繁点击时选中文字 */
 }
 
 .filter-section h2::before {
@@ -321,17 +322,17 @@ h1 {
 }
 
 .filter-section.collapsed h2::before {
-    content: '► ';
+    content: '► ' !important;
     margin-right: 5px;
 }
 
 .filter-section.collapsed > div {
-    display: none;
+    display: none !important;
 }
 
 .filter-actions {
-    margin-top: 8px;
-    padding-top: 8px;
+    margin-top: 5px; /* 从 8px 减小 */
+    padding-top: 5px; /* 从 8px 减小 */
     border-top: 1px solid #dee2e6;
 }
 
@@ -409,15 +410,15 @@ h1 {
 .filter-label {
     font-weight: bold;
     display: table-cell;
-    padding-right: 10px;
+    padding-right: 6px; /* 从 10px 减小 */
     vertical-align: top;
-    min-width: 60px;
+    min-width: 50px; /* 从 60px 减小 */
     white-space: nowrap;
 }
 
 .filter-options {
     display: table-cell;
-    padding-bottom: 5px;
+    padding-bottom: 2px; /* 从 5px 减小 */
 }
 
 .filter-actions-inline {
@@ -442,7 +443,7 @@ h1 {
 
 .filter-option {
     display: inline-block;
-    padding: 1px 8px;
+    padding: 1px 6px; /* 减小一点 padding */
     background-color: #e9ecef;
     border: 1px solid #ced4da;
     border-radius: 3px;
@@ -509,7 +510,7 @@ h1 {
 }
 
 .filter-actions button {
-    padding: 4px 12px;
+    padding: 2px 10px; /* 从 4/12 减小 */
     background-color: #007bff;
     color: white;
     border: none;
@@ -530,9 +531,10 @@ h1 {
 }
 
 .filter-summary {
-    margin-top: 5px;
+    margin-top: 2px; /* 从 5px 减小 */
     color: #666;
     font-style: italic;
+    font-size: 12px; /* 确保字号一致 */
 }
 
 .no-data {
@@ -975,7 +977,7 @@ h1 {
 /* 关闭按钮样式已移除 */
 
 .team-bond-panel-body {
-    padding: 20px;
+    padding: 10px 20px; /* 减小上下 padding */
 }
 
 /* 组队条件配置区域样式 */
@@ -984,20 +986,20 @@ h1 {
     border: none;
     border-radius: 0;
     padding: 0;
-    margin-bottom: 15px;
+    margin-bottom: 8px; /* 从 15px 减小 */
 }
 
 /* 通用礼装和特性礼装的标签样式统一 */
 .team-config .config-label {
-    font-size: 16px;
+    font-size: 14px; /* 从 16px 减小 */
     font-weight: bold;
     color: #333;
-    margin: 0 0 10px 0;
+    margin: 0 0 5px 0; /* 减小底部间距 */
     display: flex;
     align-items: center;
     cursor: default;
     position: relative;
-    padding: 8px 0;
+    padding: 4px 0; /* 从 8px 减小 */
     border-bottom: 2px solid #dee2e6;
 }
 
@@ -1010,7 +1012,7 @@ h1 {
 .config-section {
     margin-bottom: 0;
     background-color: transparent;
-    padding: 6px 0;
+    padding: 2px 0; /* 从 6px 减小 */
     border-radius: 0;
     border: none;
 }
@@ -1021,8 +1023,8 @@ h1 {
 
 .config-options {
     display: flex;
-    flex-direction: column; /* 垂直排列，每行独立 */
-    gap: 12px;
+    flex-direction: column;
+    gap: 8px; /* 从 12px 减小 */
 }
 
 .option-row {
@@ -1127,16 +1129,16 @@ h1 {
 .action-bar {
     display: flex;
     gap: 10px;
-    margin-bottom: 15px;
-    padding: 12px 0;
+    margin-bottom: 10px; /* 从 15px 减小 */
+    padding: 8px 0; /* 从 12px 减小 */
     background-color: transparent;
     border-radius: 0;
     border: none;
 }
 
 .action-btn {
-    padding: 10px 20px;
-    font-size: 14px;
+    padding: 8px 16px; /* 从 10/20 减小 */
+    font-size: 13px; /* 从 14px 减小 */
     font-weight: bold;
     color: white;
     background-color: #007bff;
@@ -1199,8 +1201,8 @@ h1 {
 }
 
 .team-slot {
-    height: 620px; /* 从 590px 增加到 620px */
-    width: 148px; /* 固定宽度与立绘一致 */
+    height: 545px; /* 调整高度以适配 1/4 上移布局 */
+    width: 148px;
     border: 2px dashed #ced4da;
     border-radius: 8px;
     padding: 0;
@@ -1211,7 +1213,7 @@ h1 {
     transition: all 0.2s ease;
     position: relative;
     overflow: hidden;
-    box-sizing: content-box; /* 边框不计入宽度 */
+    box-sizing: content-box;
 }
 
 .team-slot:hover {
@@ -1319,14 +1321,18 @@ h1 {
 }
 
 .slot-ce {
-    flex: 0 0 50px; /* 固定高度 50px（减小 10px）*/
+    flex: 0 0 50px;
     display: flex;
-    align-items: flex-start; /* 顶部对齐 */
+    align-items: flex-start;
     justify-content: center;
+    border-top: 1px solid rgba(0, 0, 0, 0.1);
     border-bottom: 1px solid #dee2e6;
-    background-color: #f8f9fa;
+    background-color: rgba(248, 249, 250, 0.9);
     position: relative;
-    padding-top: 6px; /* 顶部间距 */
+    padding-top: 6px;
+    margin-top: -94px; /* 改为遮挡 1/4 (375 * 0.25 = 93.75) */
+    z-index: 5;
+    backdrop-filter: blur(4px);
 }
 
 .slot-ce .slot-placeholder {
@@ -1334,13 +1340,15 @@ h1 {
 }
 
 .slot-bonus {
-    flex: 0 0 130px; /* 固定高度 130px */
+    flex: 0 0 130px;
     display: flex;
-    align-items: flex-start; /* 从顶部开始对齐 */
+    align-items: flex-start;
     justify-content: center;
-    background-color: #f1f3f5;
-    padding: 8px 0; /* 移除左右 padding，只保留上下 */
-    overflow: visible; /* 允许内容溢出显示 */
+    background-color: rgba(241, 243, 245, 0.9);
+    padding: 8px 0;
+    overflow: visible;
+    z-index: 5;
+    backdrop-filter: blur(4px);
 }
 
 .bonus-details {
@@ -1393,7 +1401,6 @@ h1 {
 
 .slot-cost {
     position: absolute;
-    bottom: 4px;
     right: 6px;
     font-size: 12px;
     font-weight: bold;
@@ -1402,6 +1409,17 @@ h1 {
     padding: 2px 6px;
     border-radius: 3px;
     border: 1px solid #ced4da;
+    z-index: 10;
+}
+
+/* 从者卡片里的 Cost：需要略高于 1/4 遮挡层 (94px) */
+.slot-servant .slot-cost {
+    bottom: 98px;
+}
+
+/* 礼装卡片里的 Cost：贴近底部即可 */
+.slot-ce .slot-cost {
+    bottom: 4px;
 }
 
 .slot-placeholder {

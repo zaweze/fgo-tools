@@ -348,9 +348,22 @@ function bindFilterSectionEvents() {
     const filterSectionHeaders = document.querySelectorAll('.filter-section h2');
 
     filterSectionHeaders.forEach(header => {
-        header.addEventListener('click', function () {
-            const section = this.parentElement;
-            section.classList.toggle('collapsed');
+        header.addEventListener('click', function (e) {
+            // 立即停止同名或冒泡事件，防止重复触发
+            e.stopImmediatePropagation();
+            
+            // 如果点击的是提示框内部，不触发折叠
+            if (e.target.closest('.filter-tooltip')) return;
+
+            // 检查冷却时间，防止过于频繁的连击
+            const now = Date.now();
+            if (this._lastToggle && now - this._lastToggle < 200) return;
+            this._lastToggle = now;
+
+            const section = this.closest('.filter-section');
+            if (section) {
+                section.classList.toggle('collapsed');
+            }
         });
     });
 }

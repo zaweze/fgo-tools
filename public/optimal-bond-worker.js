@@ -87,13 +87,23 @@ function generateAbstractCostConfigs(costLimit, cePool) {
             // CE 数量理论上最多就是 5 个 (己方从者位)
             for (let ceCount = 0; ceCount <= servantCount; ceCount++) {
                 
+                // 统计每种 Cost 礼装的具体拥有数量
+                const ceCostCounts = {};
+                cePool.forEach(ce => {
+                    const c = ce.cost || 12;
+                    ceCostCounts[c] = (ceCostCounts[c] || 0) + 1;
+                });
+
                 function getCECostDistributions(remainingCount, costIndex) {
                     if (remainingCount === 0) return [{}];
                     if (costIndex >= availableCECosts.length) return [];
                     
                     const cost = availableCECosts[costIndex];
+                    const maxAvailable = ceCostCounts[cost] || 0;
                     const results = [];
-                    for (let n = 0; n <= remainingCount; n++) {
+                    
+                    // 取剩余礼装槽位、当前 Cost 礼装拥有数、以及剩余总礼装需求中的最小值
+                    for (let n = 0; n <= Math.min(remainingCount, maxAvailable); n++) {
                         const subDists = getCECostDistributions(remainingCount - n, costIndex + 1);
                         subDists.forEach(sub => {
                             const dist = { ...sub };
@@ -105,6 +115,8 @@ function generateAbstractCostConfigs(costLimit, cePool) {
                 }
 
                 const ceDistributions = getCECostDistributions(ceCount, 0);
+
+                const minCECost = availableCECosts.length > 0 ? availableCECosts[availableCECosts.length - 1] : 999;
                 
                 for (const dist of ceDistributions) {
                     let ceTotalCost = 0;
@@ -113,8 +125,14 @@ function generateAbstractCostConfigs(costLimit, cePool) {
                     const totalCost = sCostSum + ceTotalCost;
                     if (totalCost > costLimit) continue;
 
-                    // 唯一合法的“剪枝”：如果 Cost 还有剩余且能多带一张礼装，且礼装位未满，则此子状态被包含在 ceCount+1 中
-                    // 但为了简单，我们全量保留，交给最终 Score 竞争
+                    // 剪枝增强：非饱和配置检查
+                    const remainingCost = costLimit - totalCost;
+                    
+                    // 1. 如果还能多塞一个人（3 Cost）且没满，剪掉
+                    if (servantCount < 5 && remainingCost >= 3) continue;
+                    
+                    // 2. 如果还能再多带一张礼装（minCECost）且没满，剪掉
+                    if (ceCount < servantCount && remainingCost >= minCECost) continue;
 
                     configs.push({
                         servantCount,
@@ -229,19 +247,29 @@ self.onmessage = function(e) {
     const { costLimit, supportCEPool, servantCostGroupCacheArray, cePool, bondCEMap } = payload;
     BOND_CE_TRAIT_MAP = bondCEMap;
     const servantCostGroups = new Map(servantCostGroupCacheArray);
-
     try {
+        // 制作高性能计算准备
         // 1. 生成抽象配置
         const abstractConfigs = generateAbstractCostConfigs(costLimit, cePool);
         
+        // 2. 礼装池预处理：按加成率降序排列，确保组合生成时高质量在前
+        const sortedCEPool = [...cePool].map(ce => {
+            const p = { ...ce };
+            if (ce.universalType === 'chaldea_teatime') p.currentBonus = 0.05;
+            else if (ce.universalType === 'chaldea_lunchtime') p.currentBonus = 0.1;
+            else if (ce.universalType === 'bond_5_ce') p.currentBonus = 0.05;
+            else p.currentBonus = BOND_CE_TRAIT_MAP[ce.trait]?.bonusRate || 0.2;
+            return p;
+        }).sort((a, b) => b.currentBonus - a.currentBonus);
+
         let bestResult = { totalScore: -1 };
         let evaluationCount = 0;
 
-        // 2. 遍历
+        // 3. 遍历
         for (const config of abstractConfigs) {
-            // 己方礼装按 Cost 分组缓存 (提高效率)
+            // 己方礼装按 Cost 分组缓存
             const ceBuckets = {};
-            cePool.forEach(ce => {
+            sortedCEPool.forEach(ce => {
                 const c = ce.cost || 12;
                 if (!ceBuckets[c]) ceBuckets[c] = [];
                 ceBuckets[c].push(ce);
@@ -263,7 +291,6 @@ self.onmessage = function(e) {
                     });
                 });
                 possibleOwnCECombos = nextGeneration;
-                if (possibleOwnCECombos.length > 500) break;
             }
 
             for (const supportCE of supportCEPool) {
@@ -279,17 +306,7 @@ self.onmessage = function(e) {
 
                 for (const supportPos of [2, 3]) { // 前排(3号位) vs 后排(4号位)
                     for (const ownCEs of possibleOwnCECombos) {
-                        // 给己方礼装标上当前加成
-                        const processedOwnCEs = ownCEs.map(ce => {
-                            const p = { ...ce };
-                            if (ce.universalType === 'chaldea_teatime') p.currentBonus = 0.05;
-                            else if (ce.universalType === 'chaldea_lunchtime') p.currentBonus = 0.1;
-                            else if (ce.universalType === 'bond_5_ce') p.currentBonus = 0.05;
-                            else p.currentBonus = BOND_CE_TRAIT_MAP[ce.trait]?.bonusRate || 0.2;
-                            return p;
-                        });
-
-                        const result = evaluateFixedSetup(config.servantCosts, processedOwnCEs, sCE, supportPos, servantCostGroups);
+                        const result = evaluateFixedSetup(config.servantCosts, ownCEs, sCE, supportPos, servantCostGroups);
                         evaluationCount++;
 
                         if (result && result.totalScore > bestResult.totalScore) {

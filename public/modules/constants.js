@@ -6,14 +6,14 @@ export const OWN_SERVANT_COUNT = 5;
 
 // 牵绊礼装特性映射表
 export const BOND_CE_TRAIT_MAP = {
-    'hasCostume': {name: '持有灵衣', bonusRate: 0.2, cost: 12},
+    'FSNServant': {name: 'Fate/stay night 从者', bonusRate: 0.1, cost: 9},
     'havingAnimalsCharacteristics': {name: '兽科从者', bonusRate: 0.2, cost: 12},
     'livingHuman': {name: '活在当下的人类', bonusRate: 0.2, cost: 12},
     'lawfulAndGood': {name: '秩序且善', bonusRate: 0.2, cost: 12},
     'casterClass': {name: '术阶', bonusRate: 0.2, cost: 12},
     'riderClass': {name: '骑阶', bonusRate: 0.2, cost: 12},
-    'lawfulAndFemale': {name: '秩序且女性', bonusRate: 0.2, cost: 12},
-    'FSNServant': {name: 'Fate/stay night 从者', bonusRate: 0.1, cost: 9}
+    'hasCostume': {name: '持有灵衣', bonusRate: 0.2, cost: 12},
+    'lawfulAndFemale': {name: '秩序且女性', bonusRate: 0.2, cost: 12}
 };
 
 // 通用加成礼装配置
