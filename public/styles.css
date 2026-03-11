@@ -1199,7 +1199,7 @@ h1 {
 }
 
 .team-slot {
-    height: 590px; /* 固定总高度：header(约 25) + servant(375) + ce(50) + bonus(130) + 边框间距 (约 10) */
+    height: 620px; /* 从 590px 增加到 620px */
     width: 148px; /* 固定宽度与立绘一致 */
     border: 2px dashed #ced4da;
     border-radius: 8px;
@@ -1347,29 +1347,48 @@ h1 {
     font-size: 11px;
     color: #495057;
     text-align: center;
-    padding: 4px;
+    padding: 6px;
     line-height: 1.4;
-    width: 100%; /* 占满宽度 */
-    white-space: nowrap; /* 文字不换行 */
+    width: 100%;
+    min-height: 54px; /* 增加高度以容纳换行 */
+    border-radius: 4px;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
 }
 
-.bonus-detail-item {
+.bonus-formula {
+    color: #666; /* 稍微淡一些的文字颜色 */
+    margin-top: 4px;
+    font-family: inherit;
+    white-space: normal; /* 允许换行 */
+    word-break: break-all;
+}
+
+/* 确保百分比数值在一块，不会在中间换行 */
+.bonus-formula span {
+    display: inline-block;
+    white-space: nowrap;
+}
+
+/* 礼装加成项特定样式：绿色，且单项不换行 */
+.ce-bonus-item {
+    color: #28a745; /* 醒目的绿色 */
+    font-weight: bold;
+    white-space: nowrap; /* 单项不换行 */
+}
+
+/* 列表形式的详情项 */
+.bonus-detail-item.ce-bonus-item {
     display: block;
     margin-bottom: 2px;
-    color: #28a745;
-    font-weight: bold;
-    word-wrap: break-word; /* 长单词自动换行 */
 }
 
 .bonus-total {
     display: block;
-    margin-top: 4px;
-    padding-top: 4px;
-    border-top: 1px solid #dee2e6;
     font-size: 13px;
     font-weight: bold;
     color: #007bff;
-    word-wrap: break-word; /* 长单词自动换行 */
 }
 
 .slot-cost {

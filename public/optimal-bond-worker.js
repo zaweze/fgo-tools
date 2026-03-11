@@ -110,7 +110,7 @@ function getBaseBondGain(team, bondCEMap) {
         if (!member.ce || member.isSupport) return;
         const ce = member.ce;
         if (ce.id.startsWith('ce_universal_')) {
-            const bonus = ce.universalType === 'caldel_lunch' ? 0.1 : 0.05;
+            const bonus = ce.universalType === 'chaldea_lunchtime' ? 0.1 : 0.05;
             ceBonusTotal += bonus;
             team.forEach((_, targetIdx) => {
                 if (!team[targetIdx].isSupport) {
@@ -156,15 +156,20 @@ function getBaseBondGain(team, bondCEMap) {
     });
 
     let totalGain = 0;
-    const frontRowMultiplier = 1.0;
-    const backRowMultiplier = 1.0;
+    
+    // 检查助战是否在前排
+    const supportPosition = team.findIndex(m => m && m.isSupport);
+    const isSupportInFront = supportPosition !== -1 && supportPosition < 3;
+    const supportBonusForTeam = isSupportInFront ? 0.04 : 0.0;
 
     team.forEach((member, i) => {
         if (member.isSupport || typeof member.servant.name === 'undefined') return;
         const isFrontRow = i < 3;
-        const multiplier = isFrontRow ? frontRowMultiplier : backRowMultiplier;
+        const baseMultiplier = isFrontRow ? 1.2 : 1.0;
+        const finalMultiplier = baseMultiplier + supportBonusForTeam;
+        
         const totalBonus = ceBonusTotal + servantBonuses[i];
-        const gain = multiplier * (1 + totalBonus);
+        const gain = finalMultiplier * (1 + totalBonus);
         totalGain += gain;
     });
 
@@ -214,7 +219,7 @@ self.onmessage = function(e) {
 
             for (const ceCost of combo.ceCosts) {
                 const ceIndex = availableCEs.findIndex(ce => {
-                    const actualCost = ce.type === 'trait' ? 12 : (ce.universalType === 'caldel_lunch' ? 12 : 9);
+                    const actualCost = ce.type === 'trait' ? 12 : (ce.universalType === 'chaldea_lunchtime' ? 12 : 9);
                     return actualCost === ceCost;
                 });
                 if (ceIndex !== -1) {

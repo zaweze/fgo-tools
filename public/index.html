@@ -244,7 +244,7 @@
                         <!-- 己方礼装 - 第一行 -->
                         <div class="option-row">
                             <span class="option-title">己方：</span>
-                            <label class="checkbox-label">
+                            <label class="checkbox-label" for="own-lunch">
                                 <input type="checkbox" id="own-lunch" checked>
                                 <span>迦勒底午餐时光 (10%)</span>
                             </label>
@@ -258,7 +258,7 @@
                         <!-- 助战礼装 - 第二行 -->
                         <div class="option-row">
                             <span class="option-title">助战：</span>
-                            <label class="checkbox-label">
+                            <label class="checkbox-label" for="support-tea">
                                 <input type="checkbox" id="support-tea" checked>
                                 <span>迦勒底午茶时光 (15%)</span>
                             </label>
@@ -292,7 +292,7 @@
                 <!-- 操作按钮栏 -->
                 <div class="action-bar">
                     <button id="btn-generate-random" class="action-btn" onclick="generateOptimizedRandomTeam()">
-                        🎲 随机生成优化队伍
+                        🎲 随机生成队伍
                     </button>
                     <button id="btn-calculate-optimal" class="action-btn" onclick="calculateOptimalBond()">
                         ⚡ 计算当前最优牵绊
@@ -421,7 +421,7 @@
                         <span class="stat-value" id="team-total-cost">0</span>
                     </div>
                     <div class="stat-item">
-                        <span class="stat-label">队伍牵绊总加成:</span>
+                        <span class="stat-label">队伍牵绊加成倍率总和:</span>
                         <span class="stat-value" id="team-bond-gain">0%</span>
                     </div>
                 </div>

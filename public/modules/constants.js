@@ -18,16 +18,16 @@ export const BOND_CE_TRAIT_MAP = {
 
 // 通用加成礼装配置
 export const UNIVERSAL_BOND_CES = {
-    'caldel_lunch': {
-        id: 'universal_caldel_lunch',
+    'chaldea_lunchtime': {
+        id: 'universal_chaldea_lunchtime',
         name: '迦勒底午餐时光',
         bonusRate: 0.1,  // 10% 加成
         cost: 12,
         maxCount: 1,  // 最多使用 1 张
         description: '所有从者无条件加成 10%'
     },
-    'caldel_tea': {
-        id: 'universal_caldel_tea',
+    'chaldea_teatime': {
+        id: 'universal_chaldea_teatime',
         name: '迦勒底午茶时光',
         ownBonusRate: 0.05,  // 自己装备时 5% 加成
         supportBonusRate: 0.15,  // 助战装备时 15% 加成

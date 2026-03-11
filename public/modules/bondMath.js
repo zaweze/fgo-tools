@@ -91,14 +91,14 @@ export function filterServantsByUserOptions(allServants, userOptions) {
 export function buildOwnCEPool(userOptions) {
     const cePool = [];
 
-    // 添加迦勒底午餐时光
+    // 添加 Chaldea Lunchtime
     if (userOptions.ownLunch !== false) {
-        for (let i = 0; i < UNIVERSAL_BOND_CES.caldel_lunch.maxCount; i++) {
+        for (let i = 0; i < UNIVERSAL_BOND_CES.chaldea_lunchtime.maxCount; i++) {
             cePool.push({
                 type: 'universal',
-                universalType: 'caldel_lunch',
-                name: UNIVERSAL_BOND_CES.caldel_lunch.name,
-                bonusRate: UNIVERSAL_BOND_CES.caldel_lunch.bonusRate
+                universalType: 'chaldea_lunchtime',
+                name: UNIVERSAL_BOND_CES.chaldea_lunchtime.name,
+                bonusRate: UNIVERSAL_BOND_CES.chaldea_lunchtime.bonusRate
             });
         }
     }
@@ -161,14 +161,14 @@ export function buildSupportCEPool(userOptions) {
         });
     }
 
-    // 添加迦勒底午茶时光（如果用户选择了）
+    // 添加 Chaldea Teatime（如果用户选择了）
     if (userOptions.supportTea !== false) {
         supportCEPool.push({
             type: 'universal',
-            universalType: 'caldel_tea',
-            name: UNIVERSAL_BOND_CES.caldel_tea.name,
-            ownBonusRate: UNIVERSAL_BOND_CES.caldel_tea.ownBonusRate,
-            supportBonusRate: UNIVERSAL_BOND_CES.caldel_tea.supportBonusRate
+            universalType: 'chaldea_teatime',
+            name: UNIVERSAL_BOND_CES.chaldea_teatime.name,
+            ownBonusRate: UNIVERSAL_BOND_CES.chaldea_teatime.ownBonusRate,
+            supportBonusRate: UNIVERSAL_BOND_CES.chaldea_teatime.supportBonusRate
         });
     }
 
@@ -499,8 +499,8 @@ export function calculateTeamBondGain(team) {
     universalCEs.forEach((universalCE) => {
         const ownServantsCount = team.filter(m => m && !m.isSupport && m.servant).length;
 
-        if (universalCE.id === 'universal_caldel_lunch') {
-            // 迦勒底午餐时光：所有从者 +10%
+        if (universalCE.id === 'universal_chaldea_lunchtime') {
+            // Chaldea Lunchtime：所有从者 +10%
 
             // 记录每个从者吃到的加成
             team.forEach((teamMember, i) => {
@@ -516,8 +516,8 @@ export function calculateTeamBondGain(team) {
                 }
                 servantCEBonusMap.get(teamMember.servant.id).push(ceBonusItem);
             });
-        } else if (universalCE.id === 'universal_caldel_tea') {
-            // 迦勒底午茶时光：根据装备位置决定加成
+        } else if (universalCE.id === 'universal_chaldea_teatime') {
+            // Chaldea Teatime：根据装备位置决定加成
             // 记录每个从者吃到的加成
             team.forEach((teamMember, i) => {
                 if (!teamMember || !teamMember.servant || teamMember.isSupport) return;
@@ -616,28 +616,39 @@ export function calculateTeamBondGain(team) {
         });
     }
 
+    // 检查助战是否在前排（位置 1-3，即索引 0-2）
+    const supportPosition = team.findIndex(m => m && m.isSupport);
+    const isSupportInFront = supportPosition !== -1 && supportPosition < 3;
+    // 如果助战在前排，全队（己方从者）额外获得 4% 加成
+    const supportBonusForTeam = isSupportInFront ? 0.04 : 0.0;
+
     // 重新计算考虑前排加成后的总牵绊获取量
     let adjustedTotalBondGain = 0;
     details.forEach(detail => {
         if (!detail.isSupport) {
-            // 前排加成：(1 + 礼装加成) × 1.2 - 1
-            // 例如：礼装加成 35%，前排获得 (1 + 0.35) × 1.2 - 1 = 1.62 - 1 = 0.62 (62%)
-            const baseWithBonus = 1 + detail.totalCeBonus;
-            const frontRowMultiplier = detail.frontRowBonus;
-            const finalBondGain = baseWithBonus * frontRowMultiplier - 1;
+            // 基础倍率：前排 1.2，后排 1.0
+            // 最终倍率：基础倍率 + 助战前排额外加成 (0.04)
+            const baseMultiplier = detail.frontRowBonus; // 1.2 或 1.0
+            const finalMultiplier = baseMultiplier + supportBonusForTeam;
+            
+            // 计算公式：(1 + 礼装加成) × 最终倍率
+            const finalBondGain = (1 + detail.totalCeBonus) * finalMultiplier;
             adjustedTotalBondGain += finalBondGain;
+            
+            // 更新 detail 里的信息用于前端显示
+            detail.frontRowBonus = finalMultiplier;
         }
     });
 
     return {
-        totalBondGain: adjustedTotalBondGain,  // 总牵绊获取量（考虑前排加成）
+        totalBondGain: adjustedTotalBondGain,  // 总牵绊获取量（考虑前排加成和助战前排加成）
         details: details,
         summary: {
             servantsCount: team.length,  // 队伍总人数
-            totalCEBonus: adjustedTotalBondGain,  // 礼装总加成（考虑前排加成后的实际值）
-            adjustedTotalBondGain: adjustedTotalBondGain,  // 调整后的总牵绊获取量
-            bondGainPercentage: `${(adjustedTotalBondGain * 100).toFixed(1)}%`,  // 总牵绊获取百分比
-            frontRowBonusInfo: '前排 (1-3) 牵绊加成 ×1.2'  // 前排加成说明
+            totalCEBonus: adjustedTotalBondGain,  // 实际总加成折算值
+            adjustedTotalBondGain: adjustedTotalBondGain,
+            bondGainPercentage: `${(adjustedTotalBondGain * 100).toFixed(1)}%`,
+            frontRowBonusInfo: isSupportInFront ? '助战在前排：前排倍率 1.24 / 后排倍率 1.04' : '助战在后排：前排倍率 1.2 / 后排倍率 1.0'
         }
     };
 }
