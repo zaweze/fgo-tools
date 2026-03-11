@@ -1,5 +1,5 @@
-import { BOND_CE_TRAIT_MAP, UNIVERSAL_BOND_CES, TEAM_SIZE } from './constants.js?v=4';
-import { filterServantsByCriteria } from './utils.js?v=4';
+import { BOND_CE_TRAIT_MAP, UNIVERSAL_BOND_CES, TEAM_SIZE } from './constants.js';
+import { filterServantsByCriteria } from './utils.js';
 
 /**
  * 获取牵绊礼装的加成率
@@ -98,7 +98,8 @@ export function buildOwnCEPool(userOptions) {
                 type: 'universal',
                 universalType: 'chaldea_lunchtime',
                 name: UNIVERSAL_BOND_CES.chaldea_lunchtime.name,
-                bonusRate: UNIVERSAL_BOND_CES.chaldea_lunchtime.bonusRate
+                bonusRate: UNIVERSAL_BOND_CES.chaldea_lunchtime.bonusRate,
+                cost: UNIVERSAL_BOND_CES.chaldea_lunchtime.cost || 12
             });
         }
     }
@@ -111,7 +112,8 @@ export function buildOwnCEPool(userOptions) {
                 type: 'universal',
                 universalType: 'bond_5_ce',
                 name: UNIVERSAL_BOND_CES.bond_5_ce.name,
-                bonusRate: UNIVERSAL_BOND_CES.bond_5_ce.bonusRate
+                bonusRate: UNIVERSAL_BOND_CES.bond_5_ce.bonusRate,
+                cost: UNIVERSAL_BOND_CES.bond_5_ce.cost || 12
             });
         }
     }
@@ -127,7 +129,8 @@ export function buildOwnCEPool(userOptions) {
                     type: 'trait',
                     trait: traitKey,
                     name: typeof config === 'object' ? config.name : config,
-                    bonusRate: config.bonusRate || 0.2
+                    bonusRate: config.bonusRate || 0.2,
+                    cost: config.cost || 12
                 });
             }
         });
@@ -155,7 +158,8 @@ export function buildSupportCEPool(userOptions) {
                     type: 'trait',
                     trait: traitKey,
                     name: typeof config === 'object' ? config.name : config,
-                    bonusRate: config.bonusRate || 0.2
+                    bonusRate: config.bonusRate || 0.2,
+                    cost: config.cost || 12
                 });
             }
         });
@@ -168,7 +172,8 @@ export function buildSupportCEPool(userOptions) {
             universalType: 'chaldea_teatime',
             name: UNIVERSAL_BOND_CES.chaldea_teatime.name,
             ownBonusRate: UNIVERSAL_BOND_CES.chaldea_teatime.ownBonusRate,
-            supportBonusRate: UNIVERSAL_BOND_CES.chaldea_teatime.supportBonusRate
+            supportBonusRate: UNIVERSAL_BOND_CES.chaldea_teatime.supportBonusRate,
+            cost: UNIVERSAL_BOND_CES.chaldea_teatime.cost || 12
         });
     }
 
@@ -379,34 +384,34 @@ export function calculateTeamCost(team) {
  */
 export function validateTeam(team) {
     if (!team || !Array.isArray(team)) {
-        return {valid: false, error: '队伍必须是数组格式'};
+        return { valid: false, error: '队伍必须是数组格式' };
     }
 
     if (team.length > TEAM_SIZE) {
-        return {valid: false, error: `队伍最多只能有${TEAM_SIZE}个从者`};
+        return { valid: false, error: `队伍最多只能有${TEAM_SIZE}个从者` };
     }
 
     if (team.length === 0) {
-        return {valid: false, error: '队伍不能为空'};
+        return { valid: false, error: '队伍不能为空' };
     }
 
     // 检查是否有且只有一个助战
     const supportCount = team.filter(m => m && m.isSupport).length;
     if (supportCount === 0) {
-        return {valid: false, error: '队伍必须包含一个助战从者'};
+        return { valid: false, error: '队伍必须包含一个助战从者' };
     }
     if (supportCount > 1) {
-        return {valid: false, error: '队伍中只能有一个助战从者'};
+        return { valid: false, error: '队伍中只能有一个助战从者' };
     }
 
     // 检查是否有重复的从者（助战从者除外）
     const ownServants = team.filter(m => m && !m.isSupport);
     const uniqueIds = new Set(ownServants.map(s => s.id));
     if (uniqueIds.size !== ownServants.length) {
-        return {valid: false, error: '自己的从者不能重复'};
+        return { valid: false, error: '自己的从者不能重复' };
     }
 
-    return {valid: true, error: null};
+    return { valid: true, error: null };
 }
 
 /**
@@ -630,11 +635,11 @@ export function calculateTeamBondGain(team) {
             // 最终倍率：基础倍率 + 助战前排额外加成 (0.04)
             const baseMultiplier = detail.frontRowBonus; // 1.2 或 1.0
             const finalMultiplier = baseMultiplier + supportBonusForTeam;
-            
+
             // 计算公式：(1 + 礼装加成) × 最终倍率
             const finalBondGain = (1 + detail.totalCeBonus) * finalMultiplier;
             adjustedTotalBondGain += finalBondGain;
-            
+
             // 更新 detail 里的信息用于前端显示
             detail.frontRowBonus = finalMultiplier;
         }

@@ -1,4 +1,4 @@
-import { traitNameMap } from './constants.js?v=4';
+import { traitNameMap } from './constants.js';
 
 // ==================== 从者特性解析与显示工具 ====================
 
@@ -59,7 +59,7 @@ export function getAllServantTraits(servant) {
                             if (!traitSources.has(traitName)) {
                                 traitSources.set(traitName, []);
                             }
-                            traitSources.get(traitName).push({type: 'costume', name: costumeName});
+                            traitSources.get(traitName).push({ type: 'costume', name: costumeName });
                         }
                     }
                 });
@@ -84,7 +84,7 @@ export function getAllServantTraits(servant) {
                             if (!traitSources.has(traitName)) {
                                 traitSources.set(traitName, []);
                             }
-                            traitSources.get(traitName).push({type: 'ascension', stage: stage});
+                            traitSources.get(traitName).push({ type: 'ascension', stage: stage });
                         }
                     }
                 });
@@ -144,7 +144,7 @@ export function getTraitDisplayName(traitName, traitSource, useChinese = true) {
 
 // 生成特性来源提示 HTML
 export function getTraitTooltipHTML(servant, filters) {
-    const {traits, traitSources} = getAllServantTraits(servant);
+    const { traits, traitSources } = getAllServantTraits(servant);
 
     // 检查特性筛选分组是否有选择任何条件（不包括一般筛选分组）
     const hasTraitFilterSelected =

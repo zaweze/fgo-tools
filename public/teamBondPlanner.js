@@ -1,9 +1,9 @@
 // 组队牵绊规划功能
 // Team Bond Planner - FGO 从者组队牵绊规划工具
 
-import { TEAM_SIZE, OWN_SERVANT_COUNT, UNIVERSAL_BOND_CES, BOND_CE_TRAIT_MAP } from './modules/constants.js?v=4';
-import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, cacheBondCETraits, clearBondCEFilterCache, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, servantCostGroupCache, clearServantCostGroupCache, buildServantCostGroupCache } from './modules/bondMath.js?v=4';
-import { allServants } from './app.js?v=4';
+import { TEAM_SIZE, OWN_SERVANT_COUNT, UNIVERSAL_BOND_CES, BOND_CE_TRAIT_MAP } from './modules/constants.js';
+import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, cacheBondCETraits, clearBondCEFilterCache, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, servantCostGroupCache, clearServantCostGroupCache, buildServantCostGroupCache } from './modules/bondMath.js';
+import { allServants } from './app.js';
 
 window.generateOptimizedRandomTeam = generateOptimizedRandomTeam;
 window.calculateOptimalBond = calculateOptimalBond;
@@ -174,7 +174,7 @@ function updateTeamDisplay(team) {
                 const extraPosBonusStr = isSupportInFront ? ` + <span>4%</span>` : "";
                 const ceBonusParts = detail.ceBonusList.map(ce => `<span class="ce-bonus-item">${(ce.bonus * 100).toFixed(0)}%</span>`);
                 const ceBonusStr = ceBonusParts.length > 0 ? ` + ${ceBonusParts.join(' + ')}` : "";
-                
+
                 const formulaStr = `(1 + ${basePosBonusStr}${extraPosBonusStr}) * (1${ceBonusStr})`;
                 const finalMultiplier = (1 + detail.totalCeBonus) * detail.frontRowBonus;
                 const finalPercent = (finalMultiplier * 100).toFixed(1);
@@ -302,7 +302,7 @@ function generateOptimizedRandomTeam() {
         cost: getBondCECost(null, selectedSupportCE.trait),
         trait: selectedSupportCE.trait
     };
-    team[supportIndex] = { servant: {id: 'support', name: '助战从者', cost: 0}, ce: supportCE, isSupport: true };
+    team[supportIndex] = { servant: { id: 'support', name: '助战从者', cost: 0 }, ce: supportCE, isSupport: true };
 
     const servantBonusList = ownServants.map(servant => {
         let totalBonus = 0;
@@ -320,7 +320,7 @@ function generateOptimizedRandomTeam() {
             const cachedList = bondCEFilterCache.get(selectedSupportCE.trait);
             if (cachedList && cachedList.some(cached => cached.id === servant.id)) totalBonus += getBondCEBonusRate(selectedSupportCE.trait);
         }
-        return {servant, totalBonus};
+        return { servant, totalBonus };
     });
 
     servantBonusList.sort((a, b) => b.totalBonus - a.totalBonus);
@@ -407,8 +407,6 @@ function calculateOptimalBond() {
     const costLimit = masterUser ? (masterUser.costMax || 54) : 54;
     const cePool = buildOwnCEPool(userOptions);
     const supportCEPool = buildSupportCEPool(userOptions);
-    const selectedSupportCE = [...supportCEPool].sort(() => Math.random() - 0.5)[0];
-
     const btnCalculate = document.getElementById('btn-calculate-optimal');
     const originalText = btnCalculate ? btnCalculate.innerHTML : '';
     if (btnCalculate) {
@@ -422,14 +420,14 @@ function calculateOptimalBond() {
         action: 'calculate',
         payload: {
             costLimit: costLimit,
-            selectedSupportCE: selectedSupportCE,
+            supportCEPool: [...supportCEPool], // 发送全量助战礼装池
             servantCostGroupCacheArray: Array.from(servantCostGroupCache.entries()),
             cePool: cePool,
             bondCEMap: BOND_CE_TRAIT_MAP
         }
     });
 
-    worker.onmessage = function(e) {
+    worker.onmessage = function (e) {
         if (e.data.status === 'done') {
             const { bestTeamConfig } = e.data.data;
             if (bestTeamConfig) {
@@ -443,10 +441,24 @@ function calculateOptimalBond() {
                 btnCalculate.style.backgroundColor = '';
             }
             worker.terminate();
+        } else if (e.data.status === 'error') {
+            console.error('Worker 计算出错:', e.data.error, e.data.stack);
+            alert('高性能计算过程中发生错误: ' + e.data.error);
+            if (btnCalculate) {
+                btnCalculate.disabled = false;
+                btnCalculate.innerHTML = originalText;
+                btnCalculate.style.backgroundColor = '';
+            }
+            worker.terminate();
+        } else if (e.data.status === 'progress') {
+            if (btnCalculate) {
+                btnCalculate.innerHTML = `⚙️ 计算中 (${e.data.data.count})...`;
+            }
         }
     };
 
-    worker.onerror = function() {
+    worker.onerror = function (err) {
+        console.error('Worker 严重加载错误:', err);
         if (btnCalculate) {
             btnCalculate.disabled = false;
             btnCalculate.innerHTML = originalText;

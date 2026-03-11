@@ -1,12 +1,50 @@
 // optimal-bond-worker.js
-
-// 引入 teamBondPlanner 中的纯计算逻辑组件
-// 为了保证 Worker 能独立运行，我们需要将所需的计算函数复制或通过某种方式加载进来。
-// 考虑到架构简单性，这里直接将需要的计算函数在 Worker 内部实现或从主线程传递数据。
+// 针对性动态匹配 (Targeted Dynamic Matching) 算法实现
 
 let BOND_CE_TRAIT_MAP = null;
 
-// 从者组合和礼装组合的生成逻辑
+/**
+ * 生成笛卡尔积
+ */
+function cartesianProduct(...arrays) {
+    if (arrays.length === 0) return [[]];
+    const [first, ...rest] = arrays;
+    if (rest.length === 0) return first.map(item => [item]);
+    const restProduct = cartesianProduct(...rest);
+    const result = [];
+    for (const item of first) {
+        for (const combo of restProduct) {
+            result.push([item, ...combo]);
+        }
+    }
+    return result;
+}
+
+/**
+ * 从数组中选取 K 个元素的组合 (返回索引组合以避免重复对象干扰)
+ */
+function getKIndexCombinations(n, k) {
+    const results = [];
+    if (k > n || k < 0) return k === 0 ? [[]] : [];
+    
+    function backtrack(start, current) {
+        if (current.length === k) {
+            results.push([...current]);
+            return;
+        }
+        for (let i = start; i < n; i++) {
+            current.push(i);
+            backtrack(i + 1, current);
+            current.pop();
+        }
+    }
+    backtrack(0, []);
+    return results;
+}
+
+/**
+ * 核心组合生成逻辑：抽象 Cost 组合
+ */
 function getCombinationsWithRepetition(values, count) {
     const results = [];
     function backtrack(current, start) {
@@ -24,257 +62,265 @@ function getCombinationsWithRepetition(values, count) {
     return results;
 }
 
-function getCECombinations(costs, count) {
-    if (count === 0) return [[]];
-    const results = [];
-    const [cost12, cost9] = costs;
-    for (let count9 = 0; count9 <= Math.min(1, count); count9++) {
-        const count12 = count - count9;
-        const combo = [];
-        for (let i = 0; i < count12; i++) combo.push(cost12);
-        for (let i = 0; i < count9; i++) combo.push(cost9);
-        results.push(combo);
-    }
-    return results;
-}
-
-// 缓存组合
+const servantCosts = [16, 12, 7, 4, 3];
 const servantCombinationsCache = {
-    4: getCombinationsWithRepetition([16, 12, 7, 4, 3], 4),
-    5: getCombinationsWithRepetition([16, 12, 7, 4, 3], 5)
+    4: getCombinationsWithRepetition(servantCosts, 4),
+    5: getCombinationsWithRepetition(servantCosts, 5)
 };
 
-const ceCombinationsCache = {};
-for (let count = 0; count <= 5; count++) {
-    const combos = getCECombinations([12, 9], count);
-    ceCombinationsCache[`${count}-false`] = combos.filter(c => !c.includes(9));
-    ceCombinationsCache[`${count}-true`] = combos.filter(c => c.includes(9));
+/**
+ * 生成所有合法的 Cost 抽象配置 (彻底放宽：不做任何基于经验的剪枝)
+ */
+function generateAbstractCostConfigs(costLimit, cePool) {
+    const configs = [];
+    const availableCECosts = Array.from(new Set(cePool.map(ce => ce.cost || 12))).sort((a, b) => b - a);
+
+    // 考虑 1 到 5 个人的情况 (应对极端 Cost 限制)
+    for (let servantCount = 1; servantCount <= 5; servantCount++) {
+        const servantCombos = servantCombinationsCache[servantCount];
+        if (!servantCombos) continue;
+
+        for (const servantCombo of servantCombos) {
+            const sCostSum = servantCombo.reduce((a, b) => a + b, 0);
+            if (sCostSum > costLimit) continue;
+
+            // CE 数量理论上最多就是 5 个 (己方从者位)
+            for (let ceCount = 0; ceCount <= servantCount; ceCount++) {
+                
+                function getCECostDistributions(remainingCount, costIndex) {
+                    if (remainingCount === 0) return [{}];
+                    if (costIndex >= availableCECosts.length) return [];
+                    
+                    const cost = availableCECosts[costIndex];
+                    const results = [];
+                    for (let n = 0; n <= remainingCount; n++) {
+                        const subDists = getCECostDistributions(remainingCount - n, costIndex + 1);
+                        subDists.forEach(sub => {
+                            const dist = { ...sub };
+                            if (n > 0) dist[cost] = n;
+                            results.push(dist);
+                        });
+                    }
+                    return results;
+                }
+
+                const ceDistributions = getCECostDistributions(ceCount, 0);
+                
+                for (const dist of ceDistributions) {
+                    let ceTotalCost = 0;
+                    for (const cost in dist) ceTotalCost += parseInt(cost) * dist[cost];
+                    
+                    const totalCost = sCostSum + ceTotalCost;
+                    if (totalCost > costLimit) continue;
+
+                    // 唯一合法的“剪枝”：如果 Cost 还有剩余且能多带一张礼装，且礼装位未满，则此子状态被包含在 ceCount+1 中
+                    // 但为了简单，我们全量保留，交给最终 Score 竞争
+
+                    configs.push({
+                        servantCount,
+                        servantCosts: [...servantCombo],
+                        ceCount,
+                        ceCostDist: dist,
+                        totalCost
+                    });
+                }
+            }
+        }
+    }
+    return configs;
 }
 
-function generateAllTeamCombinations(costLimit) {
-    const validCombinations = [];
-    for (let servantCount = 4; servantCount <= 5; servantCount++) {
-        const servantCombinations = servantCombinationsCache[servantCount];
-        for (const servantCombo of servantCombinations) {
-            const servantTotalCost = servantCombo.reduce((a, b) => a + b, 0);
-            if (servantTotalCost > costLimit) continue;
+/**
+ * 计算单个从者在特定“特性礼装池”下的最大加成增量
+ */
+function getServantExtraBonus(servant, traitCEs) {
+    const traits = servant._cachedTraits || [];
+    const className = servant.className;
+    let totalExtra = 0;
+    
+    traitCEs.forEach(ce => {
+        const trait = ce.trait;
+        let isMatch = false;
+        if (trait === 'casterClass' && className === 'caster') isMatch = true;
+        else if (trait === 'riderClass' && className === 'rider') isMatch = true;
+        else if (trait === 'lawfulAndGood' && traits.includes('alignmentLawful') && traits.includes('alignmentGood')) isMatch = true;
+        else if (trait === 'lawfulAndFemale' && traits.includes('alignmentLawful') && traits.includes('genderFemale')) isMatch = true;
+        else if (traits.includes(trait)) isMatch = true;
 
-            const maxCECount = Math.min(servantCount, Math.floor((costLimit - servantTotalCost) / 9));
-            for (let ceCount = 0; ceCount <= maxCECount; ceCount++) {
-                const has9Options = [false, true];
-                for (const has9 of has9Options) {
-                    const cacheKey = `${ceCount}-${has9}`;
-                    const ceCombinations = ceCombinationsCache[cacheKey] || [];
-                    if (ceCombinations.length === 0) continue;
+        if (isMatch) totalExtra += (BOND_CE_TRAIT_MAP[trait]?.bonusRate || 0.2);
+    });
+    return totalExtra;
+}
 
-                    for (const ceCombo of ceCombinations) {
-                        const ceTotalCost = ceCombo.reduce((a, b) => a + b, 0);
-                        const totalCost = servantTotalCost + ceTotalCost;
-                        const remainingCost = costLimit - totalCost;
+/**
+ * 核心：计算固定礼装池和助战位次下的全队最大牵绊
+ */
+function evaluateFixedSetup(servantCosts, ownCEs, supportCE, supportPos, servantCostGroups) {
+    // 1. 分离通用加成和特性礼装加成
+    const fullCEPool = [...ownCEs, supportCE];
+    const universalBonus = fullCEPool.reduce((sum, ce) => {
+        if (!ce) return sum;
+        if (ce.id === 'universal_chaldea_lunchtime') return sum + 0.1;
+        if (ce.id === 'universal_chaldea_teatime') return sum + (ce.currentBonus || 0.05);
+        if (ce.id === 'universal_bond_5_ce') return sum + 0.05;
+        return sum;
+    }, 0);
+    
+    const traitCEs = fullCEPool.filter(ce => ce && ce.type === 'trait');
 
-                        if (totalCost <= costLimit) {
-                            let isOptimal = true;
-                            if (servantCount < 5 && remainingCost >= 3) isOptimal = false;
-                            if (isOptimal && ceCount < servantCount) {
-                                if (!has9 && remainingCost >= 9) isOptimal = false;
-                                else if (has9 && remainingCost >= 12) isOptimal = false;
-                            }
+    // 2. 为每个 Cost 桶选取在当前“特性礼装池”下加值最高的从者
+    const usedServantIds = new Set();
+    const selectedServants = [];
+    for (const cost of servantCosts) {
+        const candidates = servantCostGroups.get(cost) || [];
+        let bestS = null;
+        let maxExtra = -1;
 
-                            if (isOptimal) {
-                                validCombinations.push({
-                                    servantCount,
-                                    servantCosts: [...servantCombo].sort((a, b) => b - a),
-                                    ceCount,
-                                    ceCosts: [...ceCombo].sort((a, b) => b - a),
-                                    totalCost,
-                                    remainingCost
-                                });
-                            }
+        for (const s of candidates) {
+            if (usedServantIds.has(s.id)) continue;
+            const extra = getServantExtraBonus(s, traitCEs);
+            if (extra > maxExtra) {
+                maxExtra = extra;
+                bestS = s;
+            }
+        }
+        if (!bestS) return null;
+        selectedServants.push({ servant: bestS, extraBonus: maxExtra });
+        usedServantIds.add(bestS.id);
+    }
+
+    // 3. 位次优化：将加成最高的从者放在前排
+    const isSupportInFront = supportPos < 3;
+    const teamBonus = isSupportInFront ? 0.04 : 0;
+    
+    selectedServants.sort((a, b) => b.extraBonus - a.extraBonus);
+    
+    const team = new Array(6).fill(null);
+    team[supportPos] = { servant: {id: 'support', name: '助战从者'}, ce: supportCE, isSupport: true };
+    const availableSlots = [0, 1, 2, 3, 4, 5].filter(i => i !== supportPos);
+    
+    let totalScore = 0;
+    let sIdx = 0;
+    availableSlots.forEach(slot => {
+        const sData = selectedServants[sIdx];
+        if (!sData) return; // 容错：如果配置中人数不足 5 人，跳过剩余位置
+
+        const baseMult = (slot < 3 ? 1.2 : 1.0);
+        const finalMult = baseMult + teamBonus;
+        const totalMultiplier = (1 + universalBonus + sData.extraBonus) * finalMult;
+        
+        totalScore += totalMultiplier;
+        team[slot] = { 
+            servant: sData.servant, 
+            ce: ownCEs[sIdx] || null, 
+            isSupport: false,
+            multiplier: totalMultiplier 
+        };
+        sIdx++;
+    });
+
+    return { totalScore, team };
+}
+
+self.onmessage = function(e) {
+    const { action, payload } = e.data;
+    if (action !== 'calculate') return;
+
+    const { costLimit, supportCEPool, servantCostGroupCacheArray, cePool, bondCEMap } = payload;
+    BOND_CE_TRAIT_MAP = bondCEMap;
+    const servantCostGroups = new Map(servantCostGroupCacheArray);
+
+    try {
+        // 1. 生成抽象配置
+        const abstractConfigs = generateAbstractCostConfigs(costLimit, cePool);
+        
+        let bestResult = { totalScore: -1 };
+        let evaluationCount = 0;
+
+        // 2. 遍历
+        for (const config of abstractConfigs) {
+            // 己方礼装按 Cost 分组缓存 (提高效率)
+            const ceBuckets = {};
+            cePool.forEach(ce => {
+                const c = ce.cost || 12;
+                if (!ceBuckets[c]) ceBuckets[c] = [];
+                ceBuckets[c].push(ce);
+            });
+
+            // 生成具体的己方礼装组合 (b 种)
+            // 根据 config.ceCostDist 进行多桶组合枚举
+            let possibleOwnCECombos = [[]];
+            for (const cost in config.ceCostDist) {
+                const countNeeded = config.ceCostDist[cost];
+                const bucket = ceBuckets[cost] || [];
+                const indexCombos = getKIndexCombinations(bucket.length, countNeeded);
+                
+                const nextGeneration = [];
+                possibleOwnCECombos.forEach(currentCombo => {
+                    indexCombos.forEach(idxs => {
+                        const items = idxs.map(i => bucket[i]);
+                        nextGeneration.push([...currentCombo, ...items]);
+                    });
+                });
+                possibleOwnCECombos = nextGeneration;
+                if (possibleOwnCECombos.length > 500) break;
+            }
+
+            for (const supportCE of supportCEPool) {
+                // 给助战礼装标上当前加成
+                const sCE = { ...supportCE };
+                if (supportCE.universalType === 'chaldea_teatime') {
+                    sCE.currentBonus = 0.15;
+                } else if (supportCE.type === 'trait') {
+                    sCE.currentBonus = BOND_CE_TRAIT_MAP[supportCE.trait]?.bonusRate || 0.2;
+                } else {
+                    sCE.currentBonus = supportCE.bonusRate || 0.1;
+                }
+
+                for (const supportPos of [2, 3]) { // 前排(3号位) vs 后排(4号位)
+                    for (const ownCEs of possibleOwnCECombos) {
+                        // 给己方礼装标上当前加成
+                        const processedOwnCEs = ownCEs.map(ce => {
+                            const p = { ...ce };
+                            if (ce.universalType === 'chaldea_teatime') p.currentBonus = 0.05;
+                            else if (ce.universalType === 'chaldea_lunchtime') p.currentBonus = 0.1;
+                            else if (ce.universalType === 'bond_5_ce') p.currentBonus = 0.05;
+                            else p.currentBonus = BOND_CE_TRAIT_MAP[ce.trait]?.bonusRate || 0.2;
+                            return p;
+                        });
+
+                        const result = evaluateFixedSetup(config.servantCosts, processedOwnCEs, sCE, supportPos, servantCostGroups);
+                        evaluationCount++;
+
+                        if (result && result.totalScore > bestResult.totalScore) {
+                            bestResult = result;
+                            bestResult.config = config;
+                            bestResult.supportCE = sCE;
+                            bestResult.supportPos = supportPos;
+                        }
+
+                        if (evaluationCount % 10000 === 0) {
+                            self.postMessage({ status: 'progress', data: { count: evaluationCount } });
                         }
                     }
                 }
             }
         }
-    }
-    validCombinations.sort((a, b) => a.remainingCost - b.remainingCost);
-    return validCombinations;
-}
 
-// 牵绊加成计算
-function getBaseBondGain(team, bondCEMap) {
-    let ceBonusTotal = 0;
-    const servantBonuses = team.map(() => 0);
-    const ceDetailsList = team.map(() => []);
-
-    team.forEach((member, index) => {
-        if (!member.ce || member.isSupport) return;
-        const ce = member.ce;
-        if (ce.id.startsWith('ce_universal_')) {
-            const bonus = ce.universalType === 'chaldea_lunchtime' ? 0.1 : 0.05;
-            ceBonusTotal += bonus;
-            team.forEach((_, targetIdx) => {
-                if (!team[targetIdx].isSupport) {
-                    servantBonuses[targetIdx] += bonus;
-                    ceDetailsList[targetIdx].push({ ceIndex: index + 1, bonus, isUniversal: true, universalName: ce.name });
+        // 格式化返回结果
+        if (bestResult.totalScore > 0) {
+            self.postMessage({
+                status: 'done',
+                data: {
+                    bestTeamConfig: { team: bestResult.team },
+                    bestBondGain: bestResult.totalScore,
+                    evaluationCount
                 }
             });
         } else {
-            const trait = ce.trait;
-            const config = bondCEMap[trait];
-            const bonusRate = config ? (typeof config === 'object' ? config.bonusRate : 0.2) : 0.2;
-            let targetServants = [];
-            team.forEach((targetMember, targetIdx) => {
-                if (targetMember.isSupport) return;
-                const servant = targetMember.servant;
-                // 注意：在 Worker 中由于拿不到完整的缓存 Traits，主线程传递数据时请附带 servant._cachedTraits 数组
-                const traits = servant._cachedTraits || [];
-                const className = servant.className;
-
-                let isMatch = false;
-                if (trait === 'casterClass' && className === 'caster') isMatch = true;
-                else if (trait === 'riderClass' && className === 'rider') isMatch = true;
-                else if (trait === 'lawfulAndGood') {
-                    if (traits.includes('alignmentLawful') && traits.includes('alignmentGood')) isMatch = true;
-                }
-                else if (trait === 'lawfulAndFemale') {
-                    if (traits.includes('alignmentLawful') && traits.includes('genderFemale')) isMatch = true;
-                }
-                else if (traits.includes(trait)) {
-                    isMatch = true;
-                }
-
-                if (isMatch) targetServants.push(targetIdx);
-            });
-
-            if (targetServants.length > 0) {
-                targetServants.forEach(targetIdx => {
-                    servantBonuses[targetIdx] += bonusRate;
-                    ceDetailsList[targetIdx].push({ ceIndex: index + 1, bonus: bonusRate, isUniversal: false, trait: trait });
-                });
-            }
+            self.postMessage({ status: 'done', data: { bestTeamConfig: null, evaluationCount } });
         }
-    });
-
-    let totalGain = 0;
-    
-    // 检查助战是否在前排
-    const supportPosition = team.findIndex(m => m && m.isSupport);
-    const isSupportInFront = supportPosition !== -1 && supportPosition < 3;
-    const supportBonusForTeam = isSupportInFront ? 0.04 : 0.0;
-
-    team.forEach((member, i) => {
-        if (member.isSupport || typeof member.servant.name === 'undefined') return;
-        const isFrontRow = i < 3;
-        const baseMultiplier = isFrontRow ? 1.2 : 1.0;
-        const finalMultiplier = baseMultiplier + supportBonusForTeam;
-        
-        const totalBonus = ceBonusTotal + servantBonuses[i];
-        const gain = finalMultiplier * (1 + totalBonus);
-        totalGain += gain;
-    });
-
-    return totalGain;
-}
-
-// 接收主线程消息
-self.onmessage = function(e) {
-    const { action, payload } = e.data;
-    
-    if (action === 'calculate') {
-        const { costLimit, selectedSupportCE, servantCostGroupCacheArray, cePool, bondCEMap } = payload;
-        BOND_CE_TRAIT_MAP = bondCEMap;
-
-        // 恢复 Map 结构 (传递时转换成了数组)
-        const servantCostGroupCache = new Map(servantCostGroupCacheArray);
-
-        const teamCombinations = generateAllTeamCombinations(costLimit);
-        
-        let bestTeamConfig = null;
-        let bestBondGain = -1;
-        let evaluationCount = 0;
-
-        for (const combo of teamCombinations) {
-            const servantCandidates = [];
-            for (const cost of combo.servantCosts) {
-                const candidates = servantCostGroupCache.get(cost) || [];
-                if (candidates.length === 0) break;
-                servantCandidates.push(candidates);
-            }
-            if (servantCandidates.length !== combo.servantCount) continue;
-
-            const selectedServants = [];
-            const usedServantIds = new Set();
-
-            for (const candidates of servantCandidates) {
-                const available = candidates.filter(s => !usedServantIds.has(s.id));
-                if (available.length === 0) break;
-                selectedServants.push(available[0]);
-                usedServantIds.add(available[0].id);
-            }
-
-            if (selectedServants.length !== combo.servantCount) continue;
-
-            const selectedCEs = [];
-            const availableCEs = [...cePool];
-
-            for (const ceCost of combo.ceCosts) {
-                const ceIndex = availableCEs.findIndex(ce => {
-                    const actualCost = ce.type === 'trait' ? 12 : (ce.universalType === 'chaldea_lunchtime' ? 12 : 9);
-                    return actualCost === ceCost;
-                });
-                if (ceIndex !== -1) {
-                    selectedCEs.push(availableCEs[ceIndex]);
-                    availableCEs.splice(ceIndex, 1);
-                } else break;
-            }
-
-            if (selectedCEs.length !== combo.ceCount) continue;
-
-            const tempTeamWithoutSupport = selectedServants.map((servant, idx) => ({
-                servant: servant,
-                ce: selectedCEs[idx] || null,
-                isSupport: false
-            }));
-
-            const tempTeam = [];
-            for (let i = 0; i < tempTeamWithoutSupport.length; i++) {
-                if (i === 3) {
-                    tempTeam.push({
-                        servant: {id: 'support', name: '助战从者', cost: 0},
-                        ce: selectedSupportCE,
-                        isSupport: true
-                    });
-                }
-                tempTeam.push(tempTeamWithoutSupport[i]);
-            }
-
-            const totalBondGain = getBaseBondGain(tempTeam, BOND_CE_TRAIT_MAP);
-            evaluationCount++;
-
-            if (totalBondGain > bestBondGain) {
-                bestBondGain = totalBondGain;
-                bestTeamConfig = {
-                    team: tempTeam,
-                    combo: combo,
-                    bondResult: { totalBondGain }, // Worker 内只传简单的结果
-                    servants: selectedServants,
-                    ces: selectedCEs
-                };
-            }
-            
-            // 为了防止 Worker 长时间无响应导致外部认为死机，可定期发消息 (可选项)
-            if (evaluationCount % 1000 === 0) {
-                 self.postMessage({ status: 'progress', data: { count: evaluationCount } });
-            }
-        }
-
-        self.postMessage({
-            status: 'done',
-            data: {
-                bestTeamConfig,
-                bestBondGain,
-                evaluationCount
-            }
-        });
+    } catch (err) {
+        self.postMessage({ status: 'error', error: err.message, stack: err.stack });
     }
 };

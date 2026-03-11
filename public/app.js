@@ -1,6 +1,6 @@
-import { BOND_CE_TRAIT_MAP, traitNameMap } from './modules/constants.js?v=4';
-import { filterServantsByCriteria, servantComparator, getAllServantTraits, getTraitDisplayName, getTraitTooltipHTML, getValidCostumes } from './modules/utils.js?v=4';
-import { cacheBondCETraits } from './modules/bondMath.js?v=4';
+import { BOND_CE_TRAIT_MAP, traitNameMap } from './modules/constants.js';
+import { filterServantsByCriteria, servantComparator, getAllServantTraits, getTraitDisplayName, getTraitTooltipHTML, getValidCostumes } from './modules/utils.js';
+import { cacheBondCETraits } from './modules/bondMath.js';
 
 // 全局变量
 export let allServants = [];
@@ -1057,28 +1057,28 @@ function showPage(page) {
                     <td>${servant.name}</td>
                     <td>${servant.className}</td>
                     <td class="rarity-${servant.rarity}">${servant.rarity === 0 ? '☆' : (() => {
-            let stars = '';
-            for (let i = 0; i < servant.rarity; i++) {
-                stars += '★';
-            }
-            return stars;
-        })()}</td>
+                let stars = '';
+                for (let i = 0; i < servant.rarity; i++) {
+                    stars += '★';
+                }
+                return stars;
+            })()}</td>
                     <td><div class="costume-list">${costumeList}</div></td>
                     <td>${isOwned ? `${(() => {
-            let denominator;
-            if (rankDiff >= 10) {
-                denominator = friendshipRank;
-            } else if (bondGrowth.length > 0 && friendshipRank >= bondGrowth.length) {
-                denominator = bondGrowth.length;
-            } else if (bondGrowth.length > 0 && friendshipRank < 10) {
-                denominator = 10;
-            } else if (bondGrowth.length > 0) {
-                denominator = friendshipRank + 1;
-            } else {
-                denominator = friendshipRank;
-            }
-            return `<span class="current-rank">${friendshipRank}</span>/${denominator}`;
-        })()}<br>${(rankDiff >= 10 ? '<span class="pending-indicator">待开放</span>' : (bondGrowth.length > 0 && friendshipRank >= bondGrowth.length ? '<span class="max-indicator">MAX</span>' : ''))}` : '-'}</td>
+                let denominator;
+                if (rankDiff >= 10) {
+                    denominator = friendshipRank;
+                } else if (bondGrowth.length > 0 && friendshipRank >= bondGrowth.length) {
+                    denominator = bondGrowth.length;
+                } else if (bondGrowth.length > 0 && friendshipRank < 10) {
+                    denominator = 10;
+                } else if (bondGrowth.length > 0) {
+                    denominator = friendshipRank + 1;
+                } else {
+                    denominator = friendshipRank;
+                }
+                return `<span class="current-rank">${friendshipRank}</span>/${denominator}`;
+            })()}<br>${(rankDiff >= 10 ? '<span class="pending-indicator">待开放</span>' : (bondGrowth.length > 0 && friendshipRank >= bondGrowth.length ? '<span class="max-indicator">MAX</span>' : ''))}` : '-'}</td>
                     <td>${isOwned ? diamonds : '-'}</td>
                     <td>${nextFriendship}</td>
                 `;
@@ -1126,7 +1126,7 @@ function showPage(page) {
 
         fragment.appendChild(row);
     }
-    
+
     tbody.appendChild(fragment);
 
     // 清空容器并添加表格
