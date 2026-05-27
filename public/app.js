@@ -845,7 +845,8 @@ function showPage(page) {
             // 检查是否存在未开放的等级
             const rankDiff = friendshipRank - friendshipExceedCount;
 
-            if (rankDiff >= 10) {
+            // 只有当尚未达到绝对满级（15级）时，才能触发“待开放”锁等级状态
+            if (rankDiff >= 10 && (bondGrowth.length === 0 || friendshipRank < bondGrowth.length)) {
                 // 牵绊等级已达到但未开放下一级成长，显示为 "当前等级/当前等级" 格式
                 const denominator = friendshipRank; // 斜线后的数字
                 diamonds = '';
@@ -1082,10 +1083,10 @@ function showPage(page) {
                     <td><div class="costume-list">${costumeList}</div></td>
                     <td>${isOwned ? `${(() => {
                 let denominator;
-                if (rankDiff >= 10) {
-                    denominator = friendshipRank;
-                } else if (bondGrowth.length > 0 && friendshipRank >= bondGrowth.length) {
+                if (bondGrowth.length > 0 && friendshipRank >= bondGrowth.length) {
                     denominator = bondGrowth.length;
+                } else if (rankDiff >= 10) {
+                    denominator = friendshipRank;
                 } else if (bondGrowth.length > 0 && friendshipRank < 10) {
                     denominator = 10;
                 } else if (bondGrowth.length > 0) {
@@ -1094,7 +1095,7 @@ function showPage(page) {
                     denominator = friendshipRank;
                 }
                 return `<span class="current-rank">${friendshipRank}</span>/${denominator}`;
-            })()}<br>${(rankDiff >= 10 ? '<span class="pending-indicator">待开放</span>' : (bondGrowth.length > 0 && friendshipRank >= bondGrowth.length ? '<span class="max-indicator">MAX</span>' : ''))}` : '-'}</td>
+            })()}<br>${((bondGrowth.length > 0 && friendshipRank >= bondGrowth.length) ? '<span class="max-indicator">MAX</span>' : (rankDiff >= 10 ? '<span class="pending-indicator">待开放</span>' : ''))}` : '-'}</td>
                     <td>${isOwned ? diamonds : '-'}</td>
                     <td>${nextFriendship}</td>
                 `;

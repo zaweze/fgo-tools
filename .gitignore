@@ -1,5 +1,6 @@
 # Local / Project Specific
 node_modules/  
+.playwright-mcp/
 .idea/  
 .vscode/  
 .npm/  
