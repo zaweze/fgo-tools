@@ -282,13 +282,12 @@ function updateTeamDisplay(team) {
             bonusDetails.innerHTML = '<span style="color: #999;">无加成</span>';
         }
 
-        // 更新牵绊加成比率
-        const bonusRate = slotElement.querySelector('.slot-bonus-rate');
-        if (bonusRate && teamMember && (teamMember.ce || teamMember.extraCE)) {
-            let totalRate = 0;
-            const ces = [teamMember.ce, teamMember.extraCE].filter(Boolean);
-            ces.forEach(ce => {
+        // 更新主概念礼装加成比率 (使用 :not(.slot-ce-extra) 与额外礼装位完全脱耦)
+        const ceBonusRate = slotElement.querySelector('.slot-ce:not(.slot-ce-extra) .slot-bonus-rate');
+        if (ceBonusRate) {
+            if (teamMember && teamMember.ce) {
                 let rate = 0;
+                const ce = teamMember.ce;
                 if (ce.universalType && UNIVERSAL_BOND_CES[ce.universalType]) {
                     const universalCE = UNIVERSAL_BOND_CES[ce.universalType];
                     if (ce.universalType === 'chaldea_teatime') {
@@ -299,11 +298,10 @@ function updateTeamDisplay(team) {
                 } else if (ce.trait) {
                     rate = getBondCEBonusRate(ce.trait);
                 }
-                totalRate += rate;
-            });
-            bonusRate.textContent = `${(totalRate * 100).toFixed(0)}%`;
-        } else if (bonusRate) {
-            bonusRate.textContent = '0%';
+                ceBonusRate.textContent = `${(rate * 100).toFixed(0)}%`;
+            } else {
+                ceBonusRate.textContent = '0%';
+            }
         }
 
         // --- 新增：更新可替换从者列表 ---
