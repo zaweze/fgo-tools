@@ -156,10 +156,10 @@ function generateAbstractCostConfigs(costLimit, cePool, mode = 'normal', grandSv
                     // 剪枝增强
                     const remainingCost = costLimit - totalCost;
                     
-                    // 通常模式下多带一张礼装
-                    if (mode !== 'grand' && ceCount < servantCount && remainingCost >= minCECost) continue;
-                    // 戴冠战模式下多带一张礼装 (最多 6 张)
-                    if (mode === 'grand' && ceCount < (servantCount + 1) && remainingCost >= minCECost) continue;
+                    // 通常模式下多带一张礼装（必须还没带满且没有将可用礼装池带光）
+                    if (mode !== 'grand' && ceCount < servantCount && ceCount < cePool.length && remainingCost >= minCECost) continue;
+                    // 戴冠战模式下多带一张礼装（最多 6 张，且没有将可用礼装池带光）
+                    if (mode === 'grand' && ceCount < (servantCount + 1) && ceCount < cePool.length && remainingCost >= minCECost) continue;
 
                     configs.push({
                         servantCount,
