@@ -431,11 +431,17 @@ function generateOptimizedRandomTeam() {
 
         // 3. 构建礼装池（在戴冠战下，ownBond5Max 可以在 readUserOptions 里是 5，因此 cePool 数量比平时多 1）
         const cePool = buildOwnCEPool(userOptions);
-        const supportCEPool = buildSupportCEPool(userOptions);
+        const rawSupportCEPool = buildSupportCEPool(userOptions);
+        const supportCEPool = rawSupportCEPool.length > 0 ? rawSupportCEPool : [{
+            type: 'none',
+            name: '无礼装',
+            bonusRate: 0,
+            cost: 0
+        }];
         const selectedSupportCE = [...supportCEPool].sort(() => Math.random() - 0.5)[0];
 
         // 戴冠战模式下：助战冠位多出一个加成礼装位，从 supportCEPool 排除主礼装后随机选一张作为额外礼装
-        const availableSupportExtraCEs = supportCEPool.filter(ce => ce.name !== selectedSupportCE.name);
+        const availableSupportExtraCEs = supportCEPool.filter(ce => ce.type !== 'none' && ce.name !== selectedSupportCE.name);
         const selectedSupportExtraCE = availableSupportExtraCEs.length > 0 
             ? [...availableSupportExtraCEs].sort(() => Math.random() - 0.5)[0] 
             : null;
@@ -445,7 +451,7 @@ function generateOptimizedRandomTeam() {
         const selectedCEs = [...cePool].sort(() => Math.random() - 0.5).slice(0, Math.min(ownServants.length + 1, totalCEsNeeded));
 
         const team = new Array(6).fill(null);
-        const supportCE = selectedSupportCE.type === 'universal' ? {
+        const supportCE = selectedSupportCE && selectedSupportCE.type !== 'none' ? (selectedSupportCE.type === 'universal' ? {
             id: UNIVERSAL_BOND_CES[selectedSupportCE.universalType].id,
             name: `${UNIVERSAL_BOND_CES[selectedSupportCE.universalType].name}`,
             cost: getBondCECost(null, null),
@@ -455,7 +461,7 @@ function generateOptimizedRandomTeam() {
             name: `${selectedSupportCE.name}礼装`,
             cost: getBondCECost(null, selectedSupportCE.trait),
             trait: selectedSupportCE.trait
-        };
+        }) : null;
 
         let supportExtraCE = null;
         if (selectedSupportExtraCE) {
@@ -631,13 +637,19 @@ function generateOptimizedRandomTeam() {
     const shuffledServants = [...filteredServants].sort(() => Math.random() - 0.5);
     const ownServants = shuffledServants.slice(0, totalOwnServantsNeeded);
     const cePool = buildOwnCEPool(userOptions);
-    const supportCEPool = buildSupportCEPool(userOptions);
+    const rawSupportCEPool = buildSupportCEPool(userOptions);
+    const supportCEPool = rawSupportCEPool.length > 0 ? rawSupportCEPool : [{
+        type: 'none',
+        name: '无礼装',
+        bonusRate: 0,
+        cost: 0
+    }];
     const selectedSupportCE = [...supportCEPool].sort(() => Math.random() - 0.5)[0];
     const totalCEsNeeded = Math.floor(Math.random() * (totalOwnServantsNeeded + 1));
     const selectedCEs = [...cePool].sort(() => Math.random() - 0.5).slice(0, totalCEsNeeded);
 
     const team = new Array(6).fill(null);
-    const supportCE = selectedSupportCE.type === 'universal' ? {
+    const supportCE = selectedSupportCE && selectedSupportCE.type !== 'none' ? (selectedSupportCE.type === 'universal' ? {
         id: UNIVERSAL_BOND_CES[selectedSupportCE.universalType].id,
         name: `${UNIVERSAL_BOND_CES[selectedSupportCE.universalType].name}`,
         cost: getBondCECost(null, null),
@@ -647,7 +659,7 @@ function generateOptimizedRandomTeam() {
         name: `${selectedSupportCE.name}礼装`,
         cost: getBondCECost(null, selectedSupportCE.trait),
         trait: selectedSupportCE.trait
-    };
+    }) : null;
     team[supportIndex] = { servant: { id: 'support', name: '助战从者', cost: 0 }, ce: supportCE, isSupport: true };
 
     const servantBonusList = ownServants.map(servant => {

@@ -321,8 +321,8 @@ function evaluateFixedSetup(servantCosts, ownCEs, supportCE, supportPos, servant
     const team = new Array(6).fill(null);
     team[supportPos] = { 
         servant: { id: 'support', name: '助战从者', cost: 0, className: mode === 'grand' ? grandSvt.className : 'unknown', isGrandSvt: mode === 'grand' }, 
-        ce: supportCE, 
-        extraCE: mode === 'grand' ? (bestSupportExtraCE || null) : null, 
+        ce: supportCE && supportCE.type !== 'none' ? supportCE : null, 
+        extraCE: mode === 'grand' ? (bestSupportExtraCE && bestSupportExtraCE.type !== 'none' ? bestSupportExtraCE : null) : null, 
         isSupport: true 
     };
     
@@ -421,7 +421,15 @@ self.onmessage = function(e) {
 
     const { costLimit, supportCEPool, servantCostGroupCacheArray, cePool, bondCEMap, mode = 'normal', selectedClass = 'saber', grandServants = [] } = payload;
     BOND_CE_TRAIT_MAP = bondCEMap;
-    GLOBAL_SUPPORT_CE_POOL = supportCEPool; // 保存为全局变量以支持助战额外礼装分配
+    
+    // 兜底：如果助战礼装池为空，则注入一个 none 占位，以便于即使全空礼装也能完成无缝计算
+    const finalSupportCEPool = supportCEPool && supportCEPool.length > 0 ? supportCEPool : [{
+        type: 'none',
+        name: '无礼装',
+        bonusRate: 0,
+        cost: 0
+    }];
+    GLOBAL_SUPPORT_CE_POOL = finalSupportCEPool; // 保存为全局变量以支持助战额外礼装分配
     const servantCostGroups = new Map(servantCostGroupCacheArray);
     try {
         let bestResult = { totalScore: -1 };
@@ -468,14 +476,14 @@ self.onmessage = function(e) {
                         possibleOwnCECombos = nextGeneration;
                     }
 
-                    for (const supportCE of supportCEPool) {
+                    for (const supportCE of finalSupportCEPool) {
                         const sCE = { ...supportCE };
                         if (supportCE.universalType === 'chaldea_teatime') {
                             sCE.currentBonus = 0.15;
                         } else if (supportCE.type === 'trait') {
                             sCE.currentBonus = BOND_CE_TRAIT_MAP[supportCE.trait]?.bonusRate || 0.2;
                         } else {
-                            sCE.currentBonus = supportCE.bonusRate || 0.1;
+                            sCE.currentBonus = supportCE.type === 'none' ? 0 : (supportCE.bonusRate || 0.1);
                         }
 
                         for (const supportPos of [2, 3]) { // 前排(3号位) vs 后排(4号位)
@@ -534,14 +542,14 @@ self.onmessage = function(e) {
                     possibleOwnCECombos = nextGeneration;
                 }
 
-                for (const supportCE of supportCEPool) {
+                for (const supportCE of finalSupportCEPool) {
                     const sCE = { ...supportCE };
                     if (supportCE.universalType === 'chaldea_teatime') {
                         sCE.currentBonus = 0.15;
                     } else if (supportCE.type === 'trait') {
                         sCE.currentBonus = BOND_CE_TRAIT_MAP[supportCE.trait]?.bonusRate || 0.2;
                     } else {
-                        sCE.currentBonus = supportCE.bonusRate || 0.1;
+                        sCE.currentBonus = supportCE.type === 'none' ? 0 : (supportCE.bonusRate || 0.1);
                     }
 
                     for (const supportPos of [2, 3]) {
