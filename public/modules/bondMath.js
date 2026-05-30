@@ -36,6 +36,33 @@ export function getBondCECost(ce, traitValue) {
 }
 
 /**
+ * 判断从者是否为牵绊可升级从者
+ * @param {Object} servant - 从者数据
+ * @returns {boolean} 是否可升级
+ */
+export function isServantUpgradable(servant) {
+    if (!servant) return false;
+    const status = servant.status || '0';
+    const isOwned = status === '2';
+
+    if (!isOwned) {
+        return false;
+    }
+
+    const friendshipRank = servant.friendshipRank || 0;
+    const friendshipExceedCount = servant.friendshipExceedCount || 0;
+    const bondGrowth = servant.bondGrowth || [];
+    const rankDiff = friendshipRank - friendshipExceedCount;
+
+    // 可升级条件：1. 牵绊等级未达到最高等级；2. 不是待开放状态
+    if (bondGrowth.length > 0 && friendshipRank < bondGrowth.length && rankDiff < 10) {
+        return true;
+    }
+
+    return false;
+}
+
+/**
  * 根据用户选项筛选从者池
  * @param {Array} allServants - 所有从者数据
  * @param {Object} userOptions - 用户筛选选项
@@ -52,26 +79,7 @@ export function filterServantsByUserOptions(allServants, userOptions) {
 
         if (userOptions.servantUpgradable) {
             // 只选择牵绊可升级从者
-            filteredServants = filteredServants.filter(servant => {
-                const status = servant.status || '0';
-                const isOwned = status === '2';
-
-                if (!isOwned) {
-                    return false;
-                }
-
-                const friendshipRank = servant.friendshipRank || 0;
-                const friendshipExceedCount = servant.friendshipExceedCount || 0;
-                const bondGrowth = servant.bondGrowth || [];
-                const rankDiff = friendshipRank - friendshipExceedCount;
-
-                // 可升级条件：1. 牵绊等级未达到最高等级；2. 不是待开放状态
-                if (bondGrowth.length > 0 && friendshipRank < bondGrowth.length && rankDiff < 10) {
-                    return true;
-                }
-
-                return false;
-            });
+            filteredServants = filteredServants.filter(isServantUpgradable);
         }
 
         if (filteredServants.length === 0) {
@@ -177,6 +185,17 @@ export function buildSupportCEPool(userOptions) {
         });
     }
 
+    // 添加 Chaldea Lunchtime（如果用户在助战上选择了）
+    if (userOptions.supportLunch !== false) {
+        supportCEPool.push({
+            type: 'universal',
+            universalType: 'chaldea_lunchtime',
+            name: UNIVERSAL_BOND_CES.chaldea_lunchtime.name,
+            bonusRate: UNIVERSAL_BOND_CES.chaldea_lunchtime.bonusRate,
+            cost: UNIVERSAL_BOND_CES.chaldea_lunchtime.cost || 12
+        });
+    }
+
     return supportCEPool;
 }
 
@@ -185,12 +204,25 @@ export function buildSupportCEPool(userOptions) {
  * @returns {Object} 用户选项对象
  */
 export function readUserOptions() {
+    let ownBond5MaxVal = parseInt(document.getElementById('own-bond5-max')?.value) || 4;
+    
+    // 防御式防御限幅：戴冠战上限为 5，通常上限为 4
+    const currentMode = window.currentTeamMode || 'normal';
+    const currentMax = currentMode === 'grand' ? 5 : 4;
+    if (ownBond5MaxVal > currentMax) {
+        ownBond5MaxVal = currentMax;
+    }
+    if (ownBond5MaxVal < 1) {
+        ownBond5MaxVal = 1;
+    }
+
     return {
         // 礼装选项
         ownLunch: document.getElementById('own-lunch')?.checked ?? true,
         ownBond5: document.getElementById('own-bond5')?.checked ?? true,
-        ownBond5Max: parseInt(document.getElementById('own-bond5-max')?.value) || 4,
+        ownBond5Max: ownBond5MaxVal,
         supportTea: document.getElementById('support-tea')?.checked ?? true,
+        supportLunch: document.getElementById('support-lunch')?.checked ?? true,
         // 从者筛选选项
         servantOwned: document.getElementById('servant-owned')?.checked ?? true,
         servantUpgradable: document.getElementById('servant-upgradable')?.checked ?? true
@@ -211,6 +243,8 @@ export function buildServantCostGroupCache(filteredServants) {
         if (!servantCostGroupCache.has(cost)) {
             servantCostGroupCache.set(cost, []);
         }
+        // 动态附加 isUpgradable 属性，在高性能 Worker 计算评估中作为硬约束参考
+        servant.isUpgradable = isServantUpgradable(servant);
         servantCostGroupCache.get(cost).push(servant);
     });
 }
@@ -256,10 +290,9 @@ export function cacheBondCETraits(allServants) {
 
     // 遍历每个特性，创建临时筛选条件并执行筛选
     bondCeTraits.forEach(trait => {
-        // 创建只包含当前特性的筛选条件对象，并增加牵绊可升级维度选"是"
+        // 创建只包含当前特性的筛选条件对象，客观提取其物理加成属性
         const tempFilters = {
-            bondCe: new Set([trait.value]),
-            friendshipUpgrade: new Set(['yes'])  // 增加牵绊可升级选"是"
+            bondCe: new Set([trait.value])
         };
 
         // 使用通用筛选函数获取符合该特性的从者
@@ -297,7 +330,7 @@ export function cacheBondCETraits(allServants) {
 /**
  * 计算队伍的总 cost
  * @param {Array} team - 队伍数组，包含最多 6 个从者 + 礼装组合对象
- *                      每个元素结构：{ servant: {...}, ce: {...}, isSupport: boolean }
+ *                      每个元素结构：{ servant: {...}, ce: {...}, extraCE: {...}, isSupport: boolean }
  * @returns {Object} - 包含总 cost 和详细计算信息
  */
 export function calculateTeamCost(team) {
@@ -322,9 +355,10 @@ export function calculateTeamCost(team) {
         // 使用 teamMember 的 isSupport 属性
         const isSupport = !!teamMember.isSupport;
 
-        // teamMember 结构：{ servant: {...}, ce: {...}, isSupport: boolean }
+        // teamMember 结构：{ servant: {...}, ce: {...}, extraCE: {...}, isSupport: boolean }
         const servant = teamMember.servant;
         const ce = teamMember.ce || {}; // 礼装对象
+        const extraCE = teamMember.extraCE || null;
 
         if (!servant) {
             console.warn(`位置 ${i + 1} 缺少从者信息`);
@@ -346,8 +380,11 @@ export function calculateTeamCost(team) {
         }
         // 助战位置的礼装 cost 为 0
 
-        // 该位置的总 cost = 从者 cost + 礼装 cost
-        const positionTotalCost = servantCost + ceCost;
+        // 冠位从者专属额外礼装 cost 为 0
+        const extraCECost = 0;
+
+        // 该位置的总 cost = 从者 cost + 礼装 cost (额外礼装为 0 Cost)
+        const positionTotalCost = servantCost + ceCost + extraCECost;
         totalCost += positionTotalCost;
 
         details.push({
@@ -356,9 +393,11 @@ export function calculateTeamCost(team) {
             servantName: servant.name || `从者${servant.id}`,
             ceId: ce.id || null,
             ceName: ce.name || '牵绊礼装',
+            extraCeName: extraCE ? (extraCE.name || '额外无Cost礼装') : null,
             isSupport: isSupport,
             servantCost: servantCost,
             ceCost: ceCost,
+            extraCECost: extraCECost,
             totalCost: positionTotalCost
         });
     }
@@ -380,9 +419,11 @@ export function calculateTeamCost(team) {
  * 验证队伍是否有效
  * @param {Array} team - 队伍数组
  *                      每个元素结构：{ servant: {...}, ce: {...}, isSupport: boolean }
+ * @param {string} mode - 组队模式 ('normal' 或 'grand')
+ * @param {string} selectedClass - 戴冠战选定职阶
  * @returns {Object} - 验证结果
  */
-export function validateTeam(team) {
+export function validateTeam(team, mode = 'normal', selectedClass = 'saber') {
     if (!team || !Array.isArray(team)) {
         return { valid: false, error: '队伍必须是数组格式' };
     }
@@ -406,9 +447,23 @@ export function validateTeam(team) {
 
     // 检查是否有重复的从者（助战从者除外）
     const ownServants = team.filter(m => m && !m.isSupport);
-    const uniqueIds = new Set(ownServants.map(s => s.id));
+    const uniqueIds = new Set(ownServants.map(s => s.servant?.id || s.id));
     if (uniqueIds.size !== ownServants.length) {
         return { valid: false, error: '自己的从者不能重复' };
+    }
+
+    // 戴冠战模式额外校验：己方包含且只能有 1 个所选职阶的冠位从者
+    if (mode === 'grand') {
+        const ownServantsList = ownServants.map(m => m.servant).filter(Boolean);
+        const grandServants = ownServantsList.filter(s => s.className === selectedClass && (s.isGrandSvt === true || s.isGrandSvt === 'true' || s.isGrandSvt === 1 || s.isGrandSvt === '1'));
+        if (grandServants.length === 0) {
+            const classNames = { saber: 'Saber', archer: 'Archer', lancer: 'Lancer', rider: 'Rider', caster: 'Caster', assassin: 'Assassin', berserker: 'Berserker' };
+            const chClass = classNames[selectedClass] || selectedClass;
+            return { valid: false, error: `戴冠战队伍中必须包含 1 个所选职阶 (${chClass}) 的己方冠位从者` };
+        }
+        if (grandServants.length > 1) {
+            return { valid: false, error: '戴冠战队伍中只能有 1 个己方冠位从者' };
+        }
     }
 
     return { valid: true, error: null };
@@ -445,6 +500,7 @@ export function calculateTeamBondGain(team) {
         if (!teamMember || !teamMember.servant) continue;
 
         const ce = teamMember.ce;
+        const extraCE = teamMember.extraCE;
         const position = i + 1; // 位置序号（1-6）
         const isSupport = !!teamMember.isSupport;
 
@@ -462,6 +518,24 @@ export function calculateTeamBondGain(team) {
                 ...UNIVERSAL_BOND_CES[ce.universalType],
                 isSupport: isSupport,
                 position: position
+            });
+        }
+
+        // 收集额外加成礼装
+        if (extraCE && extraCE.trait) {
+            teamCEList.push({
+                trait: extraCE.trait,
+                position: position,
+                isSupport: isSupport,
+                isExtra: true
+            });
+        }
+        if (extraCE && UNIVERSAL_BOND_CES[extraCE.universalType]) {
+            universalCEs.push({
+                ...UNIVERSAL_BOND_CES[extraCE.universalType],
+                isSupport: isSupport,
+                position: position,
+                isExtra: true
             });
         }
     }
@@ -627,6 +701,10 @@ export function calculateTeamBondGain(team) {
     // 如果助战在前排，全队（己方从者）额外获得 4% 加成
     const supportBonusForTeam = isSupportInFront ? 0.04 : 0.0;
 
+    // 统计己方的 15 级满级从者数量，满级15级可对队伍内所有其他己方从者增加 25% 牵绊加成
+    const bond15Count = team.filter(m => m && !m.isSupport && m.servant && m.servant.friendshipRank === 15).length;
+    const bond15Bonus = bond15Count * 0.25;
+
     // 重新计算考虑前排加成后的总牵绊获取量
     let adjustedTotalBondGain = 0;
     details.forEach(detail => {
@@ -636,12 +714,25 @@ export function calculateTeamBondGain(team) {
             const baseMultiplier = detail.frontRowBonus; // 1.2 或 1.0
             const finalMultiplier = baseMultiplier + supportBonusForTeam;
 
-            // 计算公式：(1 + 礼装加成) × 最终倍率
-            const finalBondGain = (1 + detail.totalCeBonus) * finalMultiplier;
+            // 检查当前从者是否可升级
+            const teamMember = team[detail.index - 1];
+            const isUpgradable = teamMember && teamMember.servant ? isServantUpgradable(teamMember.servant) : true;
+            const isSvt15 = teamMember && teamMember.servant && teamMember.servant.friendshipRank === 15;
+            const svtBond15Bonus = (isUpgradable && !isSvt15) ? bond15Bonus : 0;
+            detail.bond15Bonus = svtBond15Bonus;
+
+            // 计算公式：(1 + 礼装加成 + 15级辐射加成) × 最终倍率
+            let finalBondGain = (1 + detail.totalCeBonus + svtBond15Bonus) * finalMultiplier;
+            if (!isUpgradable) {
+                finalBondGain = 0;
+                detail.note = '牵绊已达上限，无经验收益';
+            }
+
             adjustedTotalBondGain += finalBondGain;
 
             // 更新 detail 里的信息用于前端显示
-            detail.frontRowBonus = finalMultiplier;
+            detail.frontRowBonus = isUpgradable ? finalMultiplier : 0;
+            detail.finalBondGain = finalBondGain;
         }
     });
 

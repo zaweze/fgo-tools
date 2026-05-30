@@ -1068,11 +1068,15 @@ function showPage(page) {
             friendshipRankDisplay = '-';
         }
 
+        if (servant.isGrandSvt) {
+            row.classList.add('grand-svt-row');
+        }
+
         row.innerHTML = `
                     <td>${servant.collectionNo}</td>
                     <td></td>
                     <td>${servant.name}</td>
-                    <td>${servant.className}</td>
+                    <td>${servant.className}${servant.isGrandSvt ? ' <span class="grand-svt-badge">（冠位从者）</span>' : ''}</td>
                     <td class="rarity-${servant.rarity}">${servant.rarity === 0 ? '☆' : (() => {
                 let stars = '';
                 for (let i = 0; i < servant.rarity; i++) {

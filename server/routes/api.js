@@ -79,18 +79,20 @@ router.get('/servants', async (req, res) => {
             return res.status(500).json({error: '从者基础数据未准备好，请检查服务器启动状态'});
         }
 
-        // 2. 从 toplogin 数据中提取 userSvtCollection (用户从者数据)
+        // 2. 从 toplogin 数据中提取 userSvtCollection (用户从者数据) 与 userSvtGrand (冠位从者设定数据)
         const userSvtCollectionMap = new Map();
+        const grandSvtSet = new Set();
         const toploginDataPath = path.join(__dirname, '../../data/toplogin.json');
         
         // 检查 toplogin.json 是否存在
         const hasToplogin = await getFileMtime(toploginDataPath) > 0;
         
         if (hasToplogin) {
-            const stream = fs.createReadStream(toploginDataPath, {encoding: 'utf8'});
-            const parser = JSONStream.parse(['cache', 'replaced', 'userSvtCollection', true]);
+            // 首先流式读取并解析常规从者数据
+            const collectionStream = fs.createReadStream(toploginDataPath, {encoding: 'utf8'});
+            const collectionParser = JSONStream.parse(['cache', 'replaced', 'userSvtCollection', true]);
 
-            parser.on('data', function (item) {
+            collectionParser.on('data', function (item) {
                 userSvtCollectionMap.set(item.svtId, {
                     friendship: Number(item.friendship) || 0,
                     friendshipRank: Number(item.friendshipRank) || 0,
@@ -100,9 +102,25 @@ router.get('/servants', async (req, res) => {
             });
 
             await new Promise((resolve, reject) => {
-                parser.on('end', resolve);
-                parser.on('error', reject);
-                stream.pipe(parser);
+                collectionParser.on('end', resolve);
+                collectionParser.on('error', reject);
+                collectionStream.pipe(collectionParser);
+            });
+
+            // 紧接着流式读取并解析冠位从者设定数据
+            const grandStream = fs.createReadStream(toploginDataPath, {encoding: 'utf8'});
+            const grandParser = JSONStream.parse(['cache', 'replaced', 'userSvtGrand', true]);
+
+            grandParser.on('data', function (item) {
+                if (item.grandSvt === 1 || item.grandSvt === '1') {
+                    grandSvtSet.add(item.svtId.toString());
+                }
+            });
+
+            await new Promise((resolve, reject) => {
+                grandParser.on('end', resolve);
+                grandParser.on('error', reject);
+                grandStream.pipe(grandParser);
             });
         }
 
@@ -114,7 +132,8 @@ router.get('/servants', async (req, res) => {
                 friendship: Number(userSvtCollection?.friendship || 0),
                 friendshipRank: Number(userSvtCollection?.friendshipRank || 0),
                 friendshipExceedCount: Number(userSvtCollection?.friendshipExceedCount || 0),
-                status: String(userSvtCollection?.status || '0')
+                status: String(userSvtCollection?.status || '0'),
+                isGrandSvt: grandSvtSet.has(servant.id.toString())
                 // bondGrowth 和 traitAdd 等已经在 consolidated_servants.json 中了
             };
         });

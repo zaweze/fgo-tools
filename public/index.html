@@ -234,10 +234,28 @@
                 </button>
                 <h2>组队牵绊规划</h2>
             </div>
+            <!-- 通常组队 / 冠位戴冠战组队 模式切换按钮 -->
+            <div class="team-mode-toggle" id="team-mode-toggle">
+                <button class="mode-tab active" data-mode="normal">通常组队</button>
+                <button class="mode-tab" data-mode="grand">冠位戴冠战</button>
+            </div>
         </div>
         <div class="team-bond-panel-body">
             <!-- 组队条件配置区域 -->
             <div class="team-config">
+                <!-- 戴冠战专属出战职阶设定，默认在通常模式下隐藏，在冠位战模式下于顶部显示 -->
+                <div class="config-section" id="grand-class-section" style="display: none;">
+                    <div class="config-label">戴冠战出战职阶设定 (单选)</div>
+                    <div class="grand-class-selector" id="grand-class-selector">
+                        <button class="class-selector-btn active" data-class="saber">Saber</button>
+                        <button class="class-selector-btn" data-class="archer">Archer</button>
+                        <button class="class-selector-btn" data-class="lancer">Lancer</button>
+                        <button class="class-selector-btn" data-class="rider">Rider</button>
+                        <button class="class-selector-btn" data-class="caster">Caster</button>
+                        <button class="class-selector-btn" data-class="assassin">Assassin</button>
+                        <button class="class-selector-btn" data-class="berserker">Berserker</button>
+                    </div>
+                </div>
                 <div class="config-section">
                     <div class="config-label">通用礼装选择</div>
                     <div class="config-options">
@@ -261,6 +279,10 @@
                             <label class="checkbox-label" for="support-tea">
                                 <input type="checkbox" id="support-tea" checked>
                                 <span>迦勒底午茶时光 (15%)</span>
+                            </label>
+                            <label class="checkbox-label" for="support-lunch">
+                                <input type="checkbox" id="support-lunch" checked>
+                                <span>迦勒底午餐时光 (10%)</span>
                             </label>
                         </div>
                     </div>

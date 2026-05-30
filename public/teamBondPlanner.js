@@ -8,6 +8,14 @@ import { allServants } from './app.js';
 window.generateOptimizedRandomTeam = generateOptimizedRandomTeam;
 window.calculateOptimalBond = calculateOptimalBond;
 
+// 状态管理：当前组队牵绊规划器模式 ('normal' 或 'grand')
+let currentTeamMode = 'normal';
+window.currentTeamMode = currentTeamMode;
+
+// 状态管理：当前冠位戴冠战选中的职阶，初始状态默认选择第一个 ('saber')
+let currentGrandClass = 'saber';
+window.currentGrandClass = currentGrandClass;
+
 console.log('Team Bond Planner loaded');
 
 // ==================== 组队面板显示相关函数 ====================
@@ -81,9 +89,28 @@ function updateTeamDisplay(team) {
                 }
 
                 // 显示从者名字
-                servantPlaceholder.textContent = teamMember.servant.name || `从者${i + 1}`;
+                let svtName = teamMember.servant.name || `从者${i + 1}`;
+                servantPlaceholder.textContent = svtName;
                 servantPlaceholder.style.setProperty('display', 'flex', 'important');
                 servantPlaceholder.style.color = ''; // 使用默认颜色
+
+                // 新增：在名称下方渲染“冠位从者”标识
+                let grandBadge = slotServant.querySelector('.grand-badge');
+                const isGrand = teamMember.servant.isGrandSvt === true || teamMember.servant.isGrandSvt === 'true' || teamMember.servant.isGrandSvt === 1 || teamMember.servant.isGrandSvt === '1';
+                
+                if (isGrand) {
+                    if (!grandBadge) {
+                        grandBadge = document.createElement('div');
+                        grandBadge.className = 'grand-badge';
+                        grandBadge.textContent = '冠位从者';
+                        slotServant.appendChild(grandBadge);
+                    }
+                    grandBadge.style.display = 'block';
+                } else {
+                    if (grandBadge) {
+                        grandBadge.style.display = 'none';
+                    }
+                }
             } else {
                 // 没有从者（空位），显示占位符 - 灰色背景
                 servantPlaceholder.textContent = '未设置';
@@ -92,6 +119,10 @@ function updateTeamDisplay(team) {
                 slotServant.style.backgroundImage = 'none';
                 slotServant.style.backgroundColor = '#666'; // 深灰色背景
                 slotServant.removeAttribute('data-no-image'); // 清除问号标记
+                
+                // 清除可能存在的冠位从者标识
+                const grandBadge = slotServant.querySelector('.grand-badge');
+                if (grandBadge) grandBadge.remove();
             }
         }
 
@@ -111,7 +142,7 @@ function updateTeamDisplay(team) {
             supportBadge.style.display = isSupport ? 'block' : 'none';
         }
 
-        // 更新概念礼装区域
+        // 更新概念礼装区域 (仅展示主礼装)
         const cePlaceholder = slotElement.querySelector('.slot-ce .slot-placeholder');
         if (cePlaceholder) {
             if (teamMember && teamMember.ce) {
@@ -120,6 +151,57 @@ function updateTeamDisplay(team) {
             } else {
                 cePlaceholder.textContent = '未设置';
                 cePlaceholder.style.color = '#999'; // 灰色
+            }
+        }
+
+        // 新增：渲染额外无 Cost 礼装槽 (单独的分栏卡框展示)
+        let ceExtraElement = slotElement.querySelector('.slot-ce-extra');
+        if (teamMember && teamMember.extraCE) {
+            if (!ceExtraElement) {
+                ceExtraElement = document.createElement('div');
+                ceExtraElement.className = 'slot-ce slot-ce-extra';
+                ceExtraElement.style.marginTop = '4px';
+                ceExtraElement.innerHTML = `
+                    <div class="slot-placeholder">未设置</div>
+                    <div class="slot-cost">0</div>
+                    <div class="slot-bonus-rate">0%</div>
+                `;
+                // 插入在常规的 slot-ce 元素后面
+                const regularCE = slotElement.querySelector('.slot-ce');
+                if (regularCE) {
+                    regularCE.after(ceExtraElement);
+                } else {
+                    slotElement.appendChild(ceExtraElement);
+                }
+            }
+            
+            // 填充内容
+            const extraCePlaceholder = ceExtraElement.querySelector('.slot-placeholder');
+            if (extraCePlaceholder) {
+                extraCePlaceholder.textContent = teamMember.extraCE.name || '额外礼装';
+                extraCePlaceholder.style.color = '';
+            }
+            
+            const extraCeCost = ceExtraElement.querySelector('.slot-cost');
+            if (extraCeCost) {
+                extraCeCost.textContent = '0'; // 始终是 0 Cost
+            }
+            
+            const extraCeRate = ceExtraElement.querySelector('.slot-bonus-rate');
+            if (extraCeRate) {
+                let rate = 0;
+                const eCE = teamMember.extraCE;
+                if (eCE.universalType && UNIVERSAL_BOND_CES[eCE.universalType]) {
+                    rate = UNIVERSAL_BOND_CES[eCE.universalType].bonusRate || 0;
+                } else if (eCE.trait) {
+                    rate = getBondCEBonusRate(eCE.trait);
+                }
+                extraCeRate.textContent = `${(rate * 100).toFixed(0)}%`;
+            }
+            ceExtraElement.style.display = 'block';
+        } else {
+            if (ceExtraElement) {
+                ceExtraElement.remove();
             }
         }
 
@@ -165,6 +247,11 @@ function updateTeamDisplay(team) {
                     });
                 }
 
+                // 新增：如果吃到了队伍中 15 级工具人的辐射加成
+                if (detail.bond15Bonus && detail.bond15Bonus > 0) {
+                    html += `<span class="bonus-detail-item ce-bonus-item" style="background-color: #ffc107; color: #212529; border-color: #ffc107; font-weight: bold;">满级15辐射加成: +${(detail.bond15Bonus * 100).toFixed(0)}%</span>`;
+                }
+
                 // 显示总加成（公式化展示）
                 const isFrontRow = detail.index <= 3;
                 const basePosBonus = isFrontRow ? "20%" : "0%";
@@ -172,11 +259,16 @@ function updateTeamDisplay(team) {
                 const extraPosBonus = isSupportInFront ? " + 4%" : "";
                 const basePosBonusStr = `<span>${basePosBonus}</span>`;
                 const extraPosBonusStr = isSupportInFront ? ` + <span>4%</span>` : "";
+                
                 const ceBonusParts = detail.ceBonusList.map(ce => `<span class="ce-bonus-item">${(ce.bonus * 100).toFixed(0)}%</span>`);
+                if (detail.bond15Bonus && detail.bond15Bonus > 0) {
+                    ceBonusParts.push(`<span class="ce-bonus-item" style="background-color: #ffc107; color: #212529; border-radius: 3px; padding: 1px 3px; font-weight: bold;">+${(detail.bond15Bonus * 100).toFixed(0)}%</span>`);
+                }
                 const ceBonusStr = ceBonusParts.length > 0 ? ` + ${ceBonusParts.join(' + ')}` : "";
 
                 const formulaStr = `(1 + ${basePosBonusStr}${extraPosBonusStr}) * (1${ceBonusStr})`;
-                const finalMultiplier = (1 + detail.totalCeBonus) * detail.frontRowBonus;
+                // 使用底层 bondMath 计算所得的 finalBondGain，它已将 15 级辐射加成与归零完美结合
+                const finalMultiplier = detail.finalBondGain !== undefined ? detail.finalBondGain : ((1 + detail.totalCeBonus) * detail.frontRowBonus);
                 const finalPercent = (finalMultiplier * 100).toFixed(1);
 
                 html += `<div class="bonus-total">加成倍率：${finalPercent}%</div>`;
@@ -192,21 +284,24 @@ function updateTeamDisplay(team) {
 
         // 更新牵绊加成比率
         const bonusRate = slotElement.querySelector('.slot-bonus-rate');
-        if (bonusRate && teamMember && teamMember.ce) {
-            let rate = 0;
-            const ce = teamMember.ce;
-
-            if (ce.universalType && UNIVERSAL_BOND_CES[ce.universalType]) {
-                const universalCE = UNIVERSAL_BOND_CES[ce.universalType];
-                if (ce.universalType === 'chaldea_teatime') {
-                    rate = isSupport ? (universalCE.supportBonusRate || 0) : (universalCE.ownBonusRate || 0);
-                } else {
-                    rate = universalCE.bonusRate || universalCE.ownBonusRate || 0;
+        if (bonusRate && teamMember && (teamMember.ce || teamMember.extraCE)) {
+            let totalRate = 0;
+            const ces = [teamMember.ce, teamMember.extraCE].filter(Boolean);
+            ces.forEach(ce => {
+                let rate = 0;
+                if (ce.universalType && UNIVERSAL_BOND_CES[ce.universalType]) {
+                    const universalCE = UNIVERSAL_BOND_CES[ce.universalType];
+                    if (ce.universalType === 'chaldea_teatime') {
+                        rate = isSupport ? (universalCE.supportBonusRate || 0) : (universalCE.ownBonusRate || 0);
+                    } else {
+                        rate = universalCE.bonusRate || universalCE.ownBonusRate || 0;
+                    }
+                } else if (ce.trait) {
+                    rate = getBondCEBonusRate(ce.trait);
                 }
-            } else if (ce.trait) {
-                rate = getBondCEBonusRate(ce.trait);
-            }
-            bonusRate.textContent = `${(rate * 100).toFixed(0)}%`;
+                totalRate += rate;
+            });
+            bonusRate.textContent = `${(totalRate * 100).toFixed(0)}%`;
         } else if (bonusRate) {
             bonusRate.textContent = '0%';
         }
@@ -297,9 +392,237 @@ function generateOptimizedRandomTeam() {
         }
     }
 
+    const currentMode = currentTeamMode; // 'normal' 或 'grand'
+    const userOptions = readUserOptions();
+
+    if (currentMode === 'grand') {
+        // 戴冠战逻辑
+        // 1. 过滤并随机选择 1 个所选职阶的己方冠位从者
+        const allGrandCandidates = allServants.filter(s => s.className === currentGrandClass && (s.isGrandSvt === true || s.isGrandSvt === 'true' || s.isGrandSvt === 1 || s.isGrandSvt === '1'));
+        const filteredGrandCandidates = filterServantsByUserOptions(allGrandCandidates, userOptions);
+        
+        if (filteredGrandCandidates.length === 0) {
+            const classNames = { saber: 'Saber', archer: 'Archer', lancer: 'Lancer', rider: 'Rider', caster: 'Caster', assassin: 'Assassin', berserker: 'Berserker' };
+            const chName = classNames[currentGrandClass] || currentGrandClass;
+            alert(`⚠️ 未找到已拥有或符合筛选条件的 [${chName}] 职阶的己方冠位从者！\n根据戴冠战规则，队伍中必须包含且只能有1个所选职阶的己方冠位从者。请调整筛选条件或使用其他职阶。`);
+            return null;
+        }
+
+        // 随机选择 1 个己方冠位
+        const ownGrandSvt = filteredGrandCandidates[Math.floor(Math.random() * filteredGrandCandidates.length)];
+
+        // 2. 筛选剩余普通从者（不包含已选的冠位从者且必须是选定职阶）
+        const allNormalClassCandidates = allServants.filter(s => s.className === currentGrandClass);
+        const filteredNormalServants = filterServantsByUserOptions(allNormalClassCandidates, userOptions).filter(s => s.id !== ownGrandSvt.id);
+        const isSupportInFrontRow = Math.random() < 0.5;
+        const supportIndex = isSupportInFrontRow ? 2 : 3;
+
+        const ownFrontRowPositionsCount = isSupportInFrontRow ? 2 : 3;
+        const ownBackRowPositionsCount = isSupportInFrontRow ? 3 : 2;
+        const randomBackRowCount = Math.floor(Math.random() * (ownBackRowPositionsCount + 1));
+        
+        // 己方还需要选取的普通从者数量（总己方人数是 1 个冠位 + 若干个普通）
+        // 己方至少要有这个冠位，如果还需要更多则选，最多 4 个普通从者 (加上 1 个冠位刚好 5 个)
+        const normalServantsNeeded = Math.min(filteredNormalServants.length, Math.max(0, ownFrontRowPositionsCount + randomBackRowCount - 1));
+        const ownNormalServants = [...filteredNormalServants].sort(() => Math.random() - 0.5).slice(0, normalServantsNeeded);
+
+        // 己方所有从者（包含 1 个冠位和 N 个普通）
+        const ownServants = [ownGrandSvt, ...ownNormalServants];
+
+        // 3. 构建礼装池（在戴冠战下，ownBond5Max 可以在 readUserOptions 里是 5，因此 cePool 数量比平时多 1）
+        const cePool = buildOwnCEPool(userOptions);
+        const supportCEPool = buildSupportCEPool(userOptions);
+        const selectedSupportCE = [...supportCEPool].sort(() => Math.random() - 0.5)[0];
+
+        // 戴冠战模式下：助战冠位多出一个加成礼装位，从 supportCEPool 排除主礼装后随机选一张作为额外礼装
+        const availableSupportExtraCEs = supportCEPool.filter(ce => ce.name !== selectedSupportCE.name);
+        const selectedSupportExtraCE = availableSupportExtraCEs.length > 0 
+            ? [...availableSupportExtraCEs].sort(() => Math.random() - 0.5)[0] 
+            : null;
+
+        // 戴冠战最大可带 6 张礼装 (包含冠位无Cost槽位)
+        const totalCEsNeeded = Math.floor(Math.random() * (ownServants.length + 2)); // 额外增加 1
+        const selectedCEs = [...cePool].sort(() => Math.random() - 0.5).slice(0, Math.min(ownServants.length + 1, totalCEsNeeded));
+
+        const team = new Array(6).fill(null);
+        const supportCE = selectedSupportCE.type === 'universal' ? {
+            id: UNIVERSAL_BOND_CES[selectedSupportCE.universalType].id,
+            name: `${UNIVERSAL_BOND_CES[selectedSupportCE.universalType].name}`,
+            cost: getBondCECost(null, null),
+            universalType: selectedSupportCE.universalType
+        } : {
+            id: `ce_${selectedSupportCE.trait}`,
+            name: `${selectedSupportCE.name}礼装`,
+            cost: getBondCECost(null, selectedSupportCE.trait),
+            trait: selectedSupportCE.trait
+        };
+
+        let supportExtraCE = null;
+        if (selectedSupportExtraCE) {
+            supportExtraCE = selectedSupportExtraCE.type === 'universal' ? {
+                id: UNIVERSAL_BOND_CES[selectedSupportExtraCE.universalType].id,
+                name: `${UNIVERSAL_BOND_CES[selectedSupportExtraCE.universalType].name}`,
+                cost: 0,
+                universalType: selectedSupportExtraCE.universalType
+            } : {
+                id: `ce_${selectedSupportExtraCE.trait}`,
+                name: `${selectedSupportExtraCE.name}礼装`,
+                cost: 0,
+                trait: selectedSupportExtraCE.trait
+            };
+        }
+
+        // 默认助战也是冠位 (且带有额外礼装)
+        team[supportIndex] = { 
+            servant: { id: 'support', name: '助战从者', cost: 0, className: currentGrandClass, isGrandSvt: true }, 
+            ce: supportCE, 
+            extraCE: supportExtraCE,
+            isSupport: true 
+        };
+
+        // 按加成高低为从者排序并分配礼装
+        const servantBonusList = ownServants.map(servant => {
+            let totalBonus = 0;
+            for (const ce of selectedCEs) {
+                if (ce.type === 'trait') {
+                    const cachedList = bondCEFilterCache.get(ce.trait);
+                    if (cachedList && cachedList.some(cached => cached.id === servant.id)) totalBonus += getBondCEBonusRate(ce.trait);
+                } else if (ce.type === 'universal') {
+                    if (ce.universalType === 'chaldea_lunchtime') totalBonus += 0.1;
+                    else if (ce.universalType === 'bond_5_ce') totalBonus += 0.05;
+                }
+            }
+            // 助战主礼装加成
+            if (selectedSupportCE.type === 'universal' && selectedSupportCE.universalType === 'chaldea_teatime') totalBonus += 0.15;
+            else if (selectedSupportCE.type === 'trait') {
+                const cachedList = bondCEFilterCache.get(selectedSupportCE.trait);
+                if (cachedList && cachedList.some(cached => cached.id === servant.id)) totalBonus += getBondCEBonusRate(selectedSupportCE.trait);
+            }
+            // 助战额外礼装加成
+            if (selectedSupportExtraCE) {
+                if (selectedSupportExtraCE.type === 'universal') {
+                    if (selectedSupportExtraCE.universalType === 'chaldea_lunchtime') totalBonus += 0.1;
+                    else if (selectedSupportExtraCE.universalType === 'bond_5_ce') totalBonus += 0.05;
+                } else if (selectedSupportExtraCE.type === 'trait') {
+                    const cachedList = bondCEFilterCache.get(selectedSupportExtraCE.trait);
+                    if (cachedList && cachedList.some(cached => cached.id === servant.id)) totalBonus += getBondCEBonusRate(selectedSupportExtraCE.trait);
+                }
+            }
+            return { servant, totalBonus };
+        });
+
+        // 冠位从者必须放在己方最前面，确保最优位置与加成
+        servantBonusList.sort((a, b) => {
+            if (a.servant.id === ownGrandSvt.id) return -1;
+            if (b.servant.id === ownGrandSvt.id) return 1;
+            return b.totalBonus - a.totalBonus;
+        });
+
+        const sortedCEs = [...selectedCEs].sort((a, b) => {
+            const rateA = a.type === 'universal' ? (a.universalType === 'chaldea_lunchtime' ? 0.1 : 0.05) : getBondCEBonusRate(a.trait);
+            const rateB = b.type === 'universal' ? (b.universalType === 'chaldea_lunchtime' ? 0.1 : 0.05) : getBondCEBonusRate(b.trait);
+            return rateB - rateA;
+        });
+
+        const frontRowPositions = [0, 1, 2].filter(p => p !== supportIndex);
+        const backRowPositions = [3, 4, 5].filter(p => p !== supportIndex);
+        const assignedServants = [];
+        for (let i = 0; i < Math.min(servantBonusList.length, frontRowPositions.length); i++) {
+            assignedServants.push({ servant: servantBonusList[i].servant, position: frontRowPositions[i] });
+        }
+        for (let i = frontRowPositions.length; i < servantBonusList.length && (i - frontRowPositions.length) < backRowPositions.length; i++) {
+            assignedServants.push({ servant: servantBonusList[i].servant, position: backRowPositions[i - frontRowPositions.length] });
+        }
+
+        // 分配礼装：只要有礼装，优先抽取 1 张最匹配冠位从者的作为其额外的无 Cost 礼装槽 (extraCE)
+        let extraCEData = null;
+        let remainingCEs = [...sortedCEs];
+        
+        if (remainingCEs.length > 0) {
+            let bestIdx = 0;
+            let maxBonus = -1;
+            for (let idx = 0; idx < remainingCEs.length; idx++) {
+                const ce = remainingCEs[idx];
+                let bonus = 0;
+                if (ce.type === 'trait') {
+                    const cachedList = bondCEFilterCache.get(ce.trait);
+                    if (cachedList && cachedList.some(cached => cached.id === ownGrandSvt.id)) {
+                        bonus = getBondCEBonusRate(ce.trait);
+                    }
+                } else if (ce.type === 'universal') {
+                    bonus = ce.universalType === 'chaldea_lunchtime' ? 0.1 : 0.05;
+                }
+                if (bonus > maxBonus) {
+                    maxBonus = bonus;
+                    bestIdx = idx;
+                }
+            }
+            extraCEData = remainingCEs.splice(bestIdx, 1)[0];
+        }
+
+        let ceIndex = 0;
+        assignedServants.forEach(assigned => {
+            // 给当前从者分配主礼装
+            if (ceIndex < remainingCEs.length) {
+                const ce = remainingCEs[ceIndex];
+                assigned.ce = ce.type === 'universal' ? {
+                    id: UNIVERSAL_BOND_CES[ce.universalType].id,
+                    name: `${UNIVERSAL_BOND_CES[ce.universalType].name}`,
+                    cost: getBondCECost(null, null),
+                    universalType: ce.universalType
+                } : {
+                    id: `ce_${ce.trait}`,
+                    name: `${ce.name}礼装`,
+                    cost: getBondCECost(null, ce.trait),
+                    trait: ce.trait
+                };
+                ceIndex++;
+            }
+
+            // 如果是己方冠位从者，将刚才单独提出来的最匹配礼装分配给其 extraCE 槽位
+            if (assigned.servant.id === ownGrandSvt.id && extraCEData) {
+                assigned.extraCE = extraCEData.type === 'universal' ? {
+                    id: UNIVERSAL_BOND_CES[extraCEData.universalType].id,
+                    name: `${UNIVERSAL_BOND_CES[extraCEData.universalType].name}`,
+                    cost: getBondCECost(null, null),
+                    universalType: extraCEData.universalType
+                } : {
+                    id: `ce_${extraCEData.trait}`,
+                    name: `${extraCEData.name}礼装`,
+                    cost: getBondCECost(null, extraCEData.trait),
+                    trait: extraCEData.trait
+                };
+            }
+
+            team[assigned.position] = { 
+                servant: assigned.servant, 
+                ce: assigned.ce || null, 
+                extraCE: assigned.extraCE || null,
+                isSupport: false 
+            };
+        });
+
+        // 校验 Cost 并重试限制
+        const costResult = calculateTeamCost(team);
+        const masterUser = window.masterUser || null;
+        const costLimit = masterUser ? (masterUser.costMax || 0) : 0;
+        if (costLimit > 0 && costResult.totalCost > costLimit) {
+            const currentRetryCount = parseInt(window.generateTeamRetryCount || '0');
+            if (currentRetryCount < 3) {
+                window.generateTeamRetryCount = currentRetryCount + 1;
+                return generateOptimizedRandomTeam();
+            }
+            window.generateTeamRetryCount = 0;
+        } else {
+            window.generateTeamRetryCount = 0;
+        }
+
+        if (typeof updateTeamDisplay === 'function') updateTeamDisplay(team);
+        return team;
+    }
+
     const isSupportInFrontRow = Math.random() < 0.5;
     const supportIndex = isSupportInFrontRow ? 2 : 3;
-    const userOptions = readUserOptions();
     const ownFrontRowPositionsCount = isSupportInFrontRow ? 2 : 3;
     const ownBackRowPositionsCount = isSupportInFrontRow ? 3 : 2;
     const randomBackRowCount = Math.floor(Math.random() * (ownBackRowPositionsCount + 1));
@@ -424,6 +747,21 @@ function calculateOptimalBond() {
 
     const userOptions = readUserOptions();
     let filteredServants = filterServantsByUserOptions(allServants, userOptions);
+
+    let grandServants = [];
+    if (currentTeamMode === 'grand') {
+        // 戴冠战模式下，己方出战的所有从者都必须是该职阶！
+        filteredServants = filteredServants.filter(s => s.className === currentGrandClass);
+        
+        grandServants = filteredServants.filter(s => s.isGrandSvt === true || s.isGrandSvt === 'true' || s.isGrandSvt === 1 || s.isGrandSvt === '1');
+        if (grandServants.length === 0) {
+            const classNames = { saber: 'Saber', archer: 'Archer', lancer: 'Lancer', rider: 'Rider', caster: 'Caster', assassin: 'Assassin', berserker: 'Berserker' };
+            const chName = classNames[currentGrandClass] || currentGrandClass;
+            alert(`⚠️ 未找到已拥有或符合筛选条件的 [${chName}] 职阶的己方冠位从者！\n根据戴冠战规则，队伍中必须包含且只能有1个所选职阶的己方冠位从者。请先调整筛选条件。`);
+            return null;
+        }
+    }
+
     buildServantCostGroupCache(filteredServants);
 
     const masterUser = window.masterUser || null;
@@ -446,7 +784,10 @@ function calculateOptimalBond() {
             supportCEPool: [...supportCEPool], // 发送全量助战礼装池
             servantCostGroupCacheArray: Array.from(servantCostGroupCache.entries()),
             cePool: cePool,
-            bondCEMap: BOND_CE_TRAIT_MAP
+            bondCEMap: BOND_CE_TRAIT_MAP,
+            mode: currentTeamMode,
+            selectedClass: currentGrandClass,
+            grandServants: grandServants
         }
     });
 
@@ -525,10 +866,97 @@ function initTraitCEOptions() {
     });
 }
 
+/**
+ * 初始化模式切换滑动胶囊及双面板显示切换
+ */
+function initModeToggle() {
+    const toggleContainer = document.getElementById('team-mode-toggle');
+    if (!toggleContainer) {
+        // DOM可能尚未加载完毕，稍后重试
+        setTimeout(initModeToggle, 100);
+        return;
+    }
+
+    const tabs = toggleContainer.querySelectorAll('.mode-tab');
+    const grandClassSection = document.getElementById('grand-class-section');
+
+    tabs.forEach(tab => {
+        tab.addEventListener('click', () => {
+            const selectedMode = tab.getAttribute('data-mode');
+            if (selectedMode === currentTeamMode) return;
+
+            currentTeamMode = selectedMode;
+            window.currentTeamMode = currentTeamMode;
+
+            // 切换标签高亮
+            tabs.forEach(t => t.classList.remove('active'));
+            tab.classList.add('active');
+
+            // 根据选中的模式显示/隐藏戴冠战出战职阶设定行，保留其它面板区域一致共用
+            const ownBond5MaxInput = document.getElementById('own-bond5-max');
+            if (currentTeamMode === 'grand') {
+                toggleContainer.classList.add('grand-active');
+                if (grandClassSection) grandClassSection.style.display = 'block';
+                if (ownBond5MaxInput) {
+                    ownBond5MaxInput.max = 5;
+                    ownBond5MaxInput.value = 5;
+                }
+            } else {
+                toggleContainer.classList.remove('grand-active');
+                if (grandClassSection) grandClassSection.style.display = 'none';
+                if (ownBond5MaxInput) {
+                    ownBond5MaxInput.max = 4;
+                    if (parseInt(ownBond5MaxInput.value) > 4) {
+                        ownBond5MaxInput.value = 4;
+                    }
+                }
+            }
+
+            console.log(`[Team Planner] 模式切换成功，当前模式为: ${currentTeamMode}`);
+        });
+    });
+}
+
+/**
+ * 初始化冠位戴冠战专属职阶选择按钮组 (单选交互)
+ */
+function initGrandClassSelector() {
+    const selectorContainer = document.getElementById('grand-class-selector');
+    if (!selectorContainer) {
+        // 延迟重试，保证 DOM 加载完毕
+        setTimeout(initGrandClassSelector, 100);
+        return;
+    }
+
+    const classBtns = selectorContainer.querySelectorAll('.class-selector-btn');
+
+    classBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+            const selectedClass = btn.getAttribute('data-class');
+            if (selectedClass === currentGrandClass) return;
+
+            currentGrandClass = selectedClass;
+            window.currentGrandClass = currentGrandClass;
+
+            // 清除其他按钮的激活态，激活当前按钮
+            classBtns.forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+
+            console.log(`[Grand Planner] 戴冠战出战职阶设定更改为: ${currentGrandClass}`);
+        });
+    });
+}
+
 if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initTraitCEOptions);
+    document.addEventListener('DOMContentLoaded', () => {
+        initTraitCEOptions();
+        initModeToggle();
+        initGrandClassSelector();
+    });
 } else {
     initTraitCEOptions();
+    initModeToggle();
+    initGrandClassSelector();
 }
 
 /**

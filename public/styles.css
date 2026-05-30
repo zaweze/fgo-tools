@@ -1544,3 +1544,114 @@ h1 {
     color: #adb5bd;
     font-style: italic;
 }
+
+/* ==========================================================================
+   通常组队 / 冠位戴冠战 模式切换精简扁平化样式
+   ========================================================================== */
+.team-mode-toggle {
+    display: inline-flex;
+    background-color: #e9ecef;
+    border: 1px solid #ced4da;
+    border-radius: 4px;
+    padding: 2px;
+    gap: 2px;
+    user-select: none;
+    z-index: 100;
+}
+
+.mode-tab {
+    background: none;
+    border: none;
+    outline: none;
+    padding: 4px 16px;
+    font-size: 13px;
+    font-weight: bold;
+    color: #495057;
+    cursor: pointer;
+    border-radius: 3px;
+    transition: all 0.2s ease;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: inherit;
+}
+
+.mode-tab:hover:not(.active) {
+    background-color: #dee2e6;
+}
+
+.mode-tab.active {
+    background-color: #007bff;
+    color: #ffffff;
+}
+
+/* ==========================================================================
+   戴冠战专属出战职阶选择器 (极简扁平化)
+   ========================================================================== */
+.ordeal-class-selector {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.class-selector-btn {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 12px;
+    background-color: #e9ecef;
+    border: 1px solid #ced4da;
+    border-radius: 3px;
+    font-size: 13px;
+    color: #212529;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    outline: none;
+    user-select: none;
+}
+
+.class-selector-btn:hover {
+    background-color: #dee2e6;
+    border-color: #adb5bd;
+}
+
+.class-selector-btn.active {
+    background-color: #007bff;
+    border-color: #007bff;
+    color: #ffffff;
+}
+
+/* ==========================================================================
+   冠位从者特殊显示样式 (浅蓝背景及蓝色加注)
+   ========================================================================== */
+.grand-svt-row {
+    background-color: #e6f7ff !important; /* 浅蓝色行背景 */
+}
+
+.grand-svt-row:hover {
+    background-color: #d2eeff !important; /* 悬停时稍微深一点的浅蓝，保持交互体验 */
+}
+
+.grand-svt-badge {
+    color: #0056b3; /* 标注冠位从者蓝色文字 */
+    font-weight: bold;
+    margin-left: 5px;
+    font-size: 12px;
+}
+
+/* 组队面板中从者名称正下方的冠位从者雅致徽章 */
+.grand-badge {
+    display: inline-block;
+    background-color: #e6f7ff;
+    color: #1890ff;
+    border: 1px solid #91d5ff;
+    border-radius: 4px;
+    padding: 1px 6px;
+    font-size: 10px;
+    font-weight: bold;
+    margin-top: 4px;
+    text-align: center;
+    line-height: 1.2;
+    box-shadow: 0 1px 2px rgba(24, 144, 255, 0.1);
+}
+
