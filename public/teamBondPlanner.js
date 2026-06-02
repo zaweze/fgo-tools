@@ -3,7 +3,18 @@
 
 import { TEAM_SIZE, OWN_SERVANT_COUNT, UNIVERSAL_BOND_CES, BOND_CE_TRAIT_MAP } from './modules/constants.js';
 import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, cacheBondCETraits, clearBondCEFilterCache, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, servantCostGroupCache, clearServantCostGroupCache, buildServantCostGroupCache } from './modules/bondMath.js';
-import { allServants } from './app.js';
+// 移除对 './app.js' 的直接导入以防止模块被浏览器二次实例化导致两套隔离状态副本的 Bug
+// 使用 Proxy 动态代理到共享的全局 window.allServants
+const allServants = new Proxy([], {
+    get(target, prop) {
+        const actualArr = window.allServants || [];
+        const value = actualArr[prop];
+        if (typeof value === 'function') {
+            return value.bind(actualArr);
+        }
+        return value;
+    }
+});
 
 window.generateOptimizedRandomTeam = generateOptimizedRandomTeam;
 window.calculateOptimalBond = calculateOptimalBond;
@@ -20,6 +31,9 @@ console.log('Team Bond Planner loaded');
 
 // ==================== 组队面板显示相关函数 ====================
 
+// 状态管理：当前组队面板的数据缓存
+let currentTeamData = null;
+
 /**
  * 更新组队面板显示
  * @param {Array} team - 队伍数组，每个元素结构：{ servant: {...}, ce: {...}, isSupport: boolean }
@@ -29,6 +43,7 @@ function updateTeamDisplay(team) {
         console.warn('updateTeamDisplay: 无效的队伍数据');
         return;
     }
+    currentTeamData = team;
 
     // 遍历 6 个位置
     for (let i = 0; i < 6; i++) {
@@ -111,6 +126,43 @@ function updateTeamDisplay(team) {
                         grandBadge.style.display = 'none';
                     }
                 }
+
+                // 新增：在右上角渲染“标记升满”或“撤销”动作按钮
+                let plannerMarkBtn = slotServant.querySelector('.planner-mark-btn');
+                const bondGrowth = teamMember.servant.bondGrowth || [];
+                const friendshipRank = teamMember.servant.friendshipRank || 0;
+                const friendshipExceedCount = teamMember.servant.friendshipExceedCount || 0;
+                const rankDiff = friendshipRank - friendshipExceedCount;
+                const isUpgradable = !teamMember.isSupport && bondGrowth.length > 0 && friendshipRank < bondGrowth.length && rankDiff < 10;
+
+                if (isUpgradable || teamMember.servant.isMarkedUpgrade) {
+                    if (!plannerMarkBtn) {
+                        plannerMarkBtn = document.createElement('button');
+                        plannerMarkBtn.className = 'planner-mark-btn';
+                        slotServant.appendChild(plannerMarkBtn);
+                    }
+                    plannerMarkBtn.style.display = 'block';
+                    plannerMarkBtn.disabled = false;
+
+                    if (teamMember.servant.isMarkedUpgrade) {
+                        plannerMarkBtn.textContent = '撤销';
+                        plannerMarkBtn.className = 'planner-mark-btn cancel-mark';
+                        plannerMarkBtn.dataset.action = 'cancel';
+                    } else {
+                        plannerMarkBtn.textContent = '标记升满';
+                        plannerMarkBtn.className = 'planner-mark-btn mark-full';
+                        plannerMarkBtn.dataset.action = 'mark';
+                        const targetRank = friendshipRank < 10 ? 10 : friendshipRank + 1;
+                        const targetExp = bondGrowth[targetRank - 1] || 0;
+                        plannerMarkBtn.dataset.nextRank = targetRank;
+                        plannerMarkBtn.dataset.nextExp = targetExp;
+                    }
+                    plannerMarkBtn.dataset.svtId = teamMember.servant.id;
+                } else {
+                    if (plannerMarkBtn) {
+                        plannerMarkBtn.style.display = 'none';
+                    }
+                }
             } else {
                 // 没有从者（空位），显示占位符 - 灰色背景
                 servantPlaceholder.textContent = '未设置';
@@ -123,6 +175,10 @@ function updateTeamDisplay(team) {
                 // 清除可能存在的冠位从者标识
                 const grandBadge = slotServant.querySelector('.grand-badge');
                 if (grandBadge) grandBadge.remove();
+
+                // 清除可能存在的规划器标记动作按钮
+                const plannerMarkBtn = slotServant.querySelector('.planner-mark-btn');
+                if (plannerMarkBtn) plannerMarkBtn.remove();
             }
         }
 
@@ -962,11 +1018,151 @@ if (document.readyState === 'loading') {
         initTraitCEOptions();
         initModeToggle();
         initGrandClassSelector();
+        initPlannerMarkBtnEvents();
     });
 } else {
     initTraitCEOptions();
     initModeToggle();
     initGrandClassSelector();
+    initPlannerMarkBtnEvents();
+}
+
+/**
+ * 初始化组队卡槽中标记按钮的事件绑定 (使用事件委托绑定在大容器上，并开启双重防连击防重绑保护)
+ */
+function initPlannerMarkBtnEvents() {
+    const teamSlotsContainer = document.querySelector('.team-slots');
+    if (!teamSlotsContainer) {
+        // 延迟重试以确保 DOM 已加载
+        setTimeout(initPlannerMarkBtnEvents, 100);
+        return;
+    }
+
+    if (teamSlotsContainer._isEventBound) return;
+    teamSlotsContainer._isEventBound = true;
+
+    teamSlotsContainer.addEventListener('click', async (e) => {
+        const target = e.target;
+        if (target.classList.contains('planner-mark-btn')) {
+            e.stopPropagation(); // 阻止事件冒泡，避免触发选中从者面板的行为
+            
+            const svtId = target.dataset.svtId;
+            const action = target.dataset.action;
+
+            if (action === 'mark') {
+                const nextRank = Number(target.dataset.nextRank);
+                const nextExp = Number(target.dataset.nextExp);
+
+                if (!target.classList.contains('pending-confirm')) {
+                    // 复位其他所有待确认按钮
+                    document.querySelectorAll('.planner-mark-btn.pending-confirm').forEach(btn => {
+                        if (btn !== target) {
+                            btn.classList.remove('pending-confirm');
+                            btn.textContent = '标记升满';
+                            if (btn._confirmTimeout) clearTimeout(btn._confirmTimeout);
+                        }
+                    });
+
+                    target.classList.add('pending-confirm');
+                    target.textContent = '确认升满？';
+                    target._confirmActivatedTime = Date.now();
+
+                    target._confirmTimeout = setTimeout(() => {
+                        target.classList.remove('pending-confirm');
+                        target.textContent = '标记升满';
+                    }, 3000);
+                } else {
+                    // 300 毫秒防抖限制
+                    const activatedTime = target._confirmActivatedTime || 0;
+                    if (Date.now() - activatedTime < 300) return;
+
+                    if (target._confirmTimeout) clearTimeout(target._confirmTimeout);
+                    target.disabled = true;
+                    target.textContent = '⏱️...';
+
+                    try {
+                        const response = await fetch('/api/mark-friendship', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                svtId: svtId,
+                                friendshipRank: nextRank,
+                                friendship: nextExp
+                            })
+                        });
+                        const result = await response.json();
+                        if (result.success) {
+                            // 1. 触发全局从者池数据刷新
+                            if (typeof window.refreshServantsData === 'function') {
+                                await window.refreshServantsData();
+                            }
+                            // 2. 将新属性合并回 currentTeamData
+                            if (currentTeamData) {
+                                currentTeamData.forEach(member => {
+                                    if (member && member.servant && member.servant.id.toString() === svtId.toString()) {
+                                        const latest = allServants.find(s => s.id.toString() === svtId.toString());
+                                        if (latest) {
+                                            member.servant = { ...member.servant, ...latest };
+                                        }
+                                    }
+                                });
+                                // 3. 局部重绘
+                                updateTeamDisplay(currentTeamData);
+                            }
+                        } else {
+                            alert('标记失败: ' + (result.error || '未知错误'));
+                            target.disabled = false;
+                            target.classList.remove('pending-confirm');
+                            target.textContent = '标记升满';
+                        }
+                    } catch (err) {
+                        console.error('标记请求失败:', err);
+                        alert('网络请求失败');
+                        target.disabled = false;
+                        target.classList.remove('pending-confirm');
+                        target.textContent = '标记升满';
+                    }
+                }
+            } else if (action === 'cancel') {
+                target.disabled = true;
+                target.textContent = '⏱️...';
+
+                try {
+                    const response = await fetch('/api/mark-friendship', {
+                        method: 'DELETE',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ svtId: svtId })
+                    });
+                    const result = await response.json();
+                    if (result.success) {
+                        if (typeof window.refreshServantsData === 'function') {
+                            await window.refreshServantsData();
+                        }
+                        if (currentTeamData) {
+                            currentTeamData.forEach(member => {
+                                if (member && member.servant && member.servant.id.toString() === svtId.toString()) {
+                                    const latest = allServants.find(s => s.id.toString() === svtId.toString());
+                                    if (latest) {
+                                        member.servant = { ...member.servant, ...latest };
+                                    }
+                                }
+                            });
+                            updateTeamDisplay(currentTeamData);
+                        }
+                    } else {
+                        alert('撤销失败: ' + (result.error || '未知错误'));
+                        target.disabled = false;
+                        target.textContent = '撤销';
+                    }
+                } catch (err) {
+                    console.error('撤销请求失败:', err);
+                    alert('网络请求失败');
+                    target.disabled = false;
+                    target.textContent = '撤销';
+                }
+            }
+        }
+    });
 }
 
 /**

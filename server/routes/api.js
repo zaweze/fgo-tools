@@ -7,6 +7,8 @@ const JSONStream = require('JSONStream');
 const router = express.Router();
 
 // --- 内存缓存机制 ---
+let dataVersion = 0; // 新增：内存标记数据版本，每次修改标记时自增，确保 ETag 绝对发生变化，避开 304 缓存未更新问题
+
 let servantsCache = {
     data: null,
     mtimeSum: 0 // 关联文件的最后修改时间总和
@@ -32,13 +34,15 @@ const crypto = require('crypto');
 async function getCurrentServantsMtimeSum() {
     const consolidatedPath = path.join(__dirname, '../../data/consolidated_servants.json');
     const topPath = path.join(__dirname, '../../data/toplogin.json');
+    const markedPath = path.join(__dirname, '../../data/marked_friendship.json');
     
-    const [consolidatedMtime, topMtime] = await Promise.all([
+    const [consolidatedMtime, topMtime, markedMtime] = await Promise.all([
         getFileMtime(consolidatedPath),
-        getFileMtime(topPath)
+        getFileMtime(topPath),
+        getFileMtime(markedPath)
     ]);
     
-    return consolidatedMtime + topMtime;
+    return consolidatedMtime + topMtime + markedMtime;
 }
 // ------------------
 
@@ -47,14 +51,14 @@ router.get('/servants', async (req, res) => {
     try {
         const currentMtimeSum = await getCurrentServantsMtimeSum();
         
-        // 生成 ETag (基于修改时间总和的简单哈希)
-        const eTag = crypto.createHash('md5').update(currentMtimeSum.toString()).digest('hex');
+        // 生成 ETag (基于修改时间总和和内存版本号的哈希)
+        const eTag = crypto.createHash('md5').update(`${currentMtimeSum}-${dataVersion}`).digest('hex');
         
         // 设置缓存相关的响应头
         res.setHeader('ETag', eTag);
         res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
 
-        // 检查客户端请求的 ETag，如果匹配则返回 304 Not Modified
+        // 检查客户端请求 of ETag，如果匹配则返回 304 Not Modified
         if (req.headers['if-none-match'] === eTag) {
             console.log('API: ⚡ 客户端端数据未修改，返回 304 Not Modified');
             return res.status(304).end();
@@ -124,19 +128,58 @@ router.get('/servants', async (req, res) => {
             });
         }
 
+        const markedPath = path.join(__dirname, '../../data/marked_friendship.json');
+        let markedData = {};
+        try {
+            const fileData = await fsp.readFile(markedPath, 'utf8');
+            markedData = JSON.parse(fileData);
+        } catch (err) {
+            // 不存在或解析出错
+        }
+
+        let isMarkedDataChanged = false;
+
         // 3. 构建最终的返回数据
         const finalServantsData = consolidatedServants.map(servant => {
             const userSvtCollection = userSvtCollectionMap.get(servant.id.toString());
+            let friendship = Number(userSvtCollection?.friendship || 0);
+            let friendshipRank = Number(userSvtCollection?.friendshipRank || 0);
+            let isMarkedUpgrade = false;
+
+            const markedInfo = markedData[servant.id.toString()];
+            if (markedInfo) {
+                // 如果标记等级高于原始游戏等级，则采用标记数据
+                if (markedInfo.friendshipRank > friendshipRank) {
+                    friendshipRank = markedInfo.friendshipRank;
+                    friendship = markedInfo.friendship;
+                    isMarkedUpgrade = true;
+                } else {
+                    // 若不高于，则清除对应标记
+                    delete markedData[servant.id.toString()];
+                    isMarkedDataChanged = true;
+                }
+            }
+
             return {
                 ...servant,
-                friendship: Number(userSvtCollection?.friendship || 0),
-                friendshipRank: Number(userSvtCollection?.friendshipRank || 0),
+                friendship: friendship,
+                friendshipRank: friendshipRank,
                 friendshipExceedCount: Number(userSvtCollection?.friendshipExceedCount || 0),
                 status: String(userSvtCollection?.status || '0'),
-                isGrandSvt: grandSvtSet.has(servant.id.toString())
+                isGrandSvt: grandSvtSet.has(servant.id.toString()),
+                isMarkedUpgrade: isMarkedUpgrade
                 // bondGrowth 和 traitAdd 等已经在 consolidated_servants.json 中了
             };
         });
+
+        // 如果标记数据发生了自清洗，写回文件
+        if (isMarkedDataChanged) {
+            try {
+                await fsp.writeFile(markedPath, JSON.stringify(markedData, null, 4), 'utf8');
+            } catch (err) {
+                console.error('自清洗标记牵绊数据保存失败:', err);
+            }
+        }
 
         // 4. 更新内存缓存
         servantsCache = {
@@ -215,6 +258,74 @@ router.get('/user', async (req, res) => {
     } catch (error) {
         console.error('读取用户数据时出错:', error);
         res.status(500).json({error: '无法获取用户数据'});
+    }
+});
+
+// API 路由 - 写入从者标记升级数据
+router.post('/mark-friendship', async (req, res) => {
+    try {
+        const { svtId, friendshipRank, friendship } = req.body;
+        if (!svtId || friendshipRank === undefined || friendship === undefined) {
+            return res.status(400).json({ error: '缺少必要参数 svtId, friendshipRank 或 friendship' });
+        }
+
+        const markedPath = path.join(__dirname, '../../data/marked_friendship.json');
+        let markedData = {};
+        try {
+            const fileData = await fsp.readFile(markedPath, 'utf8');
+            markedData = JSON.parse(fileData);
+        } catch (err) {
+            // 文件不存在则置空
+        }
+
+        markedData[svtId.toString()] = {
+            friendshipRank: Number(friendshipRank),
+            friendship: Number(friendship)
+        };
+
+        await fsp.writeFile(markedPath, JSON.stringify(markedData, null, 4), 'utf8');
+        
+        // 强制失效从者数据缓存，确保下一次 GET 重新计算
+        servantsCache.data = null;
+        dataVersion++; // 自增版本号以更新 ETag
+
+        res.json({ success: true });
+    } catch (error) {
+        console.error('保存标记牵绊数据出错:', error);
+        res.status(500).json({ error: '无法保存标记数据' });
+    }
+});
+
+// API 路由 - 撤销从者标记升级数据
+router.delete('/mark-friendship', async (req, res) => {
+    try {
+        const { svtId } = req.body;
+        if (!svtId) {
+            return res.status(400).json({ error: '缺少必要参数 svtId' });
+        }
+
+        const markedPath = path.join(__dirname, '../../data/marked_friendship.json');
+        let markedData = {};
+        try {
+            const fileData = await fsp.readFile(markedPath, 'utf8');
+            markedData = JSON.parse(fileData);
+        } catch (err) {
+            // 文件不存在
+        }
+
+        if (markedData[svtId.toString()]) {
+            delete markedData[svtId.toString()];
+            await fsp.writeFile(markedPath, JSON.stringify(markedData, null, 4), 'utf8');
+        }
+
+        // 强制失效从者数据缓存
+        servantsCache.data = null;
+        dataVersion++; // 自增版本号以更新 ETag
+
+        res.json({ success: true });
+    } catch (error) {
+        console.error('撤销标记牵绊数据出错:', error);
+        res.status(500).json({ error: '无法撤销标记数据' });
     }
 });
 

@@ -1655,3 +1655,126 @@ h1 {
     box-shadow: 0 1px 2px rgba(24, 144, 255, 0.1);
 }
 
+/* ==========================================================================
+   标记升级从者特殊显示样式
+   ========================================================================== */
+
+
+.marked-badge {
+    display: inline-block;
+    color: #d46b08; /* 深橘色 */
+    background-color: #ffe7ba; /* 浅橘色背景 */
+    border: 1px solid #ffd591;
+    border-radius: 4px;
+    padding: 1px 5px;
+    font-size: 11px;
+    font-weight: bold;
+    margin-top: 2px;
+}
+
+/* 标记升级与撤销按钮 */
+.mark-upgrade-btn {
+    padding: 2px 6px;
+    font-size: 11px;
+    background-color: #f0f5ff;
+    color: #2f54eb;
+    border: 1px solid #adc6ff;
+    border-radius: 3px;
+    cursor: pointer;
+    margin-left: 4px;
+    transition: all 0.2s ease;
+    vertical-align: middle;
+}
+
+.mark-upgrade-btn:hover {
+    background-color: #d6e4ff;
+    border-color: #85a5ff;
+    color: #1d39c4;
+}
+
+.mark-upgrade-btn.pending-confirm {
+    background-color: #fff2e8;
+    color: #fa541c;
+    border-color: #ffbb96;
+}
+
+.mark-upgrade-btn.pending-confirm:hover {
+    background-color: #ffd8bf;
+    border-color: #ff9c6e;
+    color: #ad2102;
+}
+
+.cancel-mark-btn {
+    padding: 2px 6px;
+    font-size: 11px;
+    background-color: #fff0f6;
+    color: #eb2f96;
+    border: 1px solid #ffadd2;
+    border-radius: 3px;
+    cursor: pointer;
+    margin-left: 4px;
+    transition: all 0.2s ease;
+    vertical-align: middle;
+}
+
+.cancel-mark-btn:hover {
+    background-color: #ffd6e7;
+    border-color: #ff85c0;
+    color: #c41d7f;
+}
+
+/* 组队面板上的从者标记升满按钮样式（立绘可见区域左下角绝对定位） */
+.planner-mark-btn {
+    position: absolute;
+    bottom: 100px;
+    left: 6px;
+    z-index: 10;
+    padding: 2px 6px;
+    font-size: 11px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-weight: bold;
+    border: 1px solid;
+    transition: all 0.2s ease;
+    outline: none;
+    line-height: 1.2;
+}
+
+.planner-mark-btn.mark-full {
+    background-color: #f0f5ff;
+    color: #2f54eb;
+    border-color: #adc6ff;
+}
+
+.planner-mark-btn.mark-full:hover {
+    background-color: #d6e4ff;
+    border-color: #85a5ff;
+    color: #1d39c4;
+}
+
+.planner-mark-btn.mark-full.pending-confirm {
+    background-color: #fff2e8;
+    color: #fa541c;
+    border-color: #ffbb96;
+}
+
+.planner-mark-btn.mark-full.pending-confirm:hover {
+    background-color: #ffd8bf;
+    border-color: #ff9c6e;
+    color: #ad2102;
+}
+
+.planner-mark-btn.cancel-mark {
+    background-color: #fff0f6;
+    color: #eb2f96;
+    border-color: #ffadd2;
+}
+
+.planner-mark-btn.cancel-mark:hover {
+    background-color: #ffd6e7;
+    border-color: #ff85c0;
+    color: #c41d7f;
+}
+
+
+

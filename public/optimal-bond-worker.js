@@ -362,6 +362,39 @@ function evaluateFixedSetup(servantCosts, ownCEs, supportCE, supportPos, servant
     const bond15Bonus = bond15Count * 0.25;
 
     let totalScore = 0;
+    
+    // 找出 selectedServants 中谁是冠位从者，并提前计算普通概念礼装分配以防空置落在冠位从者上
+    let grandSvtIdxInSelected = -1;
+    if (mode === 'grand' && grandSvt) {
+        grandSvtIdxInSelected = selectedServants.findIndex(s => s.servant.id === grandSvt.id);
+    }
+
+    const assignedCEs = new Array(selectedServants.length).fill(null);
+    let remainingCEs = [...ownCEPoolToAssign];
+
+    if (grandSvtIdxInSelected !== -1 && remainingCEs.length > 0) {
+        // 冠位从者优先分配一张主概念礼装！挑选对其加成最高的一张
+        let bestCEIdx = 0;
+        let maxCEBonus = -1;
+        const gSvt = selectedServants[grandSvtIdxInSelected].servant;
+        for (let idx = 0; idx < remainingCEs.length; idx++) {
+            const bonus = getServantExtraBonus(gSvt, [remainingCEs[idx]]);
+            if (bonus > maxCEBonus) {
+                maxCEBonus = bonus;
+                bestCEIdx = idx;
+            }
+        }
+        assignedCEs[grandSvtIdxInSelected] = remainingCEs.splice(bestCEIdx, 1)[0];
+    }
+
+    // 剩下的从者依次分配剩余的礼装
+    for (let i = 0; i < selectedServants.length; i++) {
+        if (i === grandSvtIdxInSelected) continue; // 冠位已经分配过了
+        if (remainingCEs.length > 0) {
+            assignedCEs[i] = remainingCEs.shift();
+        }
+    }
+
     let sIdx = 0;
     availableSlots.forEach(slot => {
         const sData = selectedServants[sIdx];
@@ -403,7 +436,7 @@ function evaluateFixedSetup(servantCosts, ownCEs, supportCE, supportPos, servant
         
         team[slot] = { 
             servant: sData.servant, 
-            ce: ownCEPoolToAssign[sIdx] || null, 
+            ce: assignedCEs[sIdx] || null, 
             extraCE: currentExtraCE || null,
             isSupport: false,
             multiplier: totalMultiplier,

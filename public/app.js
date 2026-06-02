@@ -4,6 +4,7 @@ import { cacheBondCETraits } from './modules/bondMath.js';
 
 // 全局变量
 export let allServants = [];
+window.allServants = allServants;
 let filteredServants = [];
 let currentPage = 1;
 const itemsPerPage = 50;
@@ -34,6 +35,7 @@ const filters = {
     friendshipUpgrade: new Set(), // 牵绊是否可升级
     search: ''                    // 搜索关键词
 };
+window.filters = filters;
 
 // 特性相关工具函数已移至 modules/utils.js
 
@@ -57,11 +59,11 @@ window.sortTable = sortTable;
 window.showPage = showPage;
 
 // 页面加载完成后初始化
-document.addEventListener('DOMContentLoaded', function () {
+function initApp() {
     // 加载从者数据和用户数据
     Promise.all([
-        fetch('/api/servants').then(response => response.json()),
-        fetch('/api/user').then(response => response.json()).catch(err => {
+        fetch(`/api/servants?t=${Date.now()}`).then(response => response.json()),
+        fetch(`/api/user?t=${Date.now()}`).then(response => response.json()).catch(err => {
             console.warn('加载用户数据失败:', err.message);
             return null; // 返回 null 表示用户数据加载失败
         })
@@ -76,6 +78,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     servant._searchString = `${servant.id}|${servant.collectionNo}|${servant.name}`.toLowerCase();
                     return servant;
                 });
+                window.allServants = allServants;
                 filteredServants = [...allServants]; // 初始时显示所有从者
 
                 // 设置默认排序：按 No.倒序
@@ -138,7 +141,145 @@ document.addEventListener('DOMContentLoaded', function () {
     if (teamBondPanelToggleBtn) {
         teamBondPanelToggleBtn.addEventListener('click', toggleTeamBondPanel);
     }
-});
+
+    // 新增：为从者列表容器绑定“标记升满”与“撤销”的事件委托
+    const servantListContainer = document.getElementById('servant-list');
+    if (servantListContainer && !servantListContainer._isEventBound) {
+        servantListContainer._isEventBound = true;
+        servantListContainer.addEventListener('click', async (e) => {
+            const target = e.target;
+
+            // 1. 响应“标记升满”点击交互 (二次确认免弹窗逻辑)
+            if (target.classList.contains('mark-upgrade-btn')) {
+                const svtId = target.dataset.svtId;
+                const nextRank = Number(target.dataset.nextRank);
+                const nextExp = Number(target.dataset.nextExp);
+
+                if (!target.classList.contains('pending-confirm')) {
+                    // 复位全表格所有其他处于待确认状态的标记按钮以防冲突
+                    document.querySelectorAll('.mark-upgrade-btn.pending-confirm').forEach(btn => {
+                        if (btn !== target) {
+                            btn.classList.remove('pending-confirm');
+                            btn.textContent = '标记升满';
+                            if (btn._confirmTimeout) clearTimeout(btn._confirmTimeout);
+                        }
+                    });
+
+                    target.classList.add('pending-confirm');
+                    target.textContent = '确认升满？';
+                    // 记录标记为待确认状态的时间戳以作防抖
+                    target._confirmActivatedTime = Date.now();
+
+                    // 开启 3 秒重置保护机制
+                    target._confirmTimeout = setTimeout(() => {
+                        target.classList.remove('pending-confirm');
+                        target.textContent = '标记升满';
+                    }, 3000);
+                } else {
+                    // 二次确认，必须间隔至少 300 毫秒以防止连击/重复分发的事件直接击穿
+                    const activatedTime = target._confirmActivatedTime || 0;
+                    if (Date.now() - activatedTime < 300) {
+                        return;
+                    }
+
+                    if (target._confirmTimeout) clearTimeout(target._confirmTimeout);
+                    target.disabled = true;
+                    target.textContent = '⏱️ 处理中...';
+
+                    try {
+                        const response = await fetch('/api/mark-friendship', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                svtId: svtId,
+                                friendshipRank: nextRank,
+                                friendship: nextExp
+                            })
+                        });
+
+                        const result = await response.json();
+                        if (result.success) {
+                            await refreshServantsData();
+                        } else {
+                            alert('标记失败: ' + (result.error || '未知错误'));
+                            target.disabled = false;
+                            target.classList.remove('pending-confirm');
+                            target.textContent = '标记升满';
+                        }
+                    } catch (err) {
+                        console.error('标记网络请求失败:', err);
+                        alert('网络请求失败，请稍后重试');
+                        target.disabled = false;
+                        target.classList.remove('pending-confirm');
+                        target.textContent = '标记升满';
+                    }
+                }
+            }
+
+            // 2. 响应“撤销”点击交互
+            if (target.classList.contains('cancel-mark-btn')) {
+                const svtId = target.dataset.svtId;
+                target.disabled = true;
+                target.textContent = '⏱️ 撤销中...';
+
+                try {
+                    const response = await fetch('/api/mark-friendship', {
+                        method: 'DELETE',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ svtId: svtId })
+                    });
+
+                    const result = await response.json();
+                    if (result.success) {
+                        await refreshServantsData();
+                    } else {
+                        alert('撤销失败: ' + (result.error || '未知错误'));
+                        target.disabled = false;
+                        target.textContent = '撤销';
+                    }
+                } catch (err) {
+                    console.error('撤销网络请求失败:', err);
+                    alert('网络请求失败，请稍后重试');
+                    target.disabled = false;
+                    target.textContent = '撤销';
+                }
+            }
+        });
+    }
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initApp);
+} else {
+    initApp();
+}
+
+// 新增：重载并重新对齐从者数据以进行表格与加成状态重绘
+async function refreshServantsData(keepPage = true) {
+    try {
+        const response = await fetch(`/api/servants?t=${Date.now()}`);
+        const servants = await response.json();
+        if (servants && Array.isArray(servants)) {
+            allServants = servants.map(servant => {
+                const extractedTraits = getAllServantTraits(servant);
+                servant._cachedTraits = extractedTraits.traits;
+                servant._cachedTraitSources = extractedTraits.traitSources;
+                servant._searchString = `${servant.id}|${servant.collectionNo}|${servant.name}`.toLowerCase();
+                return servant;
+            });
+            window.allServants = allServants;
+            filteredServants = [...allServants];
+            
+            if (typeof cacheBondCETraits === 'function') {
+                cacheBondCETraits(allServants);
+            }
+            applyFilters(keepPage);
+        }
+    } catch (err) {
+        console.error('重载从者池数据出错:', err);
+        alert('无法加载最新数据，请手动刷新页面');
+    }
+}
 
 // 收集所有特性
 function collectTraits() {
@@ -482,15 +623,22 @@ function getFilterContainer(filterType) {
 // filterServantsByCriteria 已移至 modules/utils.js
 
 // 应用筛选条件
-function applyFilters() {
+function applyFilters(keepPage = false) {
     // 根据筛选条件过滤从者
     filteredServants = filterServantsByCriteria(allServants, filters);
 
     // 更新筛选摘要
     updateFilterSummary();
 
-    // 重置到第一页并显示结果
-    currentPage = 1;
+    // 根据参数重置或保留页码
+    if (!keepPage) {
+        currentPage = 1;
+    } else {
+        const totalPages = Math.ceil(filteredServants.length / itemsPerPage);
+        if (currentPage > totalPages) {
+            currentPage = Math.max(1, totalPages);
+        }
+    }
 
     // 应用当前排序
     if (currentSortColumn) {
@@ -1099,9 +1247,16 @@ function showPage(page) {
                     denominator = friendshipRank;
                 }
                 return `<span class="current-rank">${friendshipRank}</span>/${denominator}`;
-            })()}<br>${((bondGrowth.length > 0 && friendshipRank >= bondGrowth.length) ? '<span class="max-indicator">MAX</span>' : (rankDiff >= 10 ? '<span class="pending-indicator">待开放</span>' : ''))}` : '-'}</td>
+            })()}<br>${((bondGrowth.length > 0 && friendshipRank >= bondGrowth.length) ? '<span class="max-indicator">MAX</span>' : (rankDiff >= 10 ? '<span class="pending-indicator">待开放</span>' : ''))}${servant.isMarkedUpgrade ? '<br><span class="marked-badge">已标记</span>' : ''}` : '-'}</td>
                     <td>${isOwned ? diamonds : '-'}</td>
-                    <td>${nextFriendship}</td>
+                    <td style="white-space: nowrap;">${isOwned ? (servant.isMarkedUpgrade ? `<span style="color: #fa8c16; font-weight: bold;">已标记</span> <button class="cancel-mark-btn" data-svt-id="${servant.id}">撤销</button>` : `${nextFriendship}${(() => {
+                if (bondGrowth.length > 0 && friendshipRank < bondGrowth.length && rankDiff < 10) {
+                    const targetRank = friendshipRank < 10 ? 10 : friendshipRank + 1;
+                    const targetExp = bondGrowth[targetRank - 1] || 0;
+                    return ` <button class="mark-upgrade-btn" data-svt-id="${servant.id}" data-next-rank="${targetRank}" data-next-exp="${targetExp}">标记升满</button>`;
+                }
+                return '';
+            })()}`) : '-'}</td>
                 `;
 
         // 创建图像元素并设置错误处理
@@ -1312,3 +1467,7 @@ const teamBondPanel = document.getElementById('team-bond-panel');
 if (teamBondPanel) {
     teamBondPanel.addEventListener('click', handleTeamBondPanelOverlayClick);
 }
+
+// 暴露刷新数据方法至全局，供组队规划器同步使用
+window.refreshServantsData = refreshServantsData;
+
