@@ -10,216 +10,234 @@
 <body>
 <h1>FGO从者列表</h1>
 
-<!-- 筛选器 -->
-<div class="filters">
-    <div class="filter-sections">
-        <!-- 一般筛选 -->
-        <div class="filter-section collapsed">
-            <h2>一般筛选</h2>
-
-            <div>
-                <div class="filter-line">
-                    <div class="filter-label">职阶:</div>
-                    <div class="filter-options" id="class-filters">
-                        <div class="filter-actions-inline">
-                            <button class="select-all-btn" data-filter-type="classes">全</button>
-                            <button class="invert-selection-btn" data-filter-type="classes">反</button>
-                            <button class="clear-selection-btn" data-filter-type="classes">清</button>
-                        </div>
-                        <!-- 职阶筛选项将通过JavaScript动态生成 -->
-                    </div>
-                </div>
-
-                <div class="filter-line">
-                    <div class="filter-label">稀有度:</div>
-                    <div class="filter-options" id="rarity-filters">
-                        <div class="filter-actions-inline">
-                            <button class="select-all-btn" data-filter-type="rarities">全</button>
-                            <button class="invert-selection-btn" data-filter-type="rarities">反</button>
-                            <button class="clear-selection-btn" data-filter-type="rarities">清</button>
-                        </div>
-                        <div class="filter-option" data-value="0">0星</div>
-                        <div class="filter-option" data-value="1">1星</div>
-                        <div class="filter-option" data-value="2">2星</div>
-                        <div class="filter-option" data-value="3">3星</div>
-                        <div class="filter-option" data-value="4">4星</div>
-                        <div class="filter-option" data-value="5">5星</div>
-                    </div>
-                </div>
-            </div>
+<div class="app-layout">
+    <aside class="sidebar-events">
+        <h2>进行中的活动</h2>
+        <div class="event-filter-option" style="margin-bottom: 10px;">
+            <label class="checkbox-label" for="filter-bond-only" style="font-size: 12px; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; user-select: none;">
+                <input type="checkbox" id="filter-bond-only">
+                <span>只显示牵绊加成活动</span>
+            </label>
         </div>
+        <div class="events-list" id="events-list">
+            <div class="no-events">加载活动中...</div>
+        </div>
+    </aside>
 
-        <!-- 特性筛选 -->
-        <div class="filter-section collapsed">
-            <h2>特性筛选
-                <span class="tooltip-icon">?</span>
-                <div class="filter-tooltip">
-                    筛选结果也包含只在特定阶段战斗形象或特定灵衣形象下才具有选定特性的从者，这些特殊情况会在结果中进行提示
-                </div>
-            </h2>
+    <!-- 右侧主体内容 -->
+    <main class="main-content">
+        <!-- 筛选器 -->
+        <div class="filters">
+            <div class="filter-sections">
+                <!-- 一般筛选 -->
+                <div class="filter-section collapsed">
+                    <h2>一般筛选</h2>
 
-            <div>
-                <div class="filter-line">
-                    <div class="filter-label">性别:</div>
-                    <div class="filter-options" id="gender-filters">
-                        <div class="filter-actions-inline">
-                            <button class="select-all-btn" data-filter-type="genders">全</button>
-                            <button class="invert-selection-btn" data-filter-type="genders">反</button>
-                            <button class="clear-selection-btn" data-filter-type="genders">清</button>
+                    <div>
+                        <div class="filter-line">
+                            <div class="filter-label">职阶:</div>
+                            <div class="filter-options" id="class-filters">
+                                <div class="filter-actions-inline">
+                                    <button class="select-all-btn" data-filter-type="classes">全</button>
+                                    <button class="invert-selection-btn" data-filter-type="classes">反</button>
+                                    <button class="clear-selection-btn" data-filter-type="classes">清</button>
+                                </div>
+                                <!-- 职阶筛选项将通过JavaScript动态生成 -->
+                            </div>
                         </div>
-                        <div class="filter-option" data-value="genderMale">男性</div>
-                        <div class="filter-option" data-value="genderFemale">女性</div>
-                        <div class="filter-option" data-value="genderUnknown">其他</div>
+
+                        <div class="filter-line">
+                            <div class="filter-label">稀有度:</div>
+                            <div class="filter-options" id="rarity-filters">
+                                <div class="filter-actions-inline">
+                                    <button class="select-all-btn" data-filter-type="rarities">全</button>
+                                    <button class="invert-selection-btn" data-filter-type="rarities">反</button>
+                                    <button class="clear-selection-btn" data-filter-type="rarities">清</button>
+                                </div>
+                                <div class="filter-option" data-value="0">0星</div>
+                                <div class="filter-option" data-value="1">1星</div>
+                                <div class="filter-option" data-value="2">2星</div>
+                                <div class="filter-option" data-value="3">3星</div>
+                                <div class="filter-option" data-value="4">4星</div>
+                                <div class="filter-option" data-value="5">5星</div>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
-                <div class="filter-line">
-                    <div class="filter-label">属性1:</div>
-                    <div class="filter-options" id="chaotic-alignments-filters">
-                        <div class="filter-actions-inline">
-                            <button class="select-all-btn" data-filter-type="chaoticAlignments">全</button>
-                            <button class="invert-selection-btn" data-filter-type="chaoticAlignments">反</button>
-                            <button class="clear-selection-btn" data-filter-type="chaoticAlignments">清</button>
-                        </div>
-                        <div class="filter-option" data-value="alignmentLawful">秩序</div>
-                        <div class="filter-option" data-value="alignmentChaotic">混沌</div>
-                        <div class="filter-option" data-value="alignmentNeutral">中立</div>
-                    </div>
-                </div>
-
-                <div class="filter-line">
-                    <div class="filter-label">属性2:</div>
-                    <div class="filter-options" id="other-alignments-filters">
-                        <div class="filter-actions-inline">
-                            <button class="select-all-btn" data-filter-type="otherAlignments">全</button>
-                            <button class="invert-selection-btn" data-filter-type="otherAlignments">反</button>
-                            <button class="clear-selection-btn" data-filter-type="otherAlignments">清</button>
-                        </div>
-                        <div class="filter-option" data-value="alignmentGood">善</div>
-                        <div class="filter-option" data-value="alignmentBalanced">中庸</div>
-                        <div class="filter-option" data-value="alignmentEvil">恶</div>
-                        <div class="filter-option" data-value="alignmentMadness">狂</div>
-                        <div class="filter-option" data-value="alignmentSummer">夏</div>
-                    </div>
-                </div>
-
-                <div class="filter-line">
-                    <div class="filter-label">副属性:</div>
-                    <div class="filter-options" id="attributes-filters">
-                        <div class="filter-actions-inline">
-                            <button class="select-all-btn" data-filter-type="attributes">全</button>
-                            <button class="invert-selection-btn" data-filter-type="attributes">反</button>
-                            <button class="clear-selection-btn" data-filter-type="attributes">清</button>
-                        </div>
-                        <div class="filter-option" data-value="attributeSky">天</div>
-                        <div class="filter-option" data-value="attributeEarth">地</div>
-                        <div class="filter-option" data-value="attributeHuman">人</div>
-                        <div class="filter-option" data-value="attributeStar">星</div>
-                        <div class="filter-option" data-value="attributeBeast">兽</div>
-                    </div>
-                </div>
-
-                <div class="filter-line">
-                    <div class="filter-label">其他特性:</div>
-                    <div class="filter-options" id="other-traits-filters">
-                        <div class="filter-actions-inline">
-                            <button class="select-all-btn" data-filter-type="otherTraits">全</button>
-                            <button class="invert-selection-btn" data-filter-type="otherTraits">反</button>
-                            <button class="clear-selection-btn" data-filter-type="otherTraits">清</button>
-                        </div>
-                        <!-- 其他特性筛选项将通过 JavaScript 动态生成 -->
-                    </div>
-                </div>
-
-                <div class="filter-line">
-                    <div class="filter-label">
-                        牵绊礼装特性:
+                <!-- 特性筛选 -->
+                <div class="filter-section collapsed">
+                    <h2>特性筛选
                         <span class="tooltip-icon">?</span>
-                        <div class="filter-tooltip" style="white-space: normal; max-width: 300px;">
-                            <strong>注意：</strong>该维度下如果多选，则表示需同时满足这些筛选项
+                        <div class="filter-tooltip">
+                            筛选结果也包含只在特定阶段战斗形象或特定灵衣形象下才具有选定特性的从者，这些特殊情况会在结果中进行提示
+                        </div>
+                    </h2>
+
+                    <div>
+                        <div class="filter-line">
+                            <div class="filter-label">性别:</div>
+                            <div class="filter-options" id="gender-filters">
+                                <div class="filter-actions-inline">
+                                    <button class="select-all-btn" data-filter-type="genders">全</button>
+                                    <button class="invert-selection-btn" data-filter-type="genders">反</button>
+                                    <button class="clear-selection-btn" data-filter-type="genders">清</button>
+                                </div>
+                                <div class="filter-option" data-value="genderMale">男性</div>
+                                <div class="filter-option" data-value="genderFemale">女性</div>
+                                <div class="filter-option" data-value="genderUnknown">其他</div>
+                            </div>
+                        </div>
+
+                        <div class="filter-line">
+                            <div class="filter-label">属性1:</div>
+                            <div class="filter-options" id="chaotic-alignments-filters">
+                                <div class="filter-actions-inline">
+                                    <button class="select-all-btn" data-filter-type="chaoticAlignments">全</button>
+                                    <button class="invert-selection-btn" data-filter-type="chaoticAlignments">反</button>
+                                    <button class="clear-selection-btn" data-filter-type="chaoticAlignments">清</button>
+                                </div>
+                                <div class="filter-option" data-value="alignmentLawful">秩序</div>
+                                <div class="filter-option" data-value="alignmentChaotic">混沌</div>
+                                <div class="filter-option" data-value="alignmentNeutral">中立</div>
+                            </div>
+                        </div>
+
+                        <div class="filter-line">
+                            <div class="filter-label">属性2:</div>
+                            <div class="filter-options" id="other-alignments-filters">
+                                <div class="filter-actions-inline">
+                                    <button class="select-all-btn" data-filter-type="otherAlignments">全</button>
+                                    <button class="invert-selection-btn" data-filter-type="otherAlignments">反</button>
+                                    <button class="clear-selection-btn" data-filter-type="otherAlignments">清</button>
+                                </div>
+                                <div class="filter-option" data-value="alignmentGood">善</div>
+                                <div class="filter-option" data-value="alignmentBalanced">中庸</div>
+                                <div class="filter-option" data-value="alignmentEvil">恶</div>
+                                <div class="filter-option" data-value="alignmentMadness">狂</div>
+                                <div class="filter-option" data-value="alignmentSummer">夏</div>
+                            </div>
+                        </div>
+
+                        <div class="filter-line">
+                            <div class="filter-label">副属性:</div>
+                            <div class="filter-options" id="attributes-filters">
+                                <div class="filter-actions-inline">
+                                    <button class="select-all-btn" data-filter-type="attributes">全</button>
+                                    <button class="invert-selection-btn" data-filter-type="attributes">反</button>
+                                    <button class="clear-selection-btn" data-filter-type="attributes">清</button>
+                                </div>
+                                <div class="filter-option" data-value="attributeSky">天</div>
+                                <div class="filter-option" data-value="attributeEarth">地</div>
+                                <div class="filter-option" data-value="attributeHuman">人</div>
+                                <div class="filter-option" data-value="attributeStar">星</div>
+                                <div class="filter-option" data-value="attributeBeast">兽</div>
+                            </div>
+                        </div>
+
+                        <div class="filter-line">
+                            <div class="filter-label">其他特性:</div>
+                            <div class="filter-options" id="other-traits-filters">
+                                <div class="filter-actions-inline">
+                                    <button class="select-all-btn" data-filter-type="otherTraits">全</button>
+                                    <button class="invert-selection-btn" data-filter-type="otherTraits">反</button>
+                                    <button class="clear-selection-btn" data-filter-type="otherTraits">清</button>
+                                </div>
+                                <!-- 其他特性筛选项将通过 JavaScript 动态生成 -->
+                            </div>
+                        </div>
+
+                        <div class="filter-line">
+                            <div class="filter-label">
+                                牵绊礼装特性:
+                                <span class="tooltip-icon">?</span>
+                                <div class="filter-tooltip" style="white-space: normal; max-width: 300px;">
+                                    <strong>注意：</strong>该维度下如果多选，则表示需同时满足这些筛选项
+                                </div>
+                            </div>
+                            <div class="filter-options" id="bond-ce-filters">
+                                <div class="filter-actions-inline">
+                                    <button class="select-all-btn" data-filter-type="bondCe">全</button>
+                                    <button class="invert-selection-btn" data-filter-type="bondCe">反</button>
+                                    <button class="clear-selection-btn" data-filter-type="bondCe">清</button>
+                                </div>
+                                <div class="filter-option" data-value="FSNServant">Fate/stay night 从者</div>
+                                <div class="filter-option" data-value="havingAnimalsCharacteristics">兽科从者</div>
+                                <div class="filter-option" data-value="livingHuman">活在当下的人类</div>
+                                <div class="filter-option" data-value="lawfulAndGood">秩序且善</div>
+                                <div class="filter-option" data-value="casterClass">术阶</div>
+                                <div class="filter-option" data-value="riderClass">骑阶</div>
+                                <div class="filter-option" data-value="hasCostume">持有灵衣</div>
+                                <div class="filter-option" data-value="lawfulAndFemale">秩序且女性</div>
+                            </div>
                         </div>
                     </div>
-                    <div class="filter-options" id="bond-ce-filters">
-                        <div class="filter-actions-inline">
-                            <button class="select-all-btn" data-filter-type="bondCe">全</button>
-                            <button class="invert-selection-btn" data-filter-type="bondCe">反</button>
-                            <button class="clear-selection-btn" data-filter-type="bondCe">清</button>
+                </div>
+
+                <!-- 拥有状态筛选 -->
+                <div class="filter-section">
+                    <h2>拥有状态筛选</h2>
+
+                    <div>
+                        <div class="filter-line">
+                            <div class="filter-label">是否拥有:</div>
+                            <div class="filter-options" id="owned-filters">
+                                <div class="filter-actions-inline">
+                                    <button class="select-all-btn" data-filter-type="owned">全</button>
+                                    <button class="invert-selection-btn" data-filter-type="owned">反</button>
+                                    <button class="clear-selection-btn" data-filter-type="owned">清</button>
+                                </div>
+                                <div class="filter-option selected" data-value="owned">拥有</div>
+                                <div class="filter-option" data-value="not-owned">未拥有</div>
+                            </div>
                         </div>
-                        <div class="filter-option" data-value="FSNServant">Fate/stay night 从者</div>
-                        <div class="filter-option" data-value="havingAnimalsCharacteristics">兽科从者</div>
-                        <div class="filter-option" data-value="livingHuman">活在当下的人类</div>
-                        <div class="filter-option" data-value="lawfulAndGood">秩序且善</div>
-                        <div class="filter-option" data-value="casterClass">术阶</div>
-                        <div class="filter-option" data-value="riderClass">骑阶</div>
-                        <div class="filter-option" data-value="hasCostume">持有灵衣</div>
-                        <div class="filter-option" data-value="lawfulAndFemale">秩序且女性</div>
+                    </div>
+
+                    <div>
+                        <div class="filter-line">
+                            <div class="filter-label">牵绊可升级:</div>
+                            <div class="filter-options" id="friendship-upgrade-filters">
+                                <div class="filter-actions-inline">
+                                    <button class="select-all-btn" data-filter-type="friendshipUpgrade">全</button>
+                                    <button class="invert-selection-btn" data-filter-type="friendshipUpgrade">反</button>
+                                    <button class="clear-selection-btn" data-filter-type="friendshipUpgrade">清</button>
+                                </div>
+                                <div class="filter-option" data-value="yes">是</div>
+                                <div class="filter-option" data-value="no">否</div>
+                            </div>
+                        </div>
                     </div>
                 </div>
-            </div>
-        </div>
 
-        <!-- 拥有状态筛选 -->
-        <div class="filter-section">
-            <h2>拥有状态筛选</h2>
-
-            <div>
-                <div class="filter-line">
-                    <div class="filter-label">是否拥有:</div>
-                    <div class="filter-options" id="owned-filters">
-                        <div class="filter-actions-inline">
-                            <button class="select-all-btn" data-filter-type="owned">全</button>
-                            <button class="invert-selection-btn" data-filter-type="owned">反</button>
-                            <button class="clear-selection-btn" data-filter-type="owned">清</button>
+                <!-- 搜索筛选 -->
+                <div class="filter-section">
+                    <div class="filter-line">
+                        <div class="filter-label">搜索:</div>
+                        <div class="filter-options">
+                            <input type="text" id="servant-search" placeholder="输入从者ID、序号或名称进行搜索..." style="width: 100%; padding: 3px;">
                         </div>
-                        <div class="filter-option selected" data-value="owned">拥有</div>
-                        <div class="filter-option" data-value="not-owned">未拥有</div>
                     </div>
                 </div>
+
+            </div> <!-- 结束 filter-sections 容器 -->
+
+            <div class="filter-actions">
+                <button id="reset-filters" class="reset">重置筛选</button>
+                <button id="team-bond-planner-btn" class="team-bond-planner">组队牵绊规划</button>
             </div>
 
-            <div>
-                <div class="filter-line">
-                    <div class="filter-label">牵绊可升级:</div>
-                    <div class="filter-options" id="friendship-upgrade-filters">
-                        <div class="filter-actions-inline">
-                            <button class="select-all-btn" data-filter-type="friendshipUpgrade">全</button>
-                            <button class="invert-selection-btn" data-filter-type="friendshipUpgrade">反</button>
-                            <button class="clear-selection-btn" data-filter-type="friendshipUpgrade">清</button>
-                        </div>
-                        <div class="filter-option" data-value="yes">是</div>
-                        <div class="filter-option" data-value="no">否</div>
-                    </div>
-                </div>
+            <div class="filter-summary" id="filter-summary">
+                当前显示: 全部从者
             </div>
-        </div>
+        </div> <!-- 结束 filters 容器 -->
 
-        <!-- 搜索筛选 -->
-        <div class="filter-section">
-            <div class="filter-line">
-                <div class="filter-label">搜索:</div>
-                <div class="filter-options">
-                    <input type="text" id="servant-search" placeholder="输入从者ID、序号或名称进行搜索..." style="width: 100%; padding: 3px;">
-                </div>
-            </div>
-        </div>
-
-    </div> <!-- 结束 filter-sections 容器 -->
-
-    <div class="filter-actions">
-        <button id="reset-filters" class="reset">重置筛选</button>
-        <button id="team-bond-planner-btn" class="team-bond-planner">组队牵绊规划</button>
-    </div>
-
-    <div class="filter-summary" id="filter-summary">
-        当前显示: 全部从者
-    </div>
-</div> <!-- 结束 filters 容器 -->
-
-<div id="loading">加载中...</div>
-<div id="page-info" class="page-info"></div>
-<div id="servant-list"></div>
-<div id="pagination" class="pagination"></div>
-<div id="error-message"></div>
+        <div id="loading">加载中...</div>
+        <div id="page-info" class="page-info"></div>
+        <div id="servant-list"></div>
+        <div id="pagination" class="pagination"></div>
+        <div id="error-message"></div>
+    </main>
+</div>
 
 <!-- 组队牵绊规划面板 -->
 <div id="team-bond-panel" class="team-bond-panel">
@@ -310,6 +328,25 @@
                         </div>
                     </div>
                 </div>
+ 
+                 <div class="config-section">
+                     <div class="config-label">活动加成选择</div>
+                     <div class="config-options" style="display: flex; flex-direction: column; gap: 8px;">
+                         <div>
+                             <div style="font-size: 12px; font-weight: bold; color: #495057; margin-bottom: 4px;">限时活动 (单选)</div>
+                             <div id="limit-time-events-container" style="display: flex; flex-direction: column; gap: 4px; padding-left: 4px;">
+                                 <!-- 动态渲染有加成的限时活动 -->
+                             </div>
+                         </div>
+                         <div style="border-top: 1px dotted #dee2e6; margin: 4px 0;"></div>
+                         <div>
+                             <div style="font-size: 12px; font-weight: bold; color: #495057; margin-bottom: 4px;">加成活动 (可多选)</div>
+                             <div id="campaign-events-container" style="display: flex; flex-direction: column; gap: 4px; padding-left: 4px;">
+                                 <!-- 动态渲染有加成的加成活动 -->
+                             </div>
+                         </div>
+                     </div>
+                 </div>
 
                 <!-- 操作按钮栏 -->
                 <div class="action-bar">

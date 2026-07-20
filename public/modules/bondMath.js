@@ -45,8 +45,9 @@ export function isServantUpgradable(servant) {
     const status = servant.status || '0';
     const isOwned = status === '2';
 
+    // 未持有从者加成正常计算，视作可升级
     if (!isOwned) {
-        return false;
+        return true;
     }
 
     const friendshipRank = servant.friendshipRank || 0;
@@ -225,7 +226,17 @@ export function readUserOptions() {
         supportLunch: document.getElementById('support-lunch')?.checked ?? true,
         // 从者筛选选项
         servantOwned: document.getElementById('servant-owned')?.checked ?? true,
-        servantUpgradable: document.getElementById('servant-upgradable')?.checked ?? true
+        servantUpgradable: document.getElementById('servant-upgradable')?.checked ?? true,
+        // 活动加成选项 (收集所有当前被勾选的活动 ID)
+        activeEventIds: (() => {
+            const ids = new Set();
+            document.querySelectorAll('.limit-event-chk, .campaign-event-chk').forEach(chk => {
+                if (chk.checked && chk.dataset.eventId) {
+                    ids.add(chk.dataset.eventId.toString());
+                }
+            });
+            return ids;
+        })()
     };
 }
 
@@ -237,6 +248,8 @@ export const bondCEFilterCache = new Map();
 
 export function buildServantCostGroupCache(filteredServants) {
     servantCostGroupCache.clear();
+    const userOptions = readUserOptions();
+    const allowUnowned = userOptions && userOptions.servantOwned === false;
 
     filteredServants.forEach(servant => {
         const cost = servant.cost || 0;
@@ -244,7 +257,11 @@ export function buildServantCostGroupCache(filteredServants) {
             servantCostGroupCache.set(cost, []);
         }
         // 动态附加 isUpgradable 属性，在高性能 Worker 计算评估中作为硬约束参考
-        servant.isUpgradable = isServantUpgradable(servant);
+        let isUpgradable = isServantUpgradable(servant);
+        if (allowUnowned && servant.status !== '2') {
+            isUpgradable = true;
+        }
+        servant.isUpgradable = isUpgradable;
         servantCostGroupCache.get(cost).push(servant);
     });
 }
@@ -475,7 +492,7 @@ export function validateTeam(team, mode = 'normal', selectedClass = 'saber') {
  *                      每个元素结构：{ servant: {...}, ce: {...}, isSupport: boolean }
  * @returns {Object} - 包含总牵绊获取量和详细计算信息
  */
-export function calculateTeamBondGain(team) {
+export function calculateTeamBondGain(team, userOptions = null) {
     if (!team || !Array.isArray(team)) {
         return {
             totalBondGain: 0,
@@ -707,6 +724,11 @@ export function calculateTeamBondGain(team) {
 
     // 重新计算考虑前排加成后的总牵绊获取量
     let adjustedTotalBondGain = 0;
+    const opts = userOptions || readUserOptions();
+    const activeIds = opts && opts.activeEventIds ? opts.activeEventIds : new Set();
+    const allowMaxed = opts && opts.servantUpgradable === false;
+    const currentEvents = window.currentEvents || [];
+
     details.forEach(detail => {
         if (!detail.isSupport) {
             // 基础倍率：前排 1.2，后排 1.0
@@ -721,9 +743,34 @@ export function calculateTeamBondGain(team) {
             const svtBond15Bonus = (isUpgradable && !isSvt15) ? bond15Bonus : 0;
             detail.bond15Bonus = svtBond15Bonus;
 
-            // 计算公式：(1 + 礼装加成 + 15级辐射加成) × 最终倍率
-            let finalBondGain = (1 + detail.totalCeBonus + svtBond15Bonus) * finalMultiplier;
-            if (!isUpgradable) {
+            // 累计活动加成
+            let eventBonusSum = 0;
+
+            currentEvents.forEach(evt => {
+                const isChecked = activeIds.has(evt.id.toString());
+                if (isChecked && evt.campaigns && Array.isArray(evt.campaigns)) {
+                    evt.campaigns.forEach(camp => {
+                        const isFriendship = camp.target === 'questFriendship' || camp.target === 'friendship';
+                        if (isFriendship && camp.targetIds && camp.targetIds.includes(detail.servantId)) {
+                            let val = 0;
+                            if (camp.value) {
+                                if (camp.calcType === 'multiplication') {
+                                    val = (camp.value / 1000) - 1;
+                                } else {
+                                    val = camp.value / 100;
+                                }
+                            }
+                            eventBonusSum += val;
+                        }
+                    });
+                }
+            });
+            detail.eventBonus = eventBonusSum;
+
+            // 计算公式：(1 + 礼装加成 + 15级辐射加成 + 活动加成) × 最终倍率
+            const isUpgradableForGain = isUpgradable;
+            let finalBondGain = (1 + detail.totalCeBonus + svtBond15Bonus + eventBonusSum) * finalMultiplier;
+            if (!isUpgradableForGain) {
                 finalBondGain = 0;
                 detail.note = '牵绊已达上限，无经验收益';
             }
@@ -731,7 +778,7 @@ export function calculateTeamBondGain(team) {
             adjustedTotalBondGain += finalBondGain;
 
             // 更新 detail 里的信息用于前端显示
-            detail.frontRowBonus = isUpgradable ? finalMultiplier : 0;
+            detail.frontRowBonus = isUpgradableForGain ? finalMultiplier : 0;
             detail.finalBondGain = finalBondGain;
         }
     });

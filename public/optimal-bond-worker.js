@@ -3,6 +3,8 @@
 
 let BOND_CE_TRAIT_MAP = null;
 let GLOBAL_SUPPORT_CE_POOL = null;
+let GLOBAL_CURRENT_EVENTS = [];
+let GLOBAL_USER_OPTIONS = {};
 
 /**
  * 生成笛卡尔积
@@ -198,6 +200,36 @@ function getServantExtraBonus(servant, traitCEs) {
 }
 
 /**
+ * 计算单个从者的活动加成百分比总和 (包括限时活动关卡加成与加成活动)
+ */
+function getServantEventBonus(servant) {
+    let eventBonusSum = 0;
+    const currentEvents = GLOBAL_CURRENT_EVENTS || [];
+    const activeEventIds = GLOBAL_USER_OPTIONS.activeEventIds || [];
+    
+    currentEvents.forEach(evt => {
+        const isChecked = activeEventIds.includes(evt.id.toString()) || activeEventIds.includes(Number(evt.id));
+        if (isChecked && evt.campaigns && Array.isArray(evt.campaigns)) {
+            evt.campaigns.forEach(camp => {
+                const isFriendship = camp.target === 'questFriendship' || camp.target === 'friendship';
+                if (isFriendship && camp.targetIds && camp.targetIds.includes(servant.id)) {
+                    let val = 0;
+                    if (camp.value) {
+                        if (camp.calcType === 'multiplication') {
+                            val = (camp.value / 1000) - 1;
+                        } else {
+                            val = camp.value / 100;
+                        }
+                    }
+                    eventBonusSum += val;
+                }
+            });
+        }
+    });
+    return eventBonusSum;
+}
+
+/**
  * 核心：计算固定礼装池和助战位次下的全队最大牵绊
  */
 /**
@@ -242,7 +274,8 @@ function evaluateFixedSetup(servantCosts, ownCEs, supportCE, supportPos, servant
         // 戴冠战模式下：强制第一个位置是指定的己方冠位从者
         if (mode === 'grand' && grandSvt && !isGrandAssigned) {
             const extra = getServantExtraBonus(grandSvt, traitCEs);
-            selectedServants.push({ servant: grandSvt, extraBonus: extra, alternatives: [] });
+            const eventBonus = getServantEventBonus(grandSvt);
+            selectedServants.push({ servant: grandSvt, extraBonus: extra + eventBonus, alternatives: [] });
             usedServantIds.add(grandSvt.id);
             isGrandAssigned = true;
             continue;
@@ -258,16 +291,16 @@ function evaluateFixedSetup(servantCosts, ownCEs, supportCE, supportPos, servant
             if (usedServantIds.has(s.id)) continue;
             // 排除其它的冠位从者以防止戴冠战中己方出现第二个冠位，即使职阶不同
             if (mode === 'grand' && (s.isGrandSvt === true || s.isGrandSvt === 'true' || s.isGrandSvt === 1 || s.isGrandSvt === '1')) {
-                
                 continue;
             }
             const extra = getServantExtraBonus(s, traitCEs);
+            const eventBonus = getServantEventBonus(s);
             const isUpgradable = s.isUpgradable !== false;
-            const contribution = isUpgradable ? (1 + extra) : 0;
+            const contribution = isUpgradable ? (1 + extra + eventBonus) : 0;
 
             if (contribution > maxContribution) {
                 maxContribution = contribution;
-                bestExtra = isUpgradable ? extra : -1; // 不可升级时 extraBonus 设为 -1，使其位次自动排往后排
+                bestExtra = isUpgradable ? (extra + eventBonus) : -1; // 不可升级时 extraBonus 设为 -1，使其位次自动排往后排
                 bestS = s;
                 tiedCandidates = [s];
             } else if (contribution === maxContribution) {
@@ -430,8 +463,9 @@ function evaluateFixedSetup(servantCosts, ownCEs, supportCE, supportPos, servant
         const isUpgradable = sData.servant.isUpgradable !== false;
         const isSvt15 = sData.servant.friendshipRank === 15;
         const svtBond15Bonus = (isUpgradable && !isSvt15) ? bond15Bonus : 0;
-
-        const totalMultiplier = isUpgradable ? ((1 + finalUniversalBonus + servantExtraBonus + svtBond15Bonus) * finalMult) : 0;
+        
+        const servantEventBonus = getServantEventBonus(sData.servant);
+        const totalMultiplier = isUpgradable ? ((1 + finalUniversalBonus + servantExtraBonus + svtBond15Bonus + servantEventBonus) * finalMult) : 0;
         totalScore += totalMultiplier;
         
         team[slot] = { 
@@ -452,8 +486,10 @@ self.onmessage = function(e) {
     const { action, payload } = e.data;
     if (action !== 'calculate') return;
 
-    const { costLimit, supportCEPool, servantCostGroupCacheArray, cePool, bondCEMap, mode = 'normal', selectedClass = 'saber', grandServants = [] } = payload;
+    const { costLimit, supportCEPool, servantCostGroupCacheArray, cePool, bondCEMap, mode = 'normal', selectedClass = 'saber', grandServants = [], currentEvents = [], userOptions = {} } = payload;
     BOND_CE_TRAIT_MAP = bondCEMap;
+    GLOBAL_CURRENT_EVENTS = currentEvents;
+    GLOBAL_USER_OPTIONS = userOptions;
     
     // 兜底：如果助战礼装池为空，则注入一个 none 占位，以便于即使全空礼装也能完成无缝计算
     const finalSupportCEPool = supportCEPool && supportCEPool.length > 0 ? supportCEPool : [{

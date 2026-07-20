@@ -5,6 +5,116 @@ body {
     background-color: #f5f5f5;
 }
 
+/* 页面主要两栏布局 */
+.app-layout {
+    display: flex;
+    max-width: 1400px;
+    margin: 0 auto;
+    gap: 20px;
+}
+
+.sidebar-events {
+    width: 280px;
+    min-width: 280px;
+    background: white;
+    padding: 15px;
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+    align-self: flex-start;
+}
+
+.sidebar-events h2 {
+    font-size: 16px;
+    color: #333;
+    margin-top: 0;
+    margin-bottom: 15px;
+    padding-bottom: 8px;
+    border-bottom: 2px solid #dee2e6;
+}
+
+.events-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.event-item {
+    background: #f8f9fa;
+    border: 1px solid #e9ecef;
+    border-radius: 6px;
+    padding: 10px;
+    font-size: 13px;
+    color: #495057;
+}
+
+.event-item-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.event-title {
+    font-weight: bold;
+    color: #212529;
+    word-break: break-all;
+}
+
+.event-time {
+    font-size: 11px;
+    color: #868e96;
+}
+
+.event-tag {
+    display: inline-block;
+    padding: 2px 6px;
+    font-size: 10px;
+    font-weight: bold;
+    border-radius: 4px;
+    color: white;
+    white-space: nowrap;
+}
+
+.event-tag-login {
+    background-color: #007bff;
+}
+
+.event-tag-campaign {
+    background-color: #28a745;
+}
+
+.event-tag-quest {
+    background-color: #fd7e14;
+}
+
+.event-tag-default {
+    background-color: #6c757d;
+}
+
+.no-events {
+    font-size: 13px;
+    color: #868e96;
+    text-align: center;
+    padding: 10px 0;
+}
+
+.main-content {
+    flex: 1;
+    min-width: 0; /* 防止子元素撑开溢出 */
+}
+
+/* 响应式调整 */
+@media (max-width: 1024px) {
+    .app-layout {
+        flex-direction: column;
+    }
+    .sidebar-events {
+        width: auto;
+        min-width: 0;
+        align-self: stretch;
+    }
+}
+
 h1 {
     color: #333;
     text-align: center;
@@ -1774,6 +1884,76 @@ h1 {
     background-color: #ffd6e7;
     border-color: #ff85c0;
     color: #c41d7f;
+}
+
+/* 活动卡片加成从者展示样式 */
+.event-bonuses {
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px dashed #dee2e6;
+}
+
+.bonus-loading, .bonus-none, .bonus-error {
+    font-size: 11px;
+    color: #868e96;
+}
+
+.bonus-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 4px;
+}
+
+.bonus-row:last-child {
+    margin-bottom: 0;
+}
+
+.bonus-tag {
+    display: inline-block;
+    padding: 1px 4px;
+    font-size: 9px;
+    font-weight: bold;
+    background-color: #6c757d;
+    color: white;
+    border-radius: 3px;
+    white-space: nowrap;
+}
+
+.bonus-names {
+    font-size: 11px;
+    color: #495057;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: help;
+}
+
+/* 活动状态标签及已结束卡片样式 */
+.event-status {
+    display: inline-block;
+    padding: 2px 6px;
+    font-size: 10px;
+    font-weight: bold;
+    border-radius: 4px;
+    color: white;
+    white-space: nowrap;
+}
+
+.event-status-upcoming {
+    background-color: #17a2b8; /* 待开始：青蓝色 */
+}
+
+.event-status-active {
+    background-color: #28a745; /* 进行中：绿色 */
+}
+
+.event-status-ended {
+    background-color: #6c757d; /* 已结束：暗灰色 */
+}
+
+.event-item-ended {
+    opacity: 0.65; /* 已结束的卡片降低不透明度 */
 }
 
 

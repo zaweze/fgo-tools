@@ -3,11 +3,112 @@ const path = require('path');
 const fs = require('fs');
 const fsp = require('fs').promises;
 const JSONStream = require('JSONStream');
+const https = require('https');
+const config = require('../../config');
 
 const router = express.Router();
 
+// 本地关卡名称缓存文件
+const questCachePath = path.join(__dirname, '../../data/quest_name_cache.json');
+let questNameCache = {};
+
+// 载入缓存
+async function loadQuestCache() {
+    try {
+        const content = await fsp.readFile(questCachePath, 'utf8');
+        questNameCache = JSON.parse(content);
+    } catch (err) {
+        questNameCache = {};
+    }
+}
+
+// 写入缓存
+async function saveQuestCache() {
+    try {
+        await fsp.writeFile(questCachePath, JSON.stringify(questNameCache, null, 4), 'utf8');
+    } catch (err) {
+        console.error('Failed to save quest cache:', err);
+    }
+}
+
+function fetchQuestNameFromApi(qid) {
+    return new Promise((resolve, reject) => {
+        const url = `${config.api.baseUrl}${config.api.endpoints.questDetail}${qid}`;
+        const req = https.get(url, (res) => {
+            if (res.statusCode !== 200) {
+                res.resume();
+                return resolve(null);
+            }
+            let body = '';
+            res.on('data', chunk => body += chunk);
+            res.on('end', () => {
+                try {
+                    const parsed = JSON.parse(body);
+                    resolve(parsed.name || null);
+                } catch (err) {
+                    resolve(null);
+                }
+            });
+        });
+        req.on('error', (err) => {
+            reject(err);
+        });
+        req.setTimeout(3000, () => {
+            req.destroy();
+            resolve(null);
+        });
+    });
+}
+
 // --- 内存缓存机制 ---
 let dataVersion = 0; // 新增：内存标记数据版本，每次修改标记时自增，确保 ETag 绝对发生变化，避开 304 缓存未更新问题
+
+const niceServantsPath = path.join(__dirname, '../../data/nice_servants_full.json');
+const niceEventsPath = path.join(__dirname, '../../data/nice_events_full.json');
+
+let niceServantsMap = new Map();
+let niceEventsMap = new Map();
+let niceServantsMtime = 0;
+let niceEventsMtime = 0;
+
+async function loadNiceDataIfNeeded() {
+    const [sMtime, eMtime] = await Promise.all([
+        getFileMtime(niceServantsPath),
+        getFileMtime(niceEventsPath)
+    ]);
+
+    if (sMtime !== niceServantsMtime && sMtime > 0) {
+        console.log('API: 🔄 正在加载/重载 nice_servants_full.json 进入内存...');
+        try {
+            const data = JSON.parse(await fsp.readFile(niceServantsPath, 'utf8'));
+            const newMap = new Map();
+            for (const s of data) {
+                newMap.set(s.id.toString(), s);
+            }
+            niceServantsMap = newMap;
+            niceServantsMtime = sMtime;
+            console.log(`API: ✅ nice_servants_full.json 加载成功，共 ${niceServantsMap.size} 个从者`);
+        } catch (err) {
+            console.error('加载 nice_servants_full.json 失败:', err);
+        }
+    }
+
+    if (eMtime !== niceEventsMtime && eMtime > 0) {
+        console.log('API: 🔄 正在加载/重载 nice_events_full.json 进入内存...');
+        try {
+            const data = JSON.parse(await fsp.readFile(niceEventsPath, 'utf8'));
+            const newMap = new Map();
+            for (const e of data) {
+                newMap.set(e.id.toString(), e);
+            }
+            niceEventsMap = newMap;
+            niceEventsMtime = eMtime;
+            console.log(`API: ✅ nice_events_full.json 加载成功，共 ${niceEventsMap.size} 个活动`);
+        } catch (err) {
+            console.error('加载 nice_events_full.json 失败:', err);
+        }
+    }
+}
 
 let servantsCache = {
     data: null,
@@ -326,6 +427,172 @@ router.delete('/mark-friendship', async (req, res) => {
     } catch (error) {
         console.error('撤销标记牵绊数据出错:', error);
         res.status(500).json({ error: '无法撤销标记数据' });
+    }
+});
+
+// API 路由 - 获取当前正在进行的活动
+router.get('/current-events', async (req, res) => {
+    try {
+        const eventDataPath = path.join(__dirname, '../../data/basic_event.json');
+        
+        // 检查文件是否存在
+        try {
+            await fsp.access(eventDataPath);
+        } catch {
+            return res.status(404).json({ error: '活动数据文件未准备好，请检查服务器启动状态' });
+        }
+
+        const data = await fsp.readFile(eventDataPath, 'utf8');
+        const events = JSON.parse(data);
+        
+        const now = Math.floor(Date.now() / 1000);
+        
+        const filterRange = 10 * 24 * 60 * 60;
+        // 过滤出当前时间前后10天范围内的有效活动
+        const currentEvents = events.filter(event => {
+            return event.startedAt <= now + filterRange && event.endedAt >= now - filterRange;
+        });
+
+        res.json(currentEvents);
+    } catch (error) {
+        console.error('获取当前活动时出错:', error);
+        res.status(500).json({ error: '无法获取当前活动数据' });
+    }
+});
+
+// API 路由 - 获取单活动详情
+router.get('/event-detail/:id', async (req, res) => {
+    try {
+        const eventId = req.params.id;
+        if (!/^\d+$/.test(eventId)) {
+            return res.status(400).json({ error: '无效的活动 ID' });
+        }
+
+        // 确保全量大数据已载入内存 Map
+        await loadNiceDataIfNeeded();
+
+        // 1. 从内存的 niceEventsMap 中查找该活动
+        const cachedEvent = niceEventsMap.get(eventId);
+        if (!cachedEvent) {
+            console.warn(`API: ⚠️ 内存中未找到活动 ${eventId} 详情`);
+            return res.status(404).json({ error: `未找到活动 ${eventId} 详情` });
+        }
+
+        // 深度拷贝以防污染内存 Map 中的原始数据
+        const data = JSON.parse(JSON.stringify(cachedEvent));
+
+        // 2. 提取排除关卡 ID，并从活动的 quests 列表或全量内存中匹配出关卡名称，实现本地无网络请求拼装
+        const exceptedQuestIds = [];
+        if (data.campaignQuests && data.campaignQuests.length > 0) {
+            data.campaignQuests.forEach(cq => {
+                if (cq.isExcepted && cq.questId && cq.questId !== 0) {
+                    exceptedQuestIds.push(cq.questId);
+                }
+            });
+        }
+
+        const exceptedQuestNames = {};
+        if (exceptedQuestIds.length > 0) {
+            // 确保已载入缓存
+            if (Object.keys(questNameCache).length === 0) {
+                await loadQuestCache();
+            }
+
+            // 首先建立当前活动的关卡名称映射字典
+            const activityQuestMap = new Map();
+            if (data.quests && Array.isArray(data.quests)) {
+                data.quests.forEach(q => {
+                    activityQuestMap.set(q.id.toString(), q.name);
+                });
+            }
+
+            // 使用 Promise.all 并发获取关卡名
+            let hasNewCache = false;
+            await Promise.all(exceptedQuestIds.map(async qid => {
+                const qidStr = qid.toString();
+                // 1. 先尝试从活动本身查找
+                let name = activityQuestMap.get(qidStr);
+                if (name) {
+                    exceptedQuestNames[qidStr] = name;
+                    return;
+                }
+                
+                // 2. 尝试从本地缓存中查找
+                if (questNameCache[qidStr]) {
+                    exceptedQuestNames[qidStr] = questNameCache[qidStr];
+                    return;
+                }
+
+                // 3. 尝试从在线 API 查找
+                try {
+                    name = await fetchQuestNameFromApi(qidStr);
+                    if (name) {
+                        exceptedQuestNames[qidStr] = name;
+                        questNameCache[qidStr] = name;
+                        hasNewCache = true;
+                        return;
+                    }
+                } catch (err) {
+                    console.warn(`Failed to fetch quest name for ${qidStr}:`, err.message);
+                }
+
+                // 4. 兜底策略
+                exceptedQuestNames[qidStr] = `关卡 ${qidStr}`;
+            }));
+
+            if (hasNewCache) {
+                await saveQuestCache();
+            }
+        }
+        data.exceptedQuestNames = exceptedQuestNames;
+
+        // 3. 限时活动 (eventQuest/warBoard) 的被动羁绊从者和比例扫描
+        // 判断是否为限时活动类型
+        const isLimitTimeEvent = data.type === 'eventQuest' || data.type === 'warBoard';
+        const hasNoBondCampaign = !data.campaigns || data.campaigns.length === 0;
+
+        if (isLimitTimeEvent && hasNoBondCampaign) {
+            const matchingCampaigns = [];
+
+            // 遍历内存中的所有从者，扫描其 extraPassive 关联本活动 ID 且含有羁绊加成函数的配置
+            for (const [svtId, servant] of niceServantsMap.entries()) {
+                const extraPassives = servant.extraPassive || [];
+                for (const ep of extraPassives) {
+                    const isEventMatch = ep.eventId === Number(eventId) || 
+                        (ep.script && ep.script.otherValidEventId === Number(eventId)) ||
+                        (Array.isArray(ep.extraPassive) && ep.extraPassive.some(sub => sub.eventId === Number(eventId)));
+                    
+                    if (isEventMatch) {
+                        const friendshipFunc = ep.functions ? ep.functions.find(f => f.funcType === 'servantFriendshipUp') : null;
+                        if (friendshipFunc && friendshipFunc.svals && friendshipFunc.svals.length > 0) {
+                            const rateCount = friendshipFunc.svals[0].RateCount;
+                            const ratePercent = rateCount / 10; // 200 => 20
+
+                            let camp = matchingCampaigns.find(c => c.value === ratePercent);
+                            if (!camp) {
+                                camp = {
+                                    target: 'questFriendship',
+                                    targetIds: [],
+                                    value: ratePercent
+                                };
+                                matchingCampaigns.push(camp);
+                            }
+                            camp.targetIds.push(Number(svtId));
+                        }
+                    }
+                }
+            }
+
+            if (matchingCampaigns.length > 0) {
+                console.log(`API: 🔍 成功从 Nice Servant 被动技能中为限时活动 ${eventId} 扫描到 ${matchingCampaigns.reduce((acc, c) => acc + c.targetIds.length, 0)} 个加成从者`);
+                data.campaigns = matchingCampaigns;
+            }
+        }
+
+        res.json(data);
+    } catch (error) {
+        console.error(`获取活动详情失败 (ID: ${req.params.id}):`, error);
+        res.status(500).json({ error: `无法获取活动 ${req.params.id} 详情` });
     }
 });
 

@@ -111,6 +111,9 @@ function initApp() {
                 if (user) {
                     window.masterUser = user;
                 }
+
+                // 加载活动信息（保证此时从者数据已完全载入内存）
+                loadCurrentEvents();
             } else {
                 const errorMsg = (servants && servants.error) ? servants.error : '返回的从者数据格式不正确';
                 throw new Error(errorMsg);
@@ -245,6 +248,332 @@ function initApp() {
                 }
             }
         });
+    }
+
+    // 绑定边栏勾选事件
+    const filterBondOnlyCheckbox = document.getElementById('filter-bond-only');
+    if (filterBondOnlyCheckbox) {
+        filterBondOnlyCheckbox.addEventListener('change', refreshEventVisibility);
+    }
+}
+
+// 异步获取当前进行的活动并渲染到左侧边栏并加载加成从者
+// 异步获取当前进行的活动并渲染到左侧边栏并加载加成从者
+function loadCurrentEvents() {
+    const eventsList = document.getElementById('events-list');
+    if (!eventsList) return;
+
+    // 显示整体加载中状态
+    eventsList.innerHTML = '<div class="no-events">⏱️ 正在加载活动及加成...</div>';
+
+    fetch('/api/current-events')
+        .then(res => res.json())
+        .then(events => {
+            if (events && events.length > 0) {
+                const now = Math.floor(Date.now() / 1000);
+                const allowedTypes = ['eventQuest', 'warBoard', 'questCampaign', 'combineCampaign'];
+
+                // 在前端对活动类型进行过滤，并规避常驻永久项目
+                const filteredEvents = events.filter(event => {
+                    if (!allowedTypes.includes(event.type)) {
+                        return false;
+                    }
+
+                    let start = event.startedAt;
+                    let end = event.endedAt;
+
+                    // 规避常驻/永久活动
+                    const oneYearInSeconds = 365 * 24 * 60 * 60;
+                    const tenDaysInSeconds = 10 * 24 * 60 * 60;
+                    const neverEndTime = 2145888000;
+
+                    if (end >= neverEndTime || (end - start) > oneYearInSeconds) {
+                        end = start + tenDaysInSeconds;
+                        event.isPermanent = true;
+                        event.virtualEndedAt = end;
+                    } else {
+                        event.isPermanent = false;
+                        event.virtualEndedAt = end;
+                    }
+
+                    const filterRange = 10 * 24 * 60 * 60;
+                    return start <= now + filterRange && event.virtualEndedAt >= now - filterRange;
+                });
+
+                // 多级排序：一级排序（状态，进行中(1) > 已结束(2) > 待开始(3)）；二级排序（开始时间升序）；三级排序（结束时间升序）
+                const getStatusPriority = (e) => {
+                    if (e.isPermanent) return 1; // 进行中
+                    if (now < e.startedAt) return 3; // 待开始
+                    if (now > e.endedAt) return 2; // 已结束
+                    return 1; // 进行中
+                };
+
+                filteredEvents.sort((a, b) => {
+                    const priorityA = getStatusPriority(a);
+                    const priorityB = getStatusPriority(b);
+                    if (priorityA !== priorityB) {
+                        return priorityA - priorityB;
+                    }
+                    if (a.startedAt !== b.startedAt) {
+                        return a.startedAt - b.startedAt;
+                    }
+                    return a.endedAt - b.endedAt;
+                });
+
+                if (filteredEvents.length > 0) {
+                    // 并发获取所有过滤出活动的详细加成信息
+                    const fetchPromises = filteredEvents.map(event => {
+                        return fetch(`/api/event-detail/${event.id}`)
+                            .then(res => {
+                                if (!res.ok) throw new Error('API request failed');
+                                return res.json();
+                            })
+                            .then(detail => {
+                                // 解析该活动的加成详情，并将解析结果挂载在 event 对象上
+                                event.campaigns = detail.campaigns || [];
+                                const parsedResult = parseEventDetail(event, detail);
+                                event.isBond = parsedResult.isBond;
+                                event.bonusHtml = parsedResult.html;
+                            })
+                            .catch(err => {
+                                console.warn(`获取活动 ${event.id} 加成失败:`, err);
+                                // 失败时退化为无加成信息
+                                event.isBond = (event.type === 'eventQuest' || event.type === 'warBoard');
+                                event.bonusHtml = '<div class="bonus-error">加载加成失败</div>';
+                            });
+                    });
+
+                    // 等待所有详情请求均完成后一次性进行渲染
+                    Promise.all(fetchPromises).then(() => {
+                        eventsList.innerHTML = '';
+
+                        // 插入“暂无符合条件活动”的提示节点，初始隐藏
+                        const noFilteredMsg = document.createElement('div');
+                        noFilteredMsg.id = 'no-filtered-events-msg';
+                        noFilteredMsg.className = 'no-events';
+                        noFilteredMsg.style.display = 'none';
+                        noFilteredMsg.textContent = '当前无符合条件的活动';
+                        eventsList.appendChild(noFilteredMsg);
+
+                        filteredEvents.forEach(event => {
+                            const item = document.createElement('div');
+                            
+                            // 计算活动状态
+                            let statusText = '';
+                            let statusClass = '';
+                            let itemExtraClass = '';
+                            if (event.isPermanent) {
+                                statusText = '进行中';
+                                statusClass = 'event-status-active';
+                            } else {
+                                if (now < event.startedAt) {
+                                    statusText = '待开始';
+                                    statusClass = 'event-status-upcoming';
+                                } else if (now > event.endedAt) {
+                                    statusText = '已结束';
+                                    statusClass = 'event-status-ended';
+                                    itemExtraClass = 'event-item-ended';
+                                } else {
+                                    statusText = '进行中';
+                                    statusClass = 'event-status-active';
+                                }
+                            }
+
+                            item.className = `event-item ${itemExtraClass}`;
+                            item.dataset.isBond = event.isBond ? "true" : "false";
+
+                            // 格式化起止时间
+                            const formatTime = (ts) => {
+                                const date = new Date(ts * 1000);
+                                return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
+                            };
+
+                            const endTimeText = event.isPermanent ? '常驻' : formatTime(event.endedAt);
+
+                            // 活动类别标签
+                            let typeText = '活动';
+                            let typeClass = 'event-tag-default';
+                            if (event.type === 'questCampaign' || event.type === 'combineCampaign') {
+                                typeText = '加成';
+                                typeClass = 'event-tag-campaign';
+                            } else if (event.type === 'eventQuest' || event.type === 'warBoard') {
+                                typeText = '限时';
+                                typeClass = 'event-tag-quest';
+                            }
+
+                            item.innerHTML = `
+                                <div class="event-item-header">
+                                    <span class="event-tag ${typeClass}">${typeText}</span>
+                                    <span class="event-status ${statusClass}">${statusText}</span>
+                                    <span class="event-title">${event.name}</span>
+                                </div>
+                                <div class="event-time">${formatTime(event.startedAt)} - ${endTimeText}</div>
+                                <div class="event-bonuses">
+                                    ${event.bonusHtml}
+                                </div>
+                            `;
+                            eventsList.appendChild(item);
+                        });
+
+                        // 渲染完毕后应用可见性过滤
+                        refreshEventVisibility();
+                        window.currentEvents = filteredEvents;
+                        if (typeof window.initPlannerEventsUI === 'function') {
+                            window.initPlannerEventsUI();
+                        }
+                    });
+                } else {
+                    eventsList.innerHTML = '<div class="no-events">当前暂无进行中的活动</div>';
+                }
+            } else {
+                eventsList.innerHTML = '<div class="no-events">当前暂无进行中的活动</div>';
+            }
+        })
+        .catch(err => {
+            console.error('获取活动数据失败:', err);
+            eventsList.innerHTML = '<div class="no-events">加载活动数据失败</div>';
+        });
+}
+
+// 辅助函数：解析活动详细数据并组装加成与排除关卡 HTML
+function parseEventDetail(event, detail) {
+    const bonuses = [];
+    let isBondBonus = false;
+
+    // 1. 从 campaigns 字段解析
+    if (detail.campaigns && detail.campaigns.length > 0) {
+        detail.campaigns.forEach(camp => {
+            if (camp.targetIds && camp.targetIds.length > 0) {
+                // 过滤出在此配置中真正属于从者的 ID
+                const names = [];
+                camp.targetIds.forEach(id => {
+                    const svt = allServants.find(s => s.id === id);
+                    if (svt) {
+                        names.push(svt.name);
+                    }
+                });
+
+                // 如果该 campaign 没有匹配到任何有效从者，说明是关卡或道具，直接跳过
+                if (names.length === 0) {
+                    return;
+                }
+
+                let typeName = '';
+                if (camp.target === 'questFriendship') {
+                    typeName = '羁绊';
+                    isBondBonus = true; // 确定包含有效的羁绊加成属性
+                } else if (camp.target === 'friendship') {
+                    typeName = '羁绊';
+                    isBondBonus = true;
+                } else if (camp.target === 'atk' || camp.target === 'attack') {
+                    typeName = '攻击力';
+                } else if (camp.target === 'exp') {
+                    typeName = '经验';
+                } else {
+                    typeName = camp.target || '加成';
+                }
+
+                let valStr = '';
+                if (camp.value) {
+                    if (camp.calcType === 'multiplication' && camp.value > 100) {
+                        valStr = `+${Math.round((camp.value / 10) - 100)}%`;
+                    } else {
+                        valStr = `+${camp.value}%`;
+                    }
+                }
+
+                bonuses.push({
+                    type: typeName,
+                    val: valStr,
+                    servants: names
+                });
+            }
+        });
+    }
+
+    // 2. 从 svts 字段解析限时加入从者
+    if (detail.svts && detail.svts.length > 0) {
+        const joinSvts = detail.svts.filter(s => s.type === 'join').map(s => {
+            const svt = allServants.find(sv => sv.id === s.svtId);
+            return svt ? svt.name : `从者 ${s.svtId}`;
+        });
+        if (joinSvts.length > 0) {
+            bonuses.push({
+                type: '限时加入',
+                val: '',
+                servants: joinSvts
+            });
+        }
+    }
+
+    // 3. 处理排除关卡
+    let exceptedQuestsHtml = '';
+    if (detail.exceptedQuestNames && Object.keys(detail.exceptedQuestNames).length > 0) {
+        const qNames = Object.values(detail.exceptedQuestNames);
+        let qNamesText = '';
+        if (qNames.length > 3) {
+            qNamesText = qNames.slice(0, 2).join('、') + ` 等${qNames.length}个关卡`;
+        } else {
+            qNamesText = qNames.join('、');
+        }
+        exceptedQuestsHtml = `
+            <div class="excepted-quests" title="${qNames.join('、')}" style="font-size: 10px; color: #868e96; margin-top: 4px; border-top: 1px dotted #dee2e6; padding-top: 4px; cursor: help; word-break: break-all; white-space: normal;">
+                ⚠️ 排除: ${qNamesText}
+            </div>
+        `;
+    }
+
+    let finalHtml = '';
+    if (bonuses.length === 0) {
+        finalHtml = '<div class="bonus-none">无从者加成信息</div>' + exceptedQuestsHtml;
+    } else {
+        bonuses.forEach(b => {
+            const sList = b.servants;
+            let namesText = '';
+            if (sList.length > 5) {
+                namesText = sList.slice(0, 4).join('、') + ` 等${sList.length}名从者`;
+            } else {
+                namesText = sList.join('、');
+            }
+
+            finalHtml += `
+                <div class="bonus-row">
+                    <span class="bonus-tag">${b.type}${b.val ? ' ' + b.val : ''}</span>
+                    <span class="bonus-names" title="${sList.join('、')}">${namesText}</span>
+                </div>
+            `;
+        });
+        finalHtml += exceptedQuestsHtml;
+    }
+
+    // 只有确实存在羁绊加成时才将其归为羁绊加成活动
+    const isBond = isBondBonus;
+
+    return {
+        isBond: isBond,
+        html: finalHtml
+    };
+}
+
+// 控制活动卡片可见性刷新
+function refreshEventVisibility() {
+    const filterBondOnly = document.getElementById('filter-bond-only')?.checked || false;
+    const items = document.querySelectorAll('#events-list .event-item');
+    let visibleCount = 0;
+    
+    items.forEach(item => {
+        const isBond = item.dataset.isBond === 'true';
+        if (filterBondOnly && !isBond) {
+            item.style.display = 'none';
+        } else {
+            item.style.display = 'block';
+            visibleCount++;
+        }
+    });
+    
+    const noFilteredMsg = document.getElementById('no-filtered-events-msg');
+    if (noFilteredMsg) {
+        noFilteredMsg.style.display = (items.length > 0 && visibleCount === 0) ? 'block' : 'none';
     }
 }
 

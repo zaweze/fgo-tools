@@ -275,7 +275,8 @@ function updateTeamDisplay(team) {
         const bonusDetails = slotElement.querySelector('.bonus-details');
         if (bonusDetails && teamMember && !teamMember.isSupport && teamMember.servant) {
             // 计算该从者吃到的所有礼装加成
-            const bondResult = calculateTeamBondGain(team);
+            const userOptions = readUserOptions();
+            const bondResult = calculateTeamBondGain(team, userOptions);
             const detail = bondResult.details.find(d => d.index === i + 1);
 
             if (detail) {
@@ -308,6 +309,11 @@ function updateTeamDisplay(team) {
                     html += `<span class="bonus-detail-item ce-bonus-item" style="background-color: #ffc107; color: #212529; border-color: #ffc107; font-weight: bold;">满级15辐射加成: +${(detail.bond15Bonus * 100).toFixed(0)}%</span>`;
                 }
 
+                // 新增：如果吃到了活动/被动加成
+                if (detail.eventBonus && detail.eventBonus > 0) {
+                    html += `<span class="bonus-detail-item ce-bonus-item" style="background-color: #28a745; color: #fff; border-color: #28a745; font-weight: bold;">活动加成: +${(detail.eventBonus * 100).toFixed(0)}%</span>`;
+                }
+
                 // 显示总加成（公式化展示）
                 const isFrontRow = detail.index <= 3;
                 const basePosBonus = isFrontRow ? "20%" : "0%";
@@ -319,6 +325,9 @@ function updateTeamDisplay(team) {
                 const ceBonusParts = detail.ceBonusList.map(ce => `<span class="ce-bonus-item">${(ce.bonus * 100).toFixed(0)}%</span>`);
                 if (detail.bond15Bonus && detail.bond15Bonus > 0) {
                     ceBonusParts.push(`<span class="ce-bonus-item" style="background-color: #ffc107; color: #212529; border-radius: 3px; padding: 1px 3px; font-weight: bold;">+${(detail.bond15Bonus * 100).toFixed(0)}%</span>`);
+                }
+                if (detail.eventBonus && detail.eventBonus > 0) {
+                    ceBonusParts.push(`<span class="ce-bonus-item" style="background-color: #28a745; color: #fff; border-radius: 3px; padding: 1px 3px; font-weight: bold;">+${(detail.eventBonus * 100).toFixed(0)}%</span>`);
                 }
                 const ceBonusStr = ceBonusParts.length > 0 ? ` + ${ceBonusParts.join(' + ')}` : "";
 
@@ -414,7 +423,8 @@ function updateTeamStats(team) {
         }
     }
 
-    const bondResult = calculateTeamBondGain(team);
+    const userOptions = readUserOptions();
+    const bondResult = calculateTeamBondGain(team, userOptions);
     const bondGainElement = document.getElementById('team-bond-gain');
     if (bondGainElement) {
         bondGainElement.textContent = bondResult.summary.bondGainPercentage;
@@ -812,6 +822,9 @@ function calculateOptimalBond() {
     }
 
     const userOptions = readUserOptions();
+    if (userOptions.activeEventIds instanceof Set) {
+        userOptions.activeEventIds = Array.from(userOptions.activeEventIds);
+    }
     let filteredServants = filterServantsByUserOptions(allServants, userOptions);
 
     let grandServants = [];
@@ -853,7 +866,9 @@ function calculateOptimalBond() {
             bondCEMap: BOND_CE_TRAIT_MAP,
             mode: currentTeamMode,
             selectedClass: currentGrandClass,
-            grandServants: grandServants
+            grandServants: grandServants,
+            currentEvents: window.currentEvents || [],
+            userOptions: userOptions
         }
     });
 
@@ -1019,12 +1034,35 @@ if (document.readyState === 'loading') {
         initModeToggle();
         initGrandClassSelector();
         initPlannerMarkBtnEvents();
+        initEventBonusToggleEvents();
     });
 } else {
     initTraitCEOptions();
     initModeToggle();
     initGrandClassSelector();
     initPlannerMarkBtnEvents();
+    initEventBonusToggleEvents();
+}
+
+/**
+ * 初始化活动加成开关的事件绑定，以便在切换加成规则时实时刷新队伍加成显示
+ */
+function initEventBonusToggleEvents() {
+    const passiveBonusCheckbox = document.getElementById('event-passive-bonus');
+    const campaignBonusCheckbox = document.getElementById('event-campaign-bonus');
+    
+    const handleChange = () => {
+        if (currentTeamData) {
+            updateTeamDisplay(currentTeamData);
+        }
+    };
+
+    if (passiveBonusCheckbox) {
+        passiveBonusCheckbox.addEventListener('change', handleChange);
+    }
+    if (campaignBonusCheckbox) {
+        campaignBonusCheckbox.addEventListener('change', handleChange);
+    }
 }
 
 /**
@@ -1273,3 +1311,114 @@ function cartesianProduct(...arrays) {
     }
     return result;
 }
+
+window.initPlannerEventsUI = function() {
+    const limitContainer = document.getElementById('limit-time-events-container');
+    const campaignContainer = document.getElementById('campaign-events-container');
+    if (!limitContainer || !campaignContainer) return;
+
+    const currentEvents = window.currentEvents || [];
+    const now = Math.floor(Date.now() / 1000);
+
+    limitContainer.innerHTML = '';
+    campaignContainer.innerHTML = '';
+
+    // 过滤出有从者羁绊加成的活动
+    const bondEvents = currentEvents.filter(evt => {
+        return evt.campaigns && evt.campaigns.some(camp => {
+            const isFriendship = camp.target === 'questFriendship' || camp.target === 'friendship';
+            return isFriendship && camp.targetIds && camp.targetIds.length > 0;
+        });
+    });
+
+    if (bondEvents.length === 0) {
+        limitContainer.innerHTML = '<div style="font-size: 12px; color: #999;">暂无加成活动</div>';
+        campaignContainer.innerHTML = '<div style="font-size: 12px; color: #999;">暂无加成活动</div>';
+        return;
+    }
+
+    let limitCount = 0;
+    let campaignCount = 0;
+
+    const formatTime = (ts) => {
+        const date = new Date(ts * 1000);
+        return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
+    };
+
+    bondEvents.forEach(evt => {
+        const isLimitTime = evt.type === 'eventQuest' || evt.type === 'warBoard';
+        const isCampaign = evt.type === 'questCampaign' || evt.type === 'combineCampaign';
+        
+        const isOngoing = evt.isPermanent || (evt.startedAt <= now && evt.endedAt >= now);
+
+        // 创建复选框元素
+        const label = document.createElement('label');
+        label.className = 'checkbox-label';
+        label.style.fontSize = '12px';
+        label.style.display = 'inline-flex';
+        label.style.alignItems = 'center';
+        label.style.gap = '4px';
+        label.style.cursor = 'pointer';
+
+        let prefix = '';
+        if (!evt.isPermanent) {
+            if (now < evt.startedAt) {
+                prefix = '【未开始】';
+                label.style.opacity = '0.6';
+            } else if (now > evt.endedAt) {
+                prefix = '【已结束】';
+                label.style.opacity = '0.5';
+            }
+        }
+
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.dataset.eventId = evt.id;
+
+        if (isLimitTime) {
+            checkbox.className = 'limit-event-chk';
+            // 限时活动全部默认不选
+            checkbox.checked = false;
+        } else if (isCampaign) {
+            checkbox.className = 'campaign-event-chk';
+            // 正在进行的加成活动默认勾选，其他（即将开始或刚刚结束的）默认不勾选
+            checkbox.checked = isOngoing;
+        }
+
+        const timeText = evt.isPermanent ? '(常驻)' : `(${formatTime(evt.startedAt)} - ${formatTime(evt.endedAt)})`;
+        const span = document.createElement('span');
+        span.textContent = `${prefix}${evt.name} ${timeText}`;
+
+        label.appendChild(checkbox);
+        label.appendChild(span);
+
+        // 绑定事件
+        checkbox.addEventListener('change', () => {
+            if (isLimitTime && checkbox.checked) {
+                // 限时活动单选互斥
+                document.querySelectorAll('.limit-event-chk').forEach(chk => {
+                    if (chk !== checkbox) chk.checked = false;
+                });
+            }
+            // 触发队伍重绘
+            if (currentTeamData) {
+                updateTeamDisplay(currentTeamData);
+            }
+        });
+
+        if (isLimitTime) {
+            limitContainer.appendChild(label);
+            limitCount++;
+        } else if (isCampaign) {
+            campaignContainer.appendChild(label);
+            campaignCount++;
+        }
+    });
+
+    if (limitCount === 0) {
+        limitContainer.innerHTML = '<div style="font-size: 12px; color: #999;">暂无加成活动</div>';
+    }
+    if (campaignCount === 0) {
+        campaignContainer.innerHTML = '<div style="font-size: 12px; color: #999;">暂无加成活动</div>';
+    }
+};

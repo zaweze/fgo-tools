@@ -13,7 +13,10 @@ module.exports = {
         baseUrl: 'https://api.atlasacademy.io',
         endpoints: {
             basicServant: '/export/CN/basic_servant.json',
-            servantDetail: (id) => `/nice/CN/servant/${id}?lore=true`
+            basicEvent: '/export/CN/basic_event.json',
+            niceServant: '/export/CN/nice_servant.json',
+            niceEvent: '/export/CN/nice_event.json',
+            questDetail: '/nice/CN/quest/'
         }
     },
 

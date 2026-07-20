@@ -38,6 +38,28 @@ function downloadFile(url, filePath) {
     });
 }
 
+// 替换文件中的图片链接
+function replaceImageLinks(filePath) {
+    return new Promise((resolve, reject) => {
+        const fileName = path.basename(filePath);
+        fs.readFile(filePath, 'utf8', (err, data) => {
+            if (err) {
+                console.error(`读取 ${fileName} 文件时出错`, err.message);
+                reject(err);
+                return;
+            }
+            const updatedData = data.replace(/\/CN\//g, '/JP/');
+            fs.writeFile(filePath, updatedData, 'utf8', (err) => {
+                if (err) {
+                    console.error(`写入 ${fileName} 文件时出错`, err.message);
+                    reject(err);
+                }
+                resolve();
+            });
+        });
+    });
+}
+
 // 检查JSON文件是否有效
 function isJsonFileValid(filePath) {
     try {
@@ -98,202 +120,222 @@ async function downloadBasicServantData(filePath) {
     }
 }
 
+// 检查并更新基础活动数据
+async function checkAndUpdateBasicEventData() {
+    const filePath = path.join(__dirname, config.paths.dataDir, 'basic_event.json');
+
+    // 检查文件是否存在
+    if (!fs.existsSync(filePath)) {
+        console.log('基础活动数据文件不存在，开始下载...');
+        await downloadBasicEventData(filePath);
+        return;
+    }
+
+    // 检查文件的最后修改时间
+    const stats = fs.statSync(filePath);
+    const now = Date.now();
+    const fileTime = stats.mtime.getTime();
+    const diffMinutes = (now - fileTime) / (1000 * 60);
+
+    // 检查JSON格式是否正确
+    const isValidJson = isJsonFileValid(filePath);
+
+    if (diffMinutes > config.dataUpdate.checkInterval || !isValidJson) {
+        if (!isValidJson) {
+            console.log('基础活动数据文件JSON格式不正确，开始重新下载...');
+        } else {
+            console.log(`基础活动数据文件已超过${config.dataUpdate.checkInterval}分钟未更新 (${diffMinutes.toFixed(1)} 分钟)，开始下载更新...`);
+        }
+        await downloadBasicEventData(filePath);
+    } else {
+        console.log(`基础活动数据文件更新时间不足${config.dataUpdate.checkInterval}分钟 (${diffMinutes.toFixed(1)} 分钟)，跳过下载`);
+        // 即使不更新也要执行图片链接替换
+        await replaceImageLinks(filePath);
+    }
+}
+
+// 下载基础活动数据
+async function downloadBasicEventData(filePath) {
+    const url = config.api.baseUrl + config.api.endpoints.basicEvent;
+
+    try {
+        await downloadFile(url, filePath);
+        // 确保文件完全写入后再替换基础数据中的图片链接
+        await replaceImageLinks(filePath);
+    } catch (err) {
+        console.error('下载基础活动数据时出错:', err.message);
+    }
+}
+
 // 读取基础从者数据
 function loadBasicServantData() {
     const servantDataPath = path.join(__dirname, config.paths.dataDir, 'basic_servant.json');
     return JSON.parse(fs.readFileSync(servantDataPath, 'utf8'));
 }
 
-// 创建存储详细数据的目录
-const detailsDir = path.join(__dirname, config.paths.servantDetailsDir);
-if (!fs.existsSync(detailsDir)) {
-    fs.mkdirSync(detailsDir, {recursive: true});
+// 检查并更新全量从者数据
+async function checkAndUpdateNiceServantData() {
+    const filePath = path.join(__dirname, config.paths.dataDir, 'nice_servants_full.json');
+
+    if (!fs.existsSync(filePath)) {
+        console.log('全量从者详细数据文件不存在，开始下载...');
+        await downloadNiceServantData(filePath);
+        return;
+    }
+
+    const stats = fs.statSync(filePath);
+    const now = Date.now();
+    const fileTime = stats.mtime.getTime();
+    const diffMinutes = (now - fileTime) / (1000 * 60);
+    const isValidJson = isJsonFileValid(filePath);
+
+    if (diffMinutes > config.dataUpdate.checkInterval || !isValidJson) {
+        if (!isValidJson) {
+            console.log('全量从者详细数据文件JSON格式不正确，开始重新下载...');
+        } else {
+            console.log(`全量从者详细数据文件已超过${config.dataUpdate.checkInterval}分钟未更新 (${diffMinutes.toFixed(1)} 分钟)，开始下载更新...`);
+        }
+        await downloadNiceServantData(filePath);
+    } else {
+        console.log(`全量从者详细数据文件更新时间不足${config.dataUpdate.checkInterval}分钟 (${diffMinutes.toFixed(1)} 分钟)，跳过下载`);
+        await replaceImageLinks(filePath);
+    }
 }
 
-// 下载单个从者数据的函数
-async function downloadServantDetail(servantId) {
-    const url = config.api.baseUrl + config.api.endpoints.servantDetail(servantId);
-    const filePath = path.join(detailsDir, `${servantId}.json`);
-
-    // 检查文件是否已存在
-    if (fs.existsSync(filePath)) {
-        // 检查 JSON 格式是否正确
-        const isValidJson = isJsonFileValid(filePath);
-
-        if (isValidJson) {
-            // console.log(`从者 ${servantId} 的数据已存在且格式正确，跳过下载`); // Cleaned up spammy log
-            // 即使文件已存在也执行图片链接替换
-            await replaceImageLinks(filePath);
-            // 读取替换后的数据
-            const servantData = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-            return {
-                servantData: servantData,
-                isNewDownload: false
-            };
-        } else {
-            console.log(`从者 ${servantId} 的数据文件不完整或格式错误，重新下载`);
-            // 继续执行下载流程
-        }
+// 下载全量从者数据
+async function downloadNiceServantData(filePath) {
+    const url = config.api.baseUrl + config.api.endpoints.niceServant;
+    try {
+        await downloadFile(url, filePath);
+        await replaceImageLinks(filePath);
+    } catch (err) {
+        console.error('下载全量从者数据时出错:', err.message);
     }
+}
+
+// 检查并更新全量活动数据
+async function checkAndUpdateNiceEventData() {
+    const filePath = path.join(__dirname, config.paths.dataDir, 'nice_events_full.json');
+
+    if (!fs.existsSync(filePath)) {
+        console.log('全量活动详细数据文件不存在，开始下载...');
+        await downloadNiceEventData(filePath);
+        return;
+    }
+
+    const stats = fs.statSync(filePath);
+    const now = Date.now();
+    const fileTime = stats.mtime.getTime();
+    const diffMinutes = (now - fileTime) / (1000 * 60);
+    const isValidJson = isJsonFileValid(filePath);
+
+    if (diffMinutes > config.dataUpdate.checkInterval || !isValidJson) {
+        if (!isValidJson) {
+            console.log('全量活动详细数据文件JSON格式不正确，开始重新下载...');
+        } else {
+            console.log(`全量活动详细数据文件已超过${config.dataUpdate.checkInterval}分钟未更新 (${diffMinutes.toFixed(1)} 分钟)，开始下载更新...`);
+        }
+        await downloadNiceEventData(filePath);
+    } else {
+        console.log(`全量活动详细数据文件更新时间不足${config.dataUpdate.checkInterval}分钟 (${diffMinutes.toFixed(1)} 分钟)，跳过下载`);
+        await replaceImageLinks(filePath);
+    }
+}
+
+// 下载全量活动数据
+async function downloadNiceEventData(filePath) {
+    const url = config.api.baseUrl + config.api.endpoints.niceEvent;
+    try {
+        await downloadFile(url, filePath);
+        await replaceImageLinks(filePath);
+    } catch (err) {
+        console.error('下载全量活动数据时出错:', err.message);
+    }
+}
+
+// 从大文件中提取 extraTraits
+function extractExtraTraitsFromFullData() {
+    console.log('正在从全量从者数据中提取额外特性数据 (extra_traits.json)...');
+    const fullDataPath = path.join(__dirname, config.paths.dataDir, 'nice_servants_full.json');
+    const extraTraits = {};
 
     try {
-        const isNewDownload = await downloadFile(url, filePath);
-        // 替换刚下载文件中的图片链接
-        await replaceImageLinks(filePath);
-        // 读取替换后的数据
-        const servantData = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-        // 只有新下载的文件才返回 isNewDownload 标志
-        return {
-            servantData: servantData,
-            isNewDownload: isNewDownload !== undefined ? isNewDownload : true
-        };
-    } catch (err) {
-        console.error(`下载从者 ${servantId} 数据时出错:`, err.message);
-        return null;
-    }
-}
-
-// 替换文件中的图片链接
-function replaceImageLinks(filePath) {
-    return new Promise((resolve, reject) => {
-        // 获取文件名用于日志显示
-        const fileName = path.basename(filePath);
-        // console.log(`正在替换 ${fileName} 中的图片链接...`); // Cleaned up spammy log
-
-        // 读取文件内容
-        fs.readFile(filePath, 'utf8', (err, data) => {
-            if (err) {
-                console.error(`读取 ${fileName} 文件时出错:`, err.message);
-                reject(err);
-                return;
-            }
-
-            // 替换所有 /CN/ 为 /JP/
-            const updatedData = data.replace(/\/CN\//g, '/JP/');
-
-            // 写回文件
-            fs.writeFile(filePath, updatedData, 'utf8', (err) => {
-                if (err) {
-                    console.error(`写入 ${fileName} 文件时出错:`, err.message);
-                    reject(err);
-                } else {
-                    // console.log(`${fileName} 的图片链接替换完成`); // Cleaned up spammy log
-                }
-                resolve();
-            });
-        });
-    });
-}
-
-// 修正下载所有从者详细数据函数，改为并发分块下载
-async function downloadAllServantDetails(servantIds, extraTraits = {}) {
-    const limit = config.dataUpdate.concurrencyLimit || 15;
-    console.log(`开始按块(并发=${limit})下载所有从者详细数据...`);
-
-    for (let i = 0; i < servantIds.length; i += limit) {
-        const chunk = servantIds.slice(i, i + limit);
-        let hasNewDownload = false;
-
-        await Promise.all(chunk.map(async (servantId) => {
-            const result = await downloadServantDetail(servantId);
-            if (result && result.isNewDownload) {
-                hasNewDownload = true;
-            }
-
-            // 提取 traitAdd、ascensionAdd 和 cost 字段
-            if (result && result.servantData) {
-                const {traitAdd, ascensionAdd, cost} = result.servantData;
-
-                // 如果有需要提取的数据
-                if (traitAdd || ascensionAdd || cost) {
-                    extraTraits[servantId] = {};
-
-                    // 处理 cost 字段
-                    if (cost !== undefined) {
-                        extraTraits[servantId].cost = cost;
-                    }
-
-                    // 处理 traitAdd：只保留 eventId 为 0 的项
-                    if (traitAdd && Array.isArray(traitAdd)) {
-                        const filteredTraitAdd = traitAdd.filter(item => item.eventId === 0);
-                        if (filteredTraitAdd.length > 0) {
-                            extraTraits[servantId].traitAdd = filteredTraitAdd;
-                        }
-                    }
-
-                    // 处理 ascensionAdd：只提取 individuality/costume和 individuality/ascension中有数据的部分
-                    if (ascensionAdd && ascensionAdd.individuality) {
-                        const extractedAscensionAdd = {};
-
-                        // 处理 ascension
-                        if (ascensionAdd.individuality.ascension) {
-                            const ascensionData = ascensionAdd.individuality.ascension;
-                            const hasDataAscensions = {};
-
-                            // 检查每个 ascension 阶段是否有数据
-                            for (const [stage, traits] of Object.entries(ascensionData)) {
-                                if (traits && Array.isArray(traits) && traits.length > 0) {
-                                    hasDataAscensions[stage] = traits;
-                                }
-                            }
-
-                            // 只有当有数据的 ascension 时才保存
-                            if (Object.keys(hasDataAscensions).length > 0) {
-                                extractedAscensionAdd.ascension = hasDataAscensions;
-                            }
-                        }
-
-                        // 处理 costume
-                        if (ascensionAdd.individuality.costume) {
-                            const costumeData = ascensionAdd.individuality.costume;
-                            const hasDataCostumes = {};
-
-                            // 检查每个 costume 是否有数据
-                            for (const [costumeId, traits] of Object.entries(costumeData)) {
-                                if (traits && Array.isArray(traits) && traits.length > 0) {
-                                    hasDataCostumes[costumeId] = traits;
-                                }
-                            }
-
-                            // 只有当有数据的 costume 时才保存
-                            if (Object.keys(hasDataCostumes).length > 0) {
-                                extractedAscensionAdd.costume = hasDataCostumes;
-                            }
-                        }
-
-                        // 只有当有数据时才保存 ascensionAdd
-                        if (Object.keys(extractedAscensionAdd).length > 0) {
-                            extraTraits[servantId].ascensionAdd = {
-                                individuality: extractedAscensionAdd
-                            };
-                        }
-                    }
-
-                    // 如果该从者没有任何数据，删除这个 key
-                    if (Object.keys(extraTraits[servantId]).length === 0) {
-                        delete extraTraits[servantId];
-                    } else {
-                        // console.log(`已从者 ${servantId} 提取额外特性数据`); // Cleaned up spammy log
-                    }
-                }
-            }
-        }));
-
-        // 只有当前分块有新下载的文件才添加延迟
-        if (hasNewDownload && i + limit < servantIds.length) {
-            await new Promise(resolve => setTimeout(resolve, config.dataUpdate.detailRequestDelay)); // 详情数据请求延迟
+        if (!fs.existsSync(fullDataPath)) {
+            console.error('Nice全量从者数据文件不存在，无法提取特性');
+            return extraTraits;
         }
-    }
 
-    console.log('所有从者详细数据处理完成！');
+        const fullServants = JSON.parse(fs.readFileSync(fullDataPath, 'utf8'));
+        
+        for (const servant of fullServants) {
+            const servantId = servant.id.toString();
+            const { traitAdd, ascensionAdd, cost } = servant;
+
+            if (traitAdd || ascensionAdd || cost !== undefined) {
+                extraTraits[servantId] = {};
+
+                if (cost !== undefined) {
+                    extraTraits[servantId].cost = cost;
+                }
+
+                if (traitAdd && Array.isArray(traitAdd)) {
+                    const filteredTraitAdd = traitAdd.filter(item => item.eventId === 0);
+                    if (filteredTraitAdd.length > 0) {
+                        extraTraits[servantId].traitAdd = filteredTraitAdd;
+                    }
+                }
+
+                if (ascensionAdd && ascensionAdd.individuality) {
+                    const extractedAscensionAdd = {};
+
+                    if (ascensionAdd.individuality.ascension) {
+                        const ascensionData = ascensionAdd.individuality.ascension;
+                        const hasDataAscensions = {};
+                        for (const [stage, traits] of Object.entries(ascensionData)) {
+                            if (traits && Array.isArray(traits) && traits.length > 0) {
+                                hasDataAscensions[stage] = traits;
+                            }
+                        }
+                        if (Object.keys(hasDataAscensions).length > 0) {
+                            extractedAscensionAdd.ascension = hasDataAscensions;
+                        }
+                    }
+
+                    if (ascensionAdd.individuality.costume) {
+                        const costumeData = ascensionAdd.individuality.costume;
+                        const hasDataCostumes = {};
+                        for (const [costumeId, traits] of Object.entries(costumeData)) {
+                            if (traits && Array.isArray(traits) && traits.length > 0) {
+                                hasDataCostumes[costumeId] = traits;
+                            }
+                        }
+                        if (Object.keys(hasDataCostumes).length > 0) {
+                            extractedAscensionAdd.costume = hasDataCostumes;
+                        }
+                    }
+
+                    if (Object.keys(extractedAscensionAdd).length > 0) {
+                        extraTraits[servantId].ascensionAdd = {
+                            individuality: extractedAscensionAdd
+                        };
+                    }
+                }
+
+                if (Object.keys(extraTraits[servantId]).length === 0) {
+                    delete extraTraits[servantId];
+                }
+            }
+        }
+    } catch (err) {
+        console.error('从全量数据提取特性失败:', err.message);
+    }
+    return extraTraits;
 }
 
 // 更新 extra_traits.json 文件
 async function updateExtraTraitsFile(extraTraits) {
     try {
         const extraTraitsPath = path.join(__dirname, config.paths.dataDir, 'extra_traits.json');
-
-        // 直接写入新数据（覆盖模式）
         fs.writeFileSync(extraTraitsPath, JSON.stringify(extraTraits, null, 2), 'utf8');
         console.log(`extra_traits.json 文件已更新，共 ${Object.keys(extraTraits).length} 个从者的额外特性数据（覆盖模式）`);
     } catch (err) {
@@ -321,10 +363,22 @@ async function downloadImage(url, filepath) {
 // 下载所有从者头像和窄幅立绘
 async function downloadAllServantImages(servants) {
     try {
-        // 创建图片目录
         const imageDir = await createImageDir();
-
         console.log(`开始下载 ${servants.length} 个从者头像和窄幅立绘...`);
+
+        // 在本地读取全量从者映射，以便获取窄幅立绘
+        const fullDataPath = path.join(__dirname, config.paths.dataDir, 'nice_servants_full.json');
+        const fullServantMap = new Map();
+        if (fs.existsSync(fullDataPath)) {
+            try {
+                const fullServants = JSON.parse(fs.readFileSync(fullDataPath, 'utf8'));
+                for (const fsItem of fullServants) {
+                    fullServantMap.set(fsItem.id.toString(), fsItem);
+                }
+            } catch (err) {
+                console.error('读取全量从者映射失败，窄幅立绘可能无法完全下载:', err.message);
+            }
+        }
 
         let successCount = 0;
         let failCount = 0;
@@ -334,7 +388,6 @@ async function downloadAllServantImages(servants) {
         const limit = config.dataUpdate.concurrencyLimit || 15;
         console.log(`图片并发限制数: ${limit}`);
 
-        // 分块处理并发
         for (let i = 0; i < servants.length; i += limit) {
             const chunk = servants.slice(i, i + limit);
             
@@ -344,52 +397,34 @@ async function downloadAllServantImages(servants) {
                     const filename = `f_${servant.id}.png`;
                     const filepath = path.join(imageDir, filename);
 
-                    // 检查文件是否已存在
                     try {
                         await fsp.access(filepath);
-                        // console.log(`跳过 ${servant.name} 头像 (已存在)`); // Cleaned up spammy log
                         successCount++;
                     } catch {
-                        // 文件不存在，继续下载
                         await downloadImage(servant.face, filepath);
-                        // console.log(`已下载 ${servant.name} 头像`); // Cleaned up spammy log
                         successCount++;
                     }
 
-                    // 下载窄幅立绘（第 1 阶段）- 从从者详细数据中获取 URL
+                    // 下载窄幅立绘（第 1 阶段）
                     const narrowFigureFilename = `nf_${servant.id}.png`;
                     const narrowFigureFilepath = path.join(imageDir, narrowFigureFilename);
 
-                    // 检查窄幅立绘是否已存在
                     try {
                         await fsp.access(narrowFigureFilepath);
-                        // console.log(`跳过 ${servant.name} 窄幅立绘 (已存在)`); // Cleaned up spammy log
                         narrowFigureSuccessCount++;
                     } catch {
-                        // 文件不存在，需要从从者详细数据中读取 URL
-                        const servantDetailPath = path.join(detailsDir, `${servant.id}.json`);
+                        const servantDetail = fullServantMap.get(servant.id.toString());
+                        const narrowFigureUrl = servantDetail?.extraAssets?.narrowFigure?.ascension?.["1"];
 
-                        if (fs.existsSync(servantDetailPath)) {
-                            const servantDetail = JSON.parse(fs.readFileSync(servantDetailPath, 'utf8'));
-
-                            // 从 extraAssets.narrowFigure.ascension["1"] 获取第 1 阶段窄幅立绘 URL
-                            const narrowFigureUrl = servantDetail.extraAssets?.narrowFigure?.ascension?.["1"];
-
-                            if (narrowFigureUrl) {
-                                try {
-                                    await downloadImage(narrowFigureUrl, narrowFigureFilepath);
-                                    // console.log(`已下载 ${servant.name} 窄幅立绘`); // Cleaned up spammy log
-                                    narrowFigureSuccessCount++;
-                                } catch (narrowFigErr) {
-                                    console.warn(`下载 ${servant.name} 窄幅立绘失败：${narrowFigErr.message}`);
-                                    narrowFigureFailCount++;
-                                }
-                            } else {
-                                // console.warn(`${servant.name} 没有第 1 阶段窄幅立绘数据，跳过下载`); // Cleaned up spammy log
+                        if (narrowFigureUrl) {
+                            try {
+                                await downloadImage(narrowFigureUrl, narrowFigureFilepath);
+                                narrowFigureSuccessCount++;
+                            } catch (narrowFigErr) {
+                                console.warn(`下载 ${servant.name} 窄幅立绘失败：${narrowFigErr.message}`);
                                 narrowFigureFailCount++;
                             }
                         } else {
-                            console.warn(`${servant.name} 的详细数据文件不存在，无法获取窄幅立绘 URL`);
                             narrowFigureFailCount++;
                         }
                     }
@@ -400,7 +435,6 @@ async function downloadAllServantImages(servants) {
                 }
             }));
             
-            // 每次拉完一个包含新请求的块也稍微休息一下以防频繁连接
             if (i + limit < servants.length) {
                 await new Promise(resolve => setTimeout(resolve, config.dataUpdate.requestDelay));
             }
@@ -416,36 +450,55 @@ async function downloadAllServantImages(servants) {
 
 // 主函数：执行完整的下载流程
 async function downloadAllData(onComplete, onBasicDataComplete) {
-    console.log('正在下载最新数据...');
+    console.log('正在下载最新全量数据...');
     try {
         await checkAndUpdateBasicServantData();
+        await checkAndUpdateBasicEventData();
+        await checkAndUpdateNiceServantData();
+        await checkAndUpdateNiceEventData();
 
         const servantData = loadBasicServantData();
-        const servantIds = servantData.map(servant => servant.id);
-        console.log(`找到 ${servantIds.length} 个从者，开始处理详细数据...`);
-
+        
         // 基础数据下载完成
         if (onBasicDataComplete) onBasicDataComplete();
 
-        // 在基础数据完成后，从配置的目录中查找并复制最新的 toplogin.json 文件
+        // 复制最新的 toplogin.json 文件
         await copyLatestToploginData();
 
-        // 创建 extraTraits 对象用于累积额外特性数据
-        const extraTraits = {};
-
-        console.log('开始下载所有从者详细数据...');
-        // 下载所有从者详细数据，extraTraits 作为参数传入
-        await downloadAllServantDetails(servantIds, extraTraits);
+        // 直接从全量 Nice 从者数据中提取特性
+        const extraTraits = extractExtraTraitsFromFullData();
 
         // 更新 extra_traits.json 文件
         await updateExtraTraitsFile(extraTraits);
 
-        // 生成合并后的基础+特性数据，以便 API 快速读取
+        // 生成合并后的基础+特性数据
         await generateConsolidatedData(servantData, extraTraits);
 
-        // 然后下载所有从者头像
+        // 下载所有从者头像和窄幅立绘
         await downloadAllServantImages(servantData);
-        console.log('所有下载任务完成！');
+
+        // 异步清理旧零碎数据目录 (如果有的话)
+        const oldDetailsDir = path.join(__dirname, config.paths.servantDetailsDir);
+        const oldEventDetailsDir = path.join(__dirname, '../data/event_details');
+        
+        const cleanupDir = async (dirPath) => {
+            try {
+                if (fs.existsSync(dirPath)) {
+                    console.log(`清理旧数据目录: ${dirPath}...`);
+                    const files = await fsp.readdir(dirPath);
+                    await Promise.all(files.map(file => fsp.unlink(path.join(dirPath, file))));
+                    await fsp.rmdir(dirPath);
+                    console.log(`✅ 旧数据目录清理完成: ${dirPath}`);
+                }
+            } catch (err) {
+                console.warn(`清理旧目录 ${dirPath} 失败:`, err.message);
+            }
+        };
+
+        await cleanupDir(oldDetailsDir);
+        await cleanupDir(oldEventDetailsDir);
+
+        console.log('所有下载及整合任务完成！');
         if (onComplete) onComplete();
     } catch (err) {
         console.error('下载数据时出错:', err.message);
@@ -457,12 +510,25 @@ async function downloadAllData(onComplete, onBasicDataComplete) {
 async function generateConsolidatedData(basicServants, extraTraits) {
     try {
         console.log('正在生成预合并的从者数据 (consolidated_servants.json)...');
+        
+        // 在本地读取全量从者映射，以便获取 bondGrowth
+        const fullDataPath = path.join(__dirname, config.paths.dataDir, 'nice_servants_full.json');
+        const fullServantMap = new Map();
+        if (fs.existsSync(fullDataPath)) {
+            try {
+                const fullServants = JSON.parse(fs.readFileSync(fullDataPath, 'utf8'));
+                for (const fsItem of fullServants) {
+                    fullServantMap.set(fsItem.id.toString(), fsItem);
+                }
+            } catch (err) {
+                console.error('合并数据时读取全量从者映射失败:', err.message);
+            }
+        }
+
         const consolidatedData = [];
 
         for (const servant of basicServants) {
             const servantId = servant.id.toString();
-            
-            // 创建一个新的从者对象，避免修改原始的 basicServants 数组
             const mergedServant = { ...servant };
             
             // 1. 合并额外特性 (extraTraits)
@@ -470,19 +536,9 @@ async function generateConsolidatedData(basicServants, extraTraits) {
                 Object.assign(mergedServant, extraTraits[servantId]);
             }
 
-            // 2. 读取并合并 bondGrowth (来自详细数据)
-            const detailPath = path.join(detailsDir, `${servantId}.json`);
-            try {
-                if (fs.existsSync(detailPath)) {
-                    const detailData = JSON.parse(await fsp.readFile(detailPath, 'utf8'));
-                    mergedServant.bondGrowth = detailData.bondGrowth || [];
-                } else {
-                    mergedServant.bondGrowth = [];
-                }
-            } catch (err) {
-                console.warn(`读取从者 ${servantId} 详细数据(获取bondGrowth)失败:`, err.message);
-                mergedServant.bondGrowth = [];
-            }
+            // 2. 读取并合并 bondGrowth (来自全量从者数据)
+            const detailData = fullServantMap.get(servantId);
+            mergedServant.bondGrowth = detailData?.bondGrowth || [];
             
             consolidatedData.push(mergedServant);
         }
