@@ -9,13 +9,18 @@ dist/
 build/  
 .DS_Store  
 .lingma/
+/.qoder/
 /data/*.json
 /data/servant_details/
 /public/images/servants/*
+*.iml
 
 # Logs
 logs
 *.log
+*.download
+*.replace
+*.tmp
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
