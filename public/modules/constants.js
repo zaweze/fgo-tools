@@ -4,6 +4,16 @@
 export const TEAM_SIZE = 6;
 export const OWN_SERVANT_COUNT = 5;
 
+// 从者初始牵绊等级上限（即尚未做任何等级突破时可开放到的最高牵绊等级）
+export const DEFAULT_BOND_INITIAL_CAP = 10;
+
+// 个别从者的初始牵绊上限特例：游戏账号数据中的 friendshipExceedCount 记录的是「上限开放次数」，
+// 对绝大多数从者而言是从 10 级起算，而玛修·基列莱特的上限由剧情从 5 级逐次开放，
+// 因此她的开放等级上限须按 5 + exceedCount 计算，否则标记到 10 级会被误判为可继续升到 11 级。
+export const BOND_INITIAL_CAP_OVERRIDES = {
+    '800100': 5
+};
+
 // 牵绊礼装特性映射表
 export const BOND_CE_TRAIT_MAP = {
     'FSNServant': {name: 'Fate/stay night 从者', bonusRate: 0.1, cost: 9},
@@ -13,7 +23,8 @@ export const BOND_CE_TRAIT_MAP = {
     'casterClass': {name: '术阶', bonusRate: 0.2, cost: 12},
     'riderClass': {name: '骑阶', bonusRate: 0.2, cost: 12},
     'hasCostume': {name: '持有灵衣', bonusRate: 0.2, cost: 12},
-    'lawfulAndFemale': {name: '秩序且女性', bonusRate: 0.2, cost: 12}
+    'lawfulAndFemale': {name: '秩序且女性', bonusRate: 0.2, cost: 12},
+    'starOrEvil': {name: '星或恶', bonusRate: 0.2, cost: 12}
 };
 
 // 通用加成礼装配置

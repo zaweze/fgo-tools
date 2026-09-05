@@ -1,4 +1,42 @@
-import { traitNameMap } from './constants.js';
+import { traitNameMap, DEFAULT_BOND_INITIAL_CAP, BOND_INITIAL_CAP_OVERRIDES } from './constants.js';
+
+// ==================== 牵绊等级上限计算 ====================
+
+/**
+ * 获取从者当前已开放的牵绊等级上限
+ * 常规从者初始上限为 10 级，每「突破」一次上限 +1；初始上限低于 10 级的从者（如玛修）
+ * 其突破次数从各自的初始上限起算（见 BOND_INITIAL_CAP_OVERRIDES）
+ * @param {Object} servant - 从者数据
+ * @returns {number} 已开放的牵绊等级上限
+ */
+export function getBondOpenCap(servant) {
+    if (!servant) return 0;
+
+    const exceedCount = Number(servant.friendshipExceedCount) || 0;
+    const initialCap = BOND_INITIAL_CAP_OVERRIDES[String(servant.id)] ?? DEFAULT_BOND_INITIAL_CAP;
+    const cap = initialCap + exceedCount;
+
+    // 不超过数据中存在的最高牵绊等级（无 bondGrowth 数据时不做裁剪）
+    const bondGrowth = servant.bondGrowth || [];
+    return bondGrowth.length > 0 ? Math.min(cap, bondGrowth.length) : cap;
+}
+
+/**
+ * 判断从者是否处于「待开放」状态：已达当前开放上限，但更高的牵绊等级尚未开放
+ * @param {Object} servant - 从者数据
+ * @returns {boolean}
+ */
+export function isBondPendingOpen(servant) {
+    if (!servant) return false;
+
+    const friendshipRank = Number(servant.friendshipRank) || 0;
+    const bondGrowth = servant.bondGrowth || [];
+
+    // 已达到绝对满级时属于 MAX，而不是待开放
+    if (bondGrowth.length > 0 && friendshipRank >= bondGrowth.length) return false;
+
+    return friendshipRank >= getBondOpenCap(servant);
+}
 
 // ==================== 从者特性解析与显示工具 ====================
 
@@ -48,10 +86,10 @@ export function getAllServantTraits(servant) {
                     const traitName = typeof trait === 'string' ? trait : (trait && trait.name);
                     if (traitName) {
                         allTraits.push(traitName);
-                        // 需要从 servant.costume 中查找对应的灵衣名称
-                        const costumeName = servant.costume && servant.costume[costumeId]
-                            ? servant.costume[costumeId].shortName || `灵衣${costumeId}`
-                            : `灵衣${costumeId}`;
+                        // 灵衣名取自 servant.costume[costumeId].shortName，部分从者（如 Ｕ－奥尔加玛丽）该字段为空，
+                        // 此时只能给个空标识让展示层降级描述，不能回退成 costume id（那串数字对用户毫无意义）
+                        const costume = servant.costume && servant.costume[costumeId];
+                        const costumeName = costume && costume.shortName ? costume.shortName.trim() : '';
                         // 只有当该特性在 base 和 traitAdd 中都没有时，才标记为 costume 特性
                         const sources = traitSources.get(traitName) || [];
                         const hasBaseOrTraitAdd = sources.includes('base') || sources.includes('traitAdd');
@@ -114,7 +152,10 @@ export function getTraitDisplayName(traitName, traitSource, useChinese = true) {
     // 如果是 costume 特性
     if (typeof traitSource === 'object' && traitSource.type === 'costume') {
         const chineseName = useChinese ? (traitNameMap[traitName] || traitName) : traitName;
-        return `${chineseName} [仅在灵衣${traitSource.name}下具有]`;
+        // 数据里没有灵衣名时不要漏出内部 id，改用不带编号的描述
+        return traitSource.name
+            ? `${chineseName} [仅在灵衣${traitSource.name}下具有]`
+            : `${chineseName} [仅在未命名灵衣形态下具有]`;
     }
 
     // 如果是 ascension 特性
@@ -187,6 +228,10 @@ export function getTraitTooltipHTML(servant, filters) {
         if (filters.bondCe.has('lawfulAndFemale')) {
             selectedTraits.add('alignmentLawful');
             selectedTraits.add('genderFemale');
+        }
+        if (filters.bondCe.has('starOrEvil')) {
+            selectedTraits.add('attributeStar');
+            selectedTraits.add('alignmentEvil');
         }
         // 术阶和骑阶是职阶筛选，不直接关联特性，所以不需要添加
     }
@@ -273,13 +318,10 @@ export function getSortValue(servant, column) {
                 const friendship = servant.friendship || 0;
                 const currentRank = servant.friendshipRank || 0;
                 const bondGrowth = servant.bondGrowth || [];
-                const friendshipExceedCount = servant.friendshipExceedCount || 0;
 
                 if (bondGrowth.length > 0 && currentRank < bondGrowth.length) {
                     // 检查是否存在未开放的等级
-                    const rankDiff = currentRank - friendshipExceedCount;
-
-                    if (rankDiff < 10) {
+                    if (!isBondPendingOpen(servant)) {
                         // 下一等级需要的总牵绊值
                         const nextLevelTotal = bondGrowth[currentRank] || 0;
 
@@ -465,6 +507,7 @@ export function filterServantsByCriteria(servants, filters) {
             const hasCasterClass = filters.bondCe.has('casterClass');
             const hasRiderClass = filters.bondCe.has('riderClass');
             const hasLawfulAndFemale = filters.bondCe.has('lawfulAndFemale');
+            const hasStarOrEvil = filters.bondCe.has('starOrEvil');
             const hasFSNServant = filters.bondCe.has('FSNServant');
 
             if (hasCostume) {
@@ -523,6 +566,15 @@ export function filterServantsByCriteria(servants, filters) {
                 }
             }
 
+            if (hasStarOrEvil) {
+                // 检查从者是否具有星属性或恶阵营（任一满足即可）
+                const hasStar = allServantTraits.includes('attributeStar');
+                const hasEvil = allServantTraits.includes('alignmentEvil');
+                if (!hasStar && !hasEvil) {
+                    return false;
+                }
+            }
+
             if (hasFSNServant) {
                 // 检查从者是否为 Fate/stay night 从者
                 const hasTrait = allServantTraits.includes('FSNServant');
@@ -563,14 +615,12 @@ export function filterServantsByCriteria(servants, filters) {
             if (isOwned) {
                 // 已拥有从者，检查是否可以升级
                 const friendshipRank = servant.friendshipRank || 0;
-                const friendshipExceedCount = servant.friendshipExceedCount || 0;
                 const bondGrowth = servant.bondGrowth || [];
-                const rankDiff = friendshipRank - friendshipExceedCount;
 
                 // 可升级条件：
                 // 1. 牵绊等级未达到最高等级
-                // 2. 不是待开放状态（rankDiff < 10）
-                if (bondGrowth.length > 0 && friendshipRank < bondGrowth.length && rankDiff < 10) {
+                // 2. 不是待开放状态
+                if (bondGrowth.length > 0 && friendshipRank < bondGrowth.length && !isBondPendingOpen(servant)) {
                     canUpgrade = true;
                 }
             }

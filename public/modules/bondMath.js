@@ -1,5 +1,5 @@
 import { BOND_CE_TRAIT_MAP, UNIVERSAL_BOND_CES, TEAM_SIZE } from './constants.js';
-import { filterServantsByCriteria } from './utils.js';
+import { filterServantsByCriteria, isBondPendingOpen } from './utils.js';
 
 /**
  * 获取牵绊礼装的加成率
@@ -51,12 +51,10 @@ export function isServantUpgradable(servant) {
     }
 
     const friendshipRank = servant.friendshipRank || 0;
-    const friendshipExceedCount = servant.friendshipExceedCount || 0;
     const bondGrowth = servant.bondGrowth || [];
-    const rankDiff = friendshipRank - friendshipExceedCount;
 
     // 可升级条件：1. 牵绊等级未达到最高等级；2. 不是待开放状态
-    if (bondGrowth.length > 0 && friendshipRank < bondGrowth.length && rankDiff < 10) {
+    if (bondGrowth.length > 0 && friendshipRank < bondGrowth.length && !isBondPendingOpen(servant)) {
         return true;
     }
 

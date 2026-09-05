@@ -192,6 +192,7 @@ function getServantExtraBonus(servant, traitCEs) {
         else if (trait === 'riderClass' && className === 'rider') isMatch = true;
         else if (trait === 'lawfulAndGood' && traits.includes('alignmentLawful') && traits.includes('alignmentGood')) isMatch = true;
         else if (trait === 'lawfulAndFemale' && traits.includes('alignmentLawful') && traits.includes('genderFemale')) isMatch = true;
+        else if (trait === 'starOrEvil' && (traits.includes('attributeStar') || traits.includes('alignmentEvil'))) isMatch = true;
         else if (traits.includes(trait)) isMatch = true;
 
         if (isMatch) totalExtra += (BOND_CE_TRAIT_MAP[trait]?.bonusRate || 0.2);

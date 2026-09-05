@@ -1,5 +1,5 @@
 import { BOND_CE_TRAIT_MAP, traitNameMap } from './modules/constants.js';
-import { filterServantsByCriteria, servantComparator, getAllServantTraits, getTraitDisplayName, getTraitTooltipHTML, getValidCostumes } from './modules/utils.js';
+import { filterServantsByCriteria, servantComparator, getAllServantTraits, getTraitDisplayName, getTraitTooltipHTML, getValidCostumes, getBondOpenCap, isBondPendingOpen } from './modules/utils.js';
 import { cacheBondCETraits } from './modules/bondMath.js';
 
 // 全局变量
@@ -1294,10 +1294,9 @@ function showPage(page) {
             costumeList = '-';
         }
 
-        // 获取从者的牵绊值、牵绊等级、牵绊等级开放次数和升级至下一级所需牵绊
+        // 获取从者的牵绊值、牵绊等级和升级至下一级所需牵绊
         const friendship = servant.friendship || 0;
         const friendshipRank = servant.friendshipRank || 0;
-        const friendshipExceedCount = servant.friendshipExceedCount || 0;
         const status = servant.status || '0'; // 获取从者状态
 
         // 检查从者是否已拥有（status为2表示拥有）
@@ -1313,17 +1312,14 @@ function showPage(page) {
         // 初始化diamonds变量
         let diamonds = '';
 
-        // 检查是否存在未开放的等级
-        const rankDiff = friendshipRank - friendshipExceedCount;
+        // 当前已开放的牵绊等级上限，以及是否处于“待开放”状态
+        const bondOpenCap = getBondOpenCap(servant);
+        const isPendingOpen = isBondPendingOpen(servant);
 
         if (isOwned) {
             // 从者已拥有，显示正常的牵绊信息
 
-            // 检查是否存在未开放的等级
-            const rankDiff = friendshipRank - friendshipExceedCount;
-
-            // 只有当尚未达到绝对满级（15级）时，才能触发“待开放”锁等级状态
-            if (rankDiff >= 10 && (bondGrowth.length === 0 || friendshipRank < bondGrowth.length)) {
+            if (isPendingOpen) {
                 // 牵绊等级已达到但未开放下一级成长，显示为 "当前等级/当前等级" 格式
                 const denominator = friendshipRank; // 斜线后的数字
                 diamonds = '';
@@ -1399,11 +1395,11 @@ function showPage(page) {
                     denominator = bondGrowth.length;
                     rankText = `<span class="current-rank">${friendshipRank}</span>/${denominator} <span class="max-indicator">MAX</span>`;
                 } else if (bondGrowth.length > 0 && friendshipRank < bondGrowth.length) {
-                    // 根据当前等级决定显示格式：10级以下显示"当前/10"，10级以上显示"当前/下一级"
+                    // 根据当前等级决定显示格式：10级以下显示"当前/10"，10级以上显示"当前/下一级"，且不超出已开放上限
                     if (friendshipRank < 10) {
-                        denominator = 10;
+                        denominator = Math.min(bondOpenCap, 10);
                     } else {
-                        denominator = friendshipRank + 1;
+                        denominator = Math.min(bondOpenCap, friendshipRank + 1);
                     }
                     rankText = `<span class="current-rank">${friendshipRank}</span>/${denominator}`;
                 } else {
@@ -1415,7 +1411,7 @@ function showPage(page) {
                 // 计算进度百分比
                 let progressPercent = 0;
                 let isOneAwayFromNext = false;
-                if (bondGrowth.length > 0 && friendshipRank < bondGrowth.length && rankDiff < 10) {
+                if (bondGrowth.length > 0 && friendshipRank < bondGrowth.length && !isPendingOpen) {
                     // 下一等级需要的总牵绊值
                     const nextLevelTotal = bondGrowth[friendshipRank] || 0;
 
@@ -1566,21 +1562,21 @@ function showPage(page) {
                 let denominator;
                 if (bondGrowth.length > 0 && friendshipRank >= bondGrowth.length) {
                     denominator = bondGrowth.length;
-                } else if (rankDiff >= 10) {
+                } else if (isPendingOpen) {
                     denominator = friendshipRank;
                 } else if (bondGrowth.length > 0 && friendshipRank < 10) {
-                    denominator = 10;
+                    denominator = Math.min(bondOpenCap, 10);
                 } else if (bondGrowth.length > 0) {
-                    denominator = friendshipRank + 1;
+                    denominator = Math.min(bondOpenCap, friendshipRank + 1);
                 } else {
                     denominator = friendshipRank;
                 }
                 return `<span class="current-rank">${friendshipRank}</span>/${denominator}`;
-            })()}<br>${((bondGrowth.length > 0 && friendshipRank >= bondGrowth.length) ? '<span class="max-indicator">MAX</span>' : (rankDiff >= 10 ? '<span class="pending-indicator">待开放</span>' : ''))}${servant.isMarkedUpgrade ? '<br><span class="marked-badge">已标记</span>' : ''}` : '-'}</td>
+            })()}<br>${((bondGrowth.length > 0 && friendshipRank >= bondGrowth.length) ? '<span class="max-indicator">MAX</span>' : (isPendingOpen ? '<span class="pending-indicator">待开放</span>' : ''))}${servant.isMarkedUpgrade ? '<br><span class="marked-badge">已标记</span>' : ''}` : '-'}</td>
                     <td>${isOwned ? diamonds : '-'}</td>
                     <td style="white-space: nowrap;">${isOwned ? (servant.isMarkedUpgrade ? `<span style="color: #fa8c16; font-weight: bold;">已标记</span> <button class="cancel-mark-btn" data-svt-id="${servant.id}">撤销</button>` : `${nextFriendship}${(() => {
-                if (bondGrowth.length > 0 && friendshipRank < bondGrowth.length && rankDiff < 10) {
-                    const targetRank = friendshipRank < 10 ? 10 : friendshipRank + 1;
+                if (bondGrowth.length > 0 && friendshipRank < bondGrowth.length && !isPendingOpen) {
+                    const targetRank = Math.min(bondOpenCap, friendshipRank < 10 ? 10 : friendshipRank + 1);
                     const targetExp = bondGrowth[targetRank - 1] || 0;
                     return ` <button class="mark-upgrade-btn" data-svt-id="${servant.id}" data-next-rank="${targetRank}" data-next-exp="${targetExp}">标记升满</button>`;
                 }

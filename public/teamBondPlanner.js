@@ -3,6 +3,7 @@
 
 import { TEAM_SIZE, OWN_SERVANT_COUNT, UNIVERSAL_BOND_CES, BOND_CE_TRAIT_MAP } from './modules/constants.js';
 import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, cacheBondCETraits, clearBondCEFilterCache, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, servantCostGroupCache, clearServantCostGroupCache, buildServantCostGroupCache } from './modules/bondMath.js';
+import { getBondOpenCap, isBondPendingOpen } from './modules/utils.js';
 // 移除对 './app.js' 的直接导入以防止模块被浏览器二次实例化导致两套隔离状态副本的 Bug
 // 使用 Proxy 动态代理到共享的全局 window.allServants
 const allServants = new Proxy([], {
@@ -26,6 +27,31 @@ window.currentTeamMode = currentTeamMode;
 // 状态管理：当前冠位戴冠战选中的职阶，初始状态默认选择第一个 ('saber')
 let currentGrandClass = 'saber';
 window.currentGrandClass = currentGrandClass;
+
+// 戴冠战职阶分组映射：ExtraⅠ / ExtraⅡ 包含多个职阶
+const GRAND_CLASS_GROUPS = {
+    extra1: ['ruler', 'avenger', 'moonCancer', 'shielder'],
+    extra2: ['alterEgo', 'foreigner', 'pretender', 'beast']
+};
+
+// 职阶显示名称映射
+const GRAND_CLASS_NAMES = {
+    saber: 'Saber', archer: 'Archer', lancer: 'Lancer', rider: 'Rider',
+    caster: 'Caster', assassin: 'Assassin', berserker: 'Berserker',
+    extra1: 'ExtraⅠ', extra2: 'ExtraⅡ'
+};
+
+/**
+ * 判断从者职阶是否匹配当前戴冠战所选职阶（支持 ExtraⅠ/ExtraⅡ 多职阶分组）
+ * 特殊规则：'beast' 采用包含匹配，职阶名中含有 beast 均算匹配
+ */
+function matchGrandClass(className) {
+    const group = GRAND_CLASS_GROUPS[currentGrandClass];
+    if (group) {
+        return group.some(g => g === 'beast' ? className.toLowerCase().includes('beast') : className === g);
+    }
+    return className === currentGrandClass;
+}
 
 console.log('Team Bond Planner loaded');
 
@@ -131,9 +157,8 @@ function updateTeamDisplay(team) {
                 let plannerMarkBtn = slotServant.querySelector('.planner-mark-btn');
                 const bondGrowth = teamMember.servant.bondGrowth || [];
                 const friendshipRank = teamMember.servant.friendshipRank || 0;
-                const friendshipExceedCount = teamMember.servant.friendshipExceedCount || 0;
-                const rankDiff = friendshipRank - friendshipExceedCount;
-                const isUpgradable = !teamMember.isSupport && bondGrowth.length > 0 && friendshipRank < bondGrowth.length && rankDiff < 10;
+                const bondOpenCap = getBondOpenCap(teamMember.servant);
+                const isUpgradable = !teamMember.isSupport && bondGrowth.length > 0 && friendshipRank < bondGrowth.length && !isBondPendingOpen(teamMember.servant);
 
                 if (isUpgradable || teamMember.servant.isMarkedUpgrade) {
                     if (!plannerMarkBtn) {
@@ -152,7 +177,7 @@ function updateTeamDisplay(team) {
                         plannerMarkBtn.textContent = '标记升满';
                         plannerMarkBtn.className = 'planner-mark-btn mark-full';
                         plannerMarkBtn.dataset.action = 'mark';
-                        const targetRank = friendshipRank < 10 ? 10 : friendshipRank + 1;
+                        const targetRank = Math.min(bondOpenCap, friendshipRank < 10 ? 10 : friendshipRank + 1);
                         const targetExp = bondGrowth[targetRank - 1] || 0;
                         plannerMarkBtn.dataset.nextRank = targetRank;
                         plannerMarkBtn.dataset.nextExp = targetExp;
@@ -462,12 +487,11 @@ function generateOptimizedRandomTeam() {
     if (currentMode === 'grand') {
         // 戴冠战逻辑
         // 1. 过滤并随机选择 1 个所选职阶的己方冠位从者
-        const allGrandCandidates = allServants.filter(s => s.className === currentGrandClass && (s.isGrandSvt === true || s.isGrandSvt === 'true' || s.isGrandSvt === 1 || s.isGrandSvt === '1'));
+        const allGrandCandidates = allServants.filter(s => matchGrandClass(s.className) && (s.isGrandSvt === true || s.isGrandSvt === 'true' || s.isGrandSvt === 1 || s.isGrandSvt === '1'));
         const filteredGrandCandidates = filterServantsByUserOptions(allGrandCandidates, userOptions);
         
         if (filteredGrandCandidates.length === 0) {
-            const classNames = { saber: 'Saber', archer: 'Archer', lancer: 'Lancer', rider: 'Rider', caster: 'Caster', assassin: 'Assassin', berserker: 'Berserker' };
-            const chName = classNames[currentGrandClass] || currentGrandClass;
+            const chName = GRAND_CLASS_NAMES[currentGrandClass] || currentGrandClass;
             alert(`⚠️ 未找到已拥有或符合筛选条件的 [${chName}] 职阶的己方冠位从者！\n根据戴冠战规则，队伍中必须包含且只能有1个所选职阶的己方冠位从者。请调整筛选条件或使用其他职阶。`);
             return null;
         }
@@ -476,7 +500,7 @@ function generateOptimizedRandomTeam() {
         const ownGrandSvt = filteredGrandCandidates[Math.floor(Math.random() * filteredGrandCandidates.length)];
 
         // 2. 筛选剩余普通从者（不包含已选的冠位从者且必须是选定职阶）
-        const allNormalClassCandidates = allServants.filter(s => s.className === currentGrandClass);
+        const allNormalClassCandidates = allServants.filter(s => matchGrandClass(s.className));
         const filteredNormalServants = filterServantsByUserOptions(allNormalClassCandidates, userOptions).filter(s => s.id !== ownGrandSvt.id);
         const isSupportInFrontRow = Math.random() < 0.5;
         const supportIndex = isSupportInFrontRow ? 2 : 3;
@@ -544,7 +568,7 @@ function generateOptimizedRandomTeam() {
 
         // 默认助战也是冠位 (且带有额外礼装)
         team[supportIndex] = { 
-            servant: { id: 'support', name: '助战从者', cost: 0, className: currentGrandClass, isGrandSvt: true }, 
+            servant: { id: 'support', name: '助战从者', cost: 0, className: ownGrandSvt.className, isGrandSvt: true }, 
             ce: supportCE, 
             extraCE: supportExtraCE,
             isSupport: true 
@@ -830,12 +854,11 @@ function calculateOptimalBond() {
     let grandServants = [];
     if (currentTeamMode === 'grand') {
         // 戴冠战模式下，己方出战的所有从者都必须是该职阶！
-        filteredServants = filteredServants.filter(s => s.className === currentGrandClass);
+        filteredServants = filteredServants.filter(s => matchGrandClass(s.className));
         
         grandServants = filteredServants.filter(s => s.isGrandSvt === true || s.isGrandSvt === 'true' || s.isGrandSvt === 1 || s.isGrandSvt === '1');
         if (grandServants.length === 0) {
-            const classNames = { saber: 'Saber', archer: 'Archer', lancer: 'Lancer', rider: 'Rider', caster: 'Caster', assassin: 'Assassin', berserker: 'Berserker' };
-            const chName = classNames[currentGrandClass] || currentGrandClass;
+            const chName = GRAND_CLASS_NAMES[currentGrandClass] || currentGrandClass;
             alert(`⚠️ 未找到已拥有或符合筛选条件的 [${chName}] 职阶的己方冠位从者！\n根据戴冠战规则，队伍中必须包含且只能有1个所选职阶的己方冠位从者。请先调整筛选条件。`);
             return null;
         }
