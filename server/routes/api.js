@@ -71,7 +71,20 @@ let niceEventsMap = new Map();
 let niceServantsMtime = 0;
 let niceEventsMtime = 0;
 
-async function loadNiceDataIfNeeded() {
+// 重载几十 MB 的文件要好几秒，这期间 mtime 标记还没更新，同一时间的其它请求会以为「仍然需要重载」，
+// 于是并解析出多份内存副本；这里让并发请求共用同一次加载
+let niceDataLoading = null;
+
+function loadNiceDataIfNeeded() {
+    if (!niceDataLoading) {
+        niceDataLoading = readNiceDataIntoMemory().finally(() => {
+            niceDataLoading = null;
+        });
+    }
+    return niceDataLoading;
+}
+
+async function readNiceDataIntoMemory() {
     const [sMtime, eMtime] = await Promise.all([
         getFileMtime(niceServantsPath),
         getFileMtime(niceEventsPath)
@@ -120,6 +133,29 @@ let userCache = {
     mtime: 0
 };
 
+/**
+ * 并发构建去重：几十 MB 的文件解析耗时以秒计，这期间内存缓存还是空的，
+ * 同时到达的请求会各自把同一份数据重复解析进内存；用这个工具让后来者等第一个构建的结果
+ */
+function claimBuild(build) {
+    if (build.task) return false;
+    let resolve;
+    build.task = new Promise((r) => { resolve = r; });
+    build.resolve = resolve;
+    return true;
+}
+
+function releaseBuild(build) {
+    if (!build.task) return;
+    const resolve = build.resolve;
+    build.task = null;
+    build.resolve = null;
+    resolve();
+}
+
+const servantsBuild = {task: null, resolve: null};
+const userBuild = {task: null, resolve: null};
+
 // 辅助函数：获取文件的最后修改时间（如果不存则返回 0）
 async function getFileMtime(filePath) {
     try {
@@ -149,6 +185,7 @@ async function getCurrentServantsMtimeSum() {
 
 // API 路由 - 提供从者数据
 router.get('/servants', async (req, res) => {
+    let claimed = false;
     try {
         const currentMtimeSum = await getCurrentServantsMtimeSum();
         
@@ -169,6 +206,18 @@ router.get('/servants', async (req, res) => {
         if (servantsCache.data && servantsCache.mtimeSum === currentMtimeSum && currentMtimeSum > 0) {
             console.log('API: ⚡ 从内存缓存高速返回从者数据');
             return res.json(servantsCache.data);
+        }
+
+        // 没抢到构建权的请求等上一次构建完成后直接共用结果，不重复解析
+        claimed = claimBuild(servantsBuild);
+        if (!claimed) {
+            await servantsBuild.task;
+            if (servantsCache.data && servantsCache.mtimeSum === currentMtimeSum && currentMtimeSum > 0) {
+                console.log('API: ⚡ 从内存缓存高速返回从者数据');
+                return res.json(servantsCache.data);
+            }
+            // 上一轮构建没产出可用数据，重新抢占构建权后自己再构建一次
+            claimed = claimBuild(servantsBuild);
         }
 
         console.log('API: 🔄 重新读取并构建从者数据缓存...');
@@ -292,11 +341,15 @@ router.get('/servants', async (req, res) => {
     } catch (error) {
         console.error('读取从者数据时出错:', error);
         res.status(500).json({error: '无法获取从者数据'});
+    } finally {
+        // 无论构建成功还是失败，都要通知等在这儿的并发请求
+        if (claimed) releaseBuild(servantsBuild);
     }
 });
 
 // API 路由 - 提供御主（用户）基础数据
 router.get('/user', async (req, res) => {
+    let claimed = false;
     try {
         const toploginDataPath = path.join(__dirname, '../../data/toplogin.json');
         const currentMtime = await getFileMtime(toploginDataPath);
@@ -305,6 +358,16 @@ router.get('/user', async (req, res) => {
         if (userCache.data && userCache.mtime === currentMtime && currentMtime > 0) {
             console.log('API: ⚡ 从内存缓存高速返回用户数据');
             return res.json(userCache.data);
+        }
+
+        claimed = claimBuild(userBuild);
+        if (!claimed) {
+            await userBuild.task;
+            if (userCache.data && userCache.mtime === currentMtime && currentMtime > 0) {
+                console.log('API: ⚡ 从内存缓存高速返回用户数据');
+                return res.json(userCache.data);
+            }
+            claimed = claimBuild(userBuild);
         }
 
         console.log('API: 🔄 重新读取并构建用户缓存...');
@@ -359,6 +422,8 @@ router.get('/user', async (req, res) => {
     } catch (error) {
         console.error('读取用户数据时出错:', error);
         res.status(500).json({error: '无法获取用户数据'});
+    } finally {
+        if (claimed) releaseBuild(userBuild);
     }
 });
 
