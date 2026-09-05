@@ -1,7 +1,7 @@
 const express = require('express');
 const compression = require('compression');
 const path = require('path');
-const {downloadAllData} = require('./downloadServantData');
+const {downloadAllData, startFullDataUpdater} = require('./downloadServantData');
 const config = require('../config');
 const fs = require('fs').promises;
 
@@ -86,4 +86,7 @@ app.listen(PORT, async () => {
     };
 
     await downloadAllData(onComplete, onBasicDataComplete);
+
+    // 全量从者/活动数据不在启动流程里下载，交给后台定时器按周期检查并更新
+    startFullDataUpdater();
 });

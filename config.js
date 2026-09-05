@@ -11,6 +11,11 @@ module.exports = {
     // API 数据源配置
     api: {
         baseUrl: 'https://api.atlasacademy.io',
+        // 下载时声明的可接受编码：不声明的话服务端会返回明文（全量从者约 59MB），
+        // 声明后同一份数据以 zstd 返回约 1.8MB。Node 不支持的编码会被自动剔除。
+        acceptEncoding: 'zstd, br, gzip, deflate',
+        // 是否启用条件请求（If-Modified-Since），服务端内容未变化时直接拿 304，零流量
+        useConditionalRequest: true,
         endpoints: {
             basicServant: '/export/CN/basic_servant.json',
             basicEvent: '/export/CN/basic_event.json',
@@ -22,14 +27,24 @@ module.exports = {
 
     // 数据更新策略
     dataUpdate: {
-        // 检查文件更新的时间间隔（分钟）
-        checkInterval: 30,
+        // 基础数据检查文件更新的时间间隔（分钟）
+        checkInterval: 720,
+        // 全量数据检查文件更新的时间间隔（分钟）
+        fullDataCheckInterval: 720,
+        // 后台定时器检查全量数据的周期（分钟）：启动阶段不下载全量数据，只按这个周期检查是否过期
+        fullDataTimerInterval: 60,
         // 并发下载数量限制
         concurrencyLimit: 15,
         // 请求延迟（毫秒）
         requestDelay: 100,
         // 详情数据请求延迟（毫秒）
-        detailRequestDelay: 200
+        detailRequestDelay: 200,
+        // 单个请求的超时时间（毫秒）
+        requestTimeout: 60000,
+        // 单个请求失败后的额外重试次数
+        retryCount: 2,
+        // keep-alive 连接池上限（图片数量上千，避免每张都重新 TLS 握手）
+        maxSockets: 16
     },
 
     // 文件路径配置 - 修正路径，确保数据目录在项目根目录下

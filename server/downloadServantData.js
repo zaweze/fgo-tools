@@ -3,61 +3,212 @@ const fsp = require('fs').promises;
 const path = require('path');
 const https = require('https');
 const http = require('http');
+const zlib = require('zlib');
+const {pipeline, Transform} = require('stream');
+const {StringDecoder} = require('string_decoder');
 const config = require('../config');
 
-// 通用下载函数
-function downloadFile(url, filePath) {
+const dataDirPath = path.join(__dirname, config.paths.dataDir);
+// 数据文件的服务端缓存标识（last-modified 等），用于条件请求，避免每次启动都全量重下
+const cacheMetaPath = path.join(dataDirPath, 'download_cache.json');
+
+// 由全量从者数据派生出来、API 直接读取的文件
+const extraTraitsPath = path.join(dataDirPath, 'extra_traits.json');
+const consolidatedPath = path.join(dataDirPath, 'consolidated_servants.json');
+
+// 只声明本进程确实能解码的编码，避免拿到无法还原的响应体
+const DECODERS = {
+    gzip: zlib.createGunzip,
+    deflate: zlib.createInflate,
+    br: zlib.createBrotliDecompress,
+    zstd: zlib.createZstdDecompress
+};
+
+const ACCEPT_ENCODING = String(config.api.acceptEncoding || 'gzip, deflate')
+    .split(',')
+    .map(enc => enc.trim().toLowerCase())
+    .filter(enc => enc === 'identity' || typeof DECODERS[enc] === 'function')
+    .join(', ');
+
+// 复用 TLS 连接：上千个图片请求不必每张重新握手
+const maxSockets = config.dataUpdate.maxSockets || config.dataUpdate.concurrencyLimit || 16;
+const httpsAgent = new https.Agent({keepAlive: true, maxSockets});
+const httpAgent = new http.Agent({keepAlive: true, maxSockets});
+
+function sleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+/**
+ * 单次下载：支持内容压缩、条件请求与超时，先落临时文件再改名，避免中断留下半截 JSON
+ * @returns {Promise<{status:number, notModified:boolean, lastModified:?string, encoding:string, bytes:number, wireBytes:number, elapsedMs:number}>}
+ */
+function requestDownload(url, filePath, options = {}) {
     return new Promise((resolve, reject) => {
         const fileName = path.basename(filePath);
-        // console.log(`正在下载 ${fileName}...`); // Cleaned up spammy log
+        const isHttps = url.startsWith('https');
+        const client = isHttps ? https : http;
+        const timeout = options.timeout || config.dataUpdate.requestTimeout || 60000;
+        const headers = Object.assign({'User-Agent': 'fgo-tools'}, options.headers || {});
+        const tmpPath = `${filePath}.download`;
+        const startedAt = Date.now();
+        let bytes = 0;
+        let wireBytes = 0;
+        let settled = false;
 
-        const file = fs.createWriteStream(filePath);
-        const client = url.startsWith('https') ? https : http;
+        const fail = (err) => {
+            if (settled) return;
+            settled = true;
+            fs.unlink(tmpPath, () => {
+            }); // 删除可能残留的临时文件
+            reject(err instanceof Error ? err : new Error(String(err)));
+        };
 
-        client.get(url, (response) => {
-            if (response.statusCode === 200) {
-                response.pipe(file);
-                file.on('finish', () => {
-                    file.close(() => {
-                        // console.log(`${fileName} 下载完成`); // Cleaned up spammy log
-                        resolve(true); // 返回是否是新下载的文件
+        const req = client.get(url, {agent: isHttps ? httpsAgent : httpAgent, headers}, (response) => {
+            const {statusCode, headers: resHeaders} = response;
+
+            // 304 表示服务端内容未变化，必须原样保留本地文件（旧实现直接 pipe 会把文件清空）
+            if (statusCode === 304) {
+                if (settled) return;
+                settled = true;
+                response.resume();
+                fs.unlink(tmpPath, () => {
+                });
+                return resolve({
+                    status: 304,
+                    notModified: true,
+                    bytes: 0,
+                    wireBytes: 0,
+                    elapsedMs: Date.now() - startedAt
+                });
+            }
+
+            if (statusCode !== 200) {
+                console.error(`下载 ${fileName} 失败，状态码: ${statusCode}`);
+                response.resume();
+                const err = new Error(`HTTP ${statusCode}`);
+                // 4xx 重试也不会变结果（如缺失的窄幅立绘），直接失败；5xx 才重试
+                err.notRetryable = statusCode >= 400 && statusCode < 500;
+                return fail(err);
+            }
+
+            const encoding = (resHeaders['content-encoding'] || '').toLowerCase();
+            let source = response;
+            response.on('data', chunk => {
+                wireBytes += chunk.length;
+            });
+            if (encoding && encoding !== 'identity') {
+                if (typeof DECODERS[encoding] !== 'function') {
+                    response.resume();
+                    return fail(new Error(`服务端返回了无法解码的内容编码: ${encoding}`));
+                }
+                source = response.pipe(DECODERS[encoding]());
+            }
+
+            source.on('data', chunk => {
+                bytes += chunk.length;
+            });
+
+            pipeline(source, fs.createWriteStream(tmpPath), (err) => {
+                if (err) return fail(err);
+                fs.rename(tmpPath, filePath, renameErr => {
+                    if (renameErr) return fail(renameErr);
+                    if (settled) return;
+                    settled = true;
+                    resolve({
+                        status: 200,
+                        notModified: false,
+                        lastModified: resHeaders['last-modified'] || null,
+                        encoding,
+                        bytes,
+                        wireBytes,
+                        elapsedMs: Date.now() - startedAt
                     });
                 });
-            } else {
-                console.error(`下载 ${fileName} 失败，状态码: ${response.statusCode}`);
-                fs.unlink(filePath, () => {
-                }); // 删除可能创建的空文件
-                reject(new Error(`HTTP ${response.statusCode}`));
-            }
-        }).on('error', (err) => {
-            console.error(`下载 ${fileName} 时发生错误:`, err.message);
-            fs.unlink(filePath, () => {
-            }); // 删除可能创建的空文件
-            reject(err);
+            });
         });
+
+        req.on('error', (err) => fail(new Error(`下载 ${fileName} 时发生错误: ${err.message}`)));
+        req.setTimeout(timeout, () => req.destroy(new Error(`下载 ${fileName} 超时（>${timeout}ms）`)));
     });
 }
 
-// 替换文件中的图片链接
+// 通用下载函数（带超时重试）
+async function downloadFile(url, filePath, options = {}) {
+    const fileName = path.basename(filePath);
+    const retries = options.retries ?? config.dataUpdate.retryCount ?? 2;
+
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return await requestDownload(url, filePath, options);
+        } catch (err) {
+            if (attempt >= retries || err.notRetryable) throw err;
+            const delay = (options.retryDelay || 500) * (attempt + 1);
+            console.warn(`${fileName} 第 ${attempt + 1} 次下载失败（${err.message}），${delay}ms 后重试`);
+            await sleep(delay);
+        }
+    }
+}
+
+// /CN/ 长 4，跨 chunk 的文本必须处理被切断的情况，否则跨边界的 /CN/ 会漏替换
+function createImageLinkReplacer() {
+    const decoder = new StringDecoder('utf8');
+    let carry = '';
+
+    return new Transform({
+        transform(chunk, encoding, callback) {
+            const text = carry + decoder.write(chunk);
+            const parts = text.split('/CN/');
+
+            if (parts.length > 1) {
+                // 存在完整匹配：尾段可能是被切断的 "/CN" 前缀，整段留到下一块再判定
+                carry = parts.pop();
+                // 匹配与匹配之间的分隔符要替换成 /JP/，末尾那个匹配后面也一样
+                callback(null, parts.join('/JP/') + '/JP/');
+                return;
+            }
+
+            // 本块无完整匹配 → 无论在哪里切都不会拆散一个匹配，只需保留末尾 3 个字符
+            const safeEnd = Math.max(0, text.length - 3);
+            carry = text.slice(safeEnd);
+            callback(null, text.slice(0, safeEnd));
+        },
+        flush(callback) {
+            // 文件结束，尾部不存在后续字节，可直接替换
+            const tail = carry + decoder.end();
+            callback(null, tail.length ? tail.replace(/\/CN\//g, '/JP/') : null);
+        }
+    });
+}
+
+// 替换文件中的图片链接（流式，不把几十 MB 整体读进内存再写回）
 function replaceImageLinks(filePath) {
     return new Promise((resolve, reject) => {
         const fileName = path.basename(filePath);
-        fs.readFile(filePath, 'utf8', (err, data) => {
-            if (err) {
-                console.error(`读取 ${fileName} 文件时出错`, err.message);
-                reject(err);
-                return;
-            }
-            const updatedData = data.replace(/\/CN\//g, '/JP/');
-            fs.writeFile(filePath, updatedData, 'utf8', (err) => {
+        const tmpPath = `${filePath}.replace`;
+
+        pipeline(
+            fs.createReadStream(filePath),
+            createImageLinkReplacer(),
+            fs.createWriteStream(tmpPath),
+            (err) => {
                 if (err) {
-                    console.error(`写入 ${fileName} 文件时出错`, err.message);
-                    reject(err);
+                    fs.unlink(tmpPath, () => {
+                    });
+                    console.error(`处理 ${fileName} 图片链接时出错`, err.message);
+                    return reject(err);
                 }
-                resolve();
-            });
-        });
+                fs.rename(tmpPath, filePath, renameErr => renameErr ? reject(renameErr) : resolve());
+            }
+        );
     });
+}
+
+// 先写临时文件再改名替换：读取方任何时刻只能看到完整的旧文件或完整的新文件
+async function writeFileAtomic(filePath, content) {
+    const tmpPath = `${filePath}.tmp`;
+    await fsp.writeFile(tmpPath, content, 'utf8');
+    await fsp.rename(tmpPath, filePath);
 }
 
 // 检查JSON文件是否有效
@@ -73,199 +224,213 @@ function isJsonFileValid(filePath) {
     }
 }
 
-// 检查并更新基础从者数据
-async function checkAndUpdateBasicServantData() {
-    const filePath = path.join(__dirname, config.paths.dataDir, 'basic_servant.json');
+// 数据文件的服务端缓存标识读写（条件请求所需）
+let cacheMeta = null;
 
-    // 检查文件是否存在
+function loadCacheMeta() {
+    if (cacheMeta) return cacheMeta;
+    try {
+        // 带 BOM 的 UTF-8 会让 JSON.parse 直接失败，而这里的降级结果是「无条件全量重下」，必须清掉
+        const raw = fs.readFileSync(cacheMetaPath, 'utf8').replace(/^\uFEFF/, '');
+        cacheMeta = JSON.parse(raw);
+    } catch (err) {
+        console.warn(`读取 ${path.basename(cacheMetaPath)} 失败，本次将全量下载: ${err.message}`);
+        cacheMeta = {};
+    }
+    return cacheMeta;
+}
+
+function updateCacheMeta(fileName, info) {
+    const meta = loadCacheMeta();
+    meta[fileName] = Object.assign({}, meta[fileName], info);
+    try {
+        fs.writeFileSync(cacheMetaPath, JSON.stringify(meta, null, 2), 'utf8');
+    } catch (err) {
+        console.warn(`写入 ${path.basename(cacheMetaPath)} 失败:`, err.message);
+    }
+    return meta[fileName];
+}
+
+// 条件请求头：只用 If-Modified-Since。实测带 content-encoding 的响应会返回加了编码后缀的
+// etag（如 "dl5ma68qrwasai4f-zstd"），回传 If-None-Match 必然失配（304 响应里才是原始的
+// "dl5ma68qrwasai4f"），失配后还会直接返回 200，If-Modified-Since 就没机会生效了
+function buildConditionalHeaders(fileName) {
+    if (config.api.useConditionalRequest === false) return {};
+    const entry = loadCacheMeta()[fileName];
+    if (!entry) return {};
+
+    const headers = {};
+    if (entry.lastModified) headers['If-Modified-Since'] = entry.lastModified;
+    return headers;
+}
+
+// 服务端文件的实际修改时间带毫秒，而 HTTP 日期只精确到秒：原样回传 Last-Modified
+// 会被当成「这一秒内又改过」而永远返回 200，所以记下时往后进位 1 秒
+function toConditionalDate(lastModified) {
+    const time = lastModified ? Date.parse(lastModified) : NaN;
+    return Number.isNaN(time) ? null : new Date(time + 1000).toUTCString();
+}
+
+/**
+ * 统一的「按需更新数据文件」流程：本地新鲜度检查 → 条件请求 → 压缩下载 → 图片链接归一化
+ * @returns {Promise<boolean>} 本次是否更新了磁盘上的数据文件
+ */
+async function ensureDataFile({label, fileName, url, checkInterval}) {
+    const filePath = path.join(dataDirPath, fileName);
+
     if (!fs.existsSync(filePath)) {
-        console.log('基础从者数据文件不存在，开始下载...');
-        await downloadBasicServantData(filePath);
-        return;
+        console.log(`${label}文件不存在，开始下载...`);
+        return await fetchAndNormalize(label, fileName, url, filePath);
     }
 
-    // 检查文件的最后修改时间
-    const stats = fs.statSync(filePath);
-    const now = Date.now();
-    const fileTime = stats.mtime.getTime();
-    const diffMinutes = (now - fileTime) / (1000 * 60);
+    const entry = loadCacheMeta()[fileName] || {};
+    // 取「文件修改时间」与「上次确认时间」中较新者，命中 304 时就不必改动本地文件
+    const lastChangedAt = Math.max(fs.statSync(filePath).mtimeMs, entry.checkedAt || 0);
+    const diffMinutes = (Date.now() - lastChangedAt) / (1000 * 60);
+    // processed 表示该文件由本流程完整下载并处理过，无需再全量解析几十 MB 校验 JSON
+    const isProcessed = entry.processed === true;
 
-    // 检查JSON格式是否正确
-    const isValidJson = isJsonFileValid(filePath);
+    if (!isProcessed && !isJsonFileValid(filePath)) {
+        console.log(`${label}文件JSON格式不正确，开始重新下载...`);
+        return await fetchAndNormalize(label, fileName, url, filePath);
+    }
 
-    if (diffMinutes > config.dataUpdate.checkInterval || !isValidJson) {
-        if (!isValidJson) {
-            console.log('基础从者数据文件JSON格式不正确，开始重新下载...');
-        } else {
-            console.log(`基础从者数据文件已超过${config.dataUpdate.checkInterval}分钟未更新 (${diffMinutes.toFixed(1)} 分钟)，开始下载更新...`);
+    if (diffMinutes <= checkInterval) {
+        console.log(`${label}文件更新时间不足${checkInterval}分钟 (${diffMinutes.toFixed(1)} 分钟)，跳过下载`);
+        await normalizeImageLinks(fileName, filePath);
+        return false;
+    }
+
+    console.log(`${label}文件已超过${checkInterval}分钟未更新 (${diffMinutes.toFixed(1)} 分钟)，开始检查更新...`);
+    return await fetchAndNormalize(label, fileName, url, filePath);
+}
+
+// 拉取数据文件（带条件请求），命中 304 则原样保留本地文件
+async function fetchAndNormalize(label, fileName, url, filePath) {
+    try {
+        const result = await downloadFile(url, filePath, {
+            timeout: config.dataUpdate.requestTimeout,
+            headers: Object.assign({'Accept-Encoding': ACCEPT_ENCODING}, buildConditionalHeaders(fileName))
+        });
+
+        if (result.notModified) {
+            // 内容未变化：只记下本次确认时间，文件内容与 mtime 都不动，避开下游缓存重载
+            console.log(`${label}服务端内容未变化（304），直接复用本地文件，用时 ${(result.elapsedMs / 1000).toFixed(1)}s`);
+            updateCacheMeta(fileName, {checkedAt: Date.now()});
+            // 上一次若因异常没完成链接归一化，这里补上（已处理过则直接返回）
+            await normalizeImageLinks(fileName, filePath);
+            return false;
         }
-        await downloadBasicServantData(filePath);
-    } else {
-        console.log(`基础从者数据文件更新时间不足${config.dataUpdate.checkInterval}分钟 (${diffMinutes.toFixed(1)} 分钟)，跳过下载`);
-        // 即使不更新也要执行图片链接替换
-        await replaceImageLinks(filePath);
+
+        console.log(`${label}下载完成：传输 ${(result.wireBytes / 1048576).toFixed(2)}MB` +
+            `${result.encoding ? `（${result.encoding}）` : '（明文）'}` +
+            `，落盘 ${(result.bytes / 1048576).toFixed(2)}MB，用时 ${(result.elapsedMs / 1000).toFixed(1)}s`);
+        updateCacheMeta(fileName, {
+            lastModified: toConditionalDate(result.lastModified),
+            downloadedAt: Date.now(),
+            checkedAt: Date.now(),
+            processed: false
+        });
+        await normalizeImageLinks(fileName, filePath);
+        return true;
+    } catch (err) {
+        console.error(`下载${label}时出错:`, err.message);
+        return false;
     }
 }
 
-// 下载基础从者数据
-async function downloadBasicServantData(filePath) {
-    const url = config.api.baseUrl + config.api.endpoints.basicServant;
-
+// 图片链接归一化（/CN/ → /JP/），带 processed 标记，避免每次启动把几十 MB 文件整读整写一遍
+async function normalizeImageLinks(fileName, filePath) {
+    if (loadCacheMeta()[fileName]?.processed === true) return;
     try {
-        await downloadFile(url, filePath);
-        // 确保文件完全写入后再替换基础数据中的图片链接
         await replaceImageLinks(filePath);
+        updateCacheMeta(fileName, {processed: true});
     } catch (err) {
-        console.error('下载基础从者数据时出错:', err.message);
+        console.error(`${fileName} 图片链接替换失败:`, err.message);
     }
+}
+
+// 检查并更新基础从者数据
+function checkAndUpdateBasicServantData() {
+    return ensureDataFile({
+        label: '基础从者数据',
+        fileName: 'basic_servant.json',
+        url: config.api.baseUrl + config.api.endpoints.basicServant,
+        checkInterval: config.dataUpdate.checkInterval
+    });
 }
 
 // 检查并更新基础活动数据
-async function checkAndUpdateBasicEventData() {
-    const filePath = path.join(__dirname, config.paths.dataDir, 'basic_event.json');
-
-    // 检查文件是否存在
-    if (!fs.existsSync(filePath)) {
-        console.log('基础活动数据文件不存在，开始下载...');
-        await downloadBasicEventData(filePath);
-        return;
-    }
-
-    // 检查文件的最后修改时间
-    const stats = fs.statSync(filePath);
-    const now = Date.now();
-    const fileTime = stats.mtime.getTime();
-    const diffMinutes = (now - fileTime) / (1000 * 60);
-
-    // 检查JSON格式是否正确
-    const isValidJson = isJsonFileValid(filePath);
-
-    if (diffMinutes > config.dataUpdate.checkInterval || !isValidJson) {
-        if (!isValidJson) {
-            console.log('基础活动数据文件JSON格式不正确，开始重新下载...');
-        } else {
-            console.log(`基础活动数据文件已超过${config.dataUpdate.checkInterval}分钟未更新 (${diffMinutes.toFixed(1)} 分钟)，开始下载更新...`);
-        }
-        await downloadBasicEventData(filePath);
-    } else {
-        console.log(`基础活动数据文件更新时间不足${config.dataUpdate.checkInterval}分钟 (${diffMinutes.toFixed(1)} 分钟)，跳过下载`);
-        // 即使不更新也要执行图片链接替换
-        await replaceImageLinks(filePath);
-    }
+function checkAndUpdateBasicEventData() {
+    return ensureDataFile({
+        label: '基础活动数据',
+        fileName: 'basic_event.json',
+        url: config.api.baseUrl + config.api.endpoints.basicEvent,
+        checkInterval: config.dataUpdate.checkInterval
+    });
 }
 
-// 下载基础活动数据
-async function downloadBasicEventData(filePath) {
-    const url = config.api.baseUrl + config.api.endpoints.basicEvent;
+// 检查并更新全量从者数据
+function checkAndUpdateNiceServantData() {
+    return ensureDataFile({
+        label: '全量从者详细数据',
+        fileName: 'nice_servants_full.json',
+        url: config.api.baseUrl + config.api.endpoints.niceServant,
+        checkInterval: config.dataUpdate.fullDataCheckInterval
+    });
+}
 
-    try {
-        await downloadFile(url, filePath);
-        // 确保文件完全写入后再替换基础数据中的图片链接
-        await replaceImageLinks(filePath);
-    } catch (err) {
-        console.error('下载基础活动数据时出错:', err.message);
-    }
+// 检查并更新全量活动数据
+function checkAndUpdateNiceEventData() {
+    return ensureDataFile({
+        label: '全量活动详细数据',
+        fileName: 'nice_events_full.json',
+        url: config.api.baseUrl + config.api.endpoints.niceEvent,
+        checkInterval: config.dataUpdate.fullDataCheckInterval
+    });
 }
 
 // 读取基础从者数据
 function loadBasicServantData() {
-    const servantDataPath = path.join(__dirname, config.paths.dataDir, 'basic_servant.json');
+    const servantDataPath = path.join(dataDirPath, 'basic_servant.json');
     return JSON.parse(fs.readFileSync(servantDataPath, 'utf8'));
 }
 
-// 检查并更新全量从者数据
-async function checkAndUpdateNiceServantData() {
-    const filePath = path.join(__dirname, config.paths.dataDir, 'nice_servants_full.json');
+// 读取全量从者数据（同一轮流程里多处需要，只解析一次，不重复读几十 MB JSON）
+function loadFullServantData() {
+    const fullDataPath = path.join(dataDirPath, 'nice_servants_full.json');
 
-    if (!fs.existsSync(filePath)) {
-        console.log('全量从者详细数据文件不存在，开始下载...');
-        await downloadNiceServantData(filePath);
-        return;
+    if (!fs.existsSync(fullDataPath)) {
+        console.error('Nice全量从者数据文件不存在');
+        return null;
     }
-
-    const stats = fs.statSync(filePath);
-    const now = Date.now();
-    const fileTime = stats.mtime.getTime();
-    const diffMinutes = (now - fileTime) / (1000 * 60);
-    const isValidJson = isJsonFileValid(filePath);
-
-    if (diffMinutes > config.dataUpdate.checkInterval || !isValidJson) {
-        if (!isValidJson) {
-            console.log('全量从者详细数据文件JSON格式不正确，开始重新下载...');
-        } else {
-            console.log(`全量从者详细数据文件已超过${config.dataUpdate.checkInterval}分钟未更新 (${diffMinutes.toFixed(1)} 分钟)，开始下载更新...`);
-        }
-        await downloadNiceServantData(filePath);
-    } else {
-        console.log(`全量从者详细数据文件更新时间不足${config.dataUpdate.checkInterval}分钟 (${diffMinutes.toFixed(1)} 分钟)，跳过下载`);
-        await replaceImageLinks(filePath);
-    }
-}
-
-// 下载全量从者数据
-async function downloadNiceServantData(filePath) {
-    const url = config.api.baseUrl + config.api.endpoints.niceServant;
     try {
-        await downloadFile(url, filePath);
-        await replaceImageLinks(filePath);
+        return JSON.parse(fs.readFileSync(fullDataPath, 'utf8'));
     } catch (err) {
-        console.error('下载全量从者数据时出错:', err.message);
+        console.error('读取全量从者数据失败:', err.message);
+        return null;
     }
 }
 
-// 检查并更新全量活动数据
-async function checkAndUpdateNiceEventData() {
-    const filePath = path.join(__dirname, config.paths.dataDir, 'nice_events_full.json');
-
-    if (!fs.existsSync(filePath)) {
-        console.log('全量活动详细数据文件不存在，开始下载...');
-        await downloadNiceEventData(filePath);
-        return;
+// 由全量从者数组构建 id → 详情 的映射
+function buildFullServantMap(fullServants) {
+    const map = new Map();
+    for (const fsItem of fullServants || []) {
+        map.set(fsItem.id.toString(), fsItem);
     }
-
-    const stats = fs.statSync(filePath);
-    const now = Date.now();
-    const fileTime = stats.mtime.getTime();
-    const diffMinutes = (now - fileTime) / (1000 * 60);
-    const isValidJson = isJsonFileValid(filePath);
-
-    if (diffMinutes > config.dataUpdate.checkInterval || !isValidJson) {
-        if (!isValidJson) {
-            console.log('全量活动详细数据文件JSON格式不正确，开始重新下载...');
-        } else {
-            console.log(`全量活动详细数据文件已超过${config.dataUpdate.checkInterval}分钟未更新 (${diffMinutes.toFixed(1)} 分钟)，开始下载更新...`);
-        }
-        await downloadNiceEventData(filePath);
-    } else {
-        console.log(`全量活动详细数据文件更新时间不足${config.dataUpdate.checkInterval}分钟 (${diffMinutes.toFixed(1)} 分钟)，跳过下载`);
-        await replaceImageLinks(filePath);
-    }
+    return map;
 }
 
-// 下载全量活动数据
-async function downloadNiceEventData(filePath) {
-    const url = config.api.baseUrl + config.api.endpoints.niceEvent;
-    try {
-        await downloadFile(url, filePath);
-        await replaceImageLinks(filePath);
-    } catch (err) {
-        console.error('下载全量活动数据时出错:', err.message);
-    }
-}
-
-// 从大文件中提取 extraTraits
-function extractExtraTraitsFromFullData() {
+// 从已解析的全量从者数据中提取 extraTraits
+function extractExtraTraitsFromFullData(fullServants) {
     console.log('正在从全量从者数据中提取额外特性数据 (extra_traits.json)...');
-    const fullDataPath = path.join(__dirname, config.paths.dataDir, 'nice_servants_full.json');
     const extraTraits = {};
 
     try {
-        if (!fs.existsSync(fullDataPath)) {
-            console.error('Nice全量从者数据文件不存在，无法提取特性');
+        if (!fullServants) {
+            console.error('Nice全量从者数据不存在，无法提取特性');
             return extraTraits;
         }
-
-        const fullServants = JSON.parse(fs.readFileSync(fullDataPath, 'utf8'));
         
         for (const servant of fullServants) {
             const servantId = servant.id.toString();
@@ -335,8 +500,7 @@ function extractExtraTraitsFromFullData() {
 // 更新 extra_traits.json 文件
 async function updateExtraTraitsFile(extraTraits) {
     try {
-        const extraTraitsPath = path.join(__dirname, config.paths.dataDir, 'extra_traits.json');
-        fs.writeFileSync(extraTraitsPath, JSON.stringify(extraTraits, null, 2), 'utf8');
+        await writeFileAtomic(extraTraitsPath, JSON.stringify(extraTraits, null, 2));
         console.log(`extra_traits.json 文件已更新，共 ${Object.keys(extraTraits).length} 个从者的额外特性数据（覆盖模式）`);
     } catch (err) {
         console.error('更新 extra_traits.json 文件时出错:', err.message);
@@ -354,31 +518,20 @@ async function createImageDir() {
     return imageDir;
 }
 
-// 下载图片函数 - 使用通用下载函数
+// 下载图片函数 - 使用通用下载函数（图片已自带压缩，不必声明 Accept-Encoding）
 async function downloadImage(url, filepath) {
-    await downloadFile(url, filepath);
+    await downloadFile(url, filepath, {retries: 1, retryDelay: 300});
     return filepath;
 }
 
 // 下载所有从者头像和窄幅立绘
-async function downloadAllServantImages(servants) {
+async function downloadAllServantImages(servants, fullServants) {
     try {
         const imageDir = await createImageDir();
         console.log(`开始下载 ${servants.length} 个从者头像和窄幅立绘...`);
 
-        // 在本地读取全量从者映射，以便获取窄幅立绘
-        const fullDataPath = path.join(__dirname, config.paths.dataDir, 'nice_servants_full.json');
-        const fullServantMap = new Map();
-        if (fs.existsSync(fullDataPath)) {
-            try {
-                const fullServants = JSON.parse(fs.readFileSync(fullDataPath, 'utf8'));
-                for (const fsItem of fullServants) {
-                    fullServantMap.set(fsItem.id.toString(), fsItem);
-                }
-            } catch (err) {
-                console.error('读取全量从者映射失败，窄幅立绘可能无法完全下载:', err.message);
-            }
-        }
+        // 复用主流程已解析的全量从者数据，获取窄幅立绘链接
+        const fullServantMap = buildFullServantMap(fullServants);
 
         let successCount = 0;
         let failCount = 0;
@@ -448,15 +601,40 @@ async function downloadAllServantImages(servants) {
     }
 }
 
-// 主函数：执行完整的下载流程
-async function downloadAllData(onComplete, onBasicDataComplete) {
-    console.log('正在下载最新全量数据...');
-    try {
-        await checkAndUpdateBasicServantData();
-        await checkAndUpdateBasicEventData();
-        await checkAndUpdateNiceServantData();
-        await checkAndUpdateNiceEventData();
+/**
+ * 重建依赖全量从者数据的派生文件（extra_traits / consolidated_servants）
+ * 全量数据还没就绪时，只要本地已有一版派生数据就原样保留，免得把正确数据清成空值
+ * @returns {Promise<boolean>} 本次是否重写了派生文件
+ */
+async function rebuildDerivedData(basicServants, fullServants) {
+    if (!Array.isArray(fullServants) && fs.existsSync(consolidatedPath)) {
+        console.log('全量从者数据尚未就绪，跳过派生数据重建，沿用现有 extra_traits / consolidated_servants');
+        return false;
+    }
 
+    // 先从全量 Nice 从者数据中提取特性，再与基础数据合并
+    const extraTraits = extractExtraTraitsFromFullData(fullServants);
+    await updateExtraTraitsFile(extraTraits);
+    await generateConsolidatedData(basicServants, extraTraits, fullServants);
+    return true;
+}
+
+/**
+ * 启动阶段流程：只下载基础从者/活动数据
+ * 几十 MB 的全量从者与活动数据改由 startFullDataUpdater 的后台定时器负责，不占用启动时间
+ */
+async function downloadAllData(onComplete, onBasicDataComplete) {
+    const startedAt = Date.now();
+    console.log(`开始更新基础数据...（请求编码: ${ACCEPT_ENCODING || 'identity'}）`);
+    try {
+        // 两个基础文件互不依赖，并发下载；命中 304 时几乎零流量
+        await Promise.all([
+            checkAndUpdateBasicServantData(),
+            checkAndUpdateBasicEventData()
+        ]);
+
+        // 全量数据这里不下载，只用本地已有的那份（可能来自上一轮后台更新）
+        const fullServants = loadFullServantData();
         const servantData = loadBasicServantData();
         
         // 基础数据下载完成
@@ -465,17 +643,10 @@ async function downloadAllData(onComplete, onBasicDataComplete) {
         // 复制最新的 toplogin.json 文件
         await copyLatestToploginData();
 
-        // 直接从全量 Nice 从者数据中提取特性
-        const extraTraits = extractExtraTraitsFromFullData();
-
-        // 更新 extra_traits.json 文件
-        await updateExtraTraitsFile(extraTraits);
-
-        // 生成合并后的基础+特性数据
-        await generateConsolidatedData(servantData, extraTraits);
+        await rebuildDerivedData(servantData, fullServants);
 
         // 下载所有从者头像和窄幅立绘
-        await downloadAllServantImages(servantData);
+        await downloadAllServantImages(servantData, fullServants);
 
         // 异步清理旧零碎数据目录 (如果有的话)
         const oldDetailsDir = path.join(__dirname, config.paths.servantDetailsDir);
@@ -498,7 +669,7 @@ async function downloadAllData(onComplete, onBasicDataComplete) {
         await cleanupDir(oldDetailsDir);
         await cleanupDir(oldEventDetailsDir);
 
-        console.log('所有下载及整合任务完成！');
+        console.log(`启动阶段的下载及整合任务完成！总耗时 ${((Date.now() - startedAt) / 1000).toFixed(1)} 秒`);
         if (onComplete) onComplete();
     } catch (err) {
         console.error('下载数据时出错:', err.message);
@@ -507,23 +678,12 @@ async function downloadAllData(onComplete, onBasicDataComplete) {
 }
 
 // 生成整合后的从者基础数据文件（包含基础数据 + 额外特性 + bondGrowth）
-async function generateConsolidatedData(basicServants, extraTraits) {
+async function generateConsolidatedData(basicServants, extraTraits, fullServants) {
     try {
         console.log('正在生成预合并的从者数据 (consolidated_servants.json)...');
         
-        // 在本地读取全量从者映射，以便获取 bondGrowth
-        const fullDataPath = path.join(__dirname, config.paths.dataDir, 'nice_servants_full.json');
-        const fullServantMap = new Map();
-        if (fs.existsSync(fullDataPath)) {
-            try {
-                const fullServants = JSON.parse(fs.readFileSync(fullDataPath, 'utf8'));
-                for (const fsItem of fullServants) {
-                    fullServantMap.set(fsItem.id.toString(), fsItem);
-                }
-            } catch (err) {
-                console.error('合并数据时读取全量从者映射失败:', err.message);
-            }
-        }
+        // 复用主流程已解析的全量从者数据，获取 bondGrowth
+        const fullServantMap = buildFullServantMap(fullServants);
 
         const consolidatedData = [];
 
@@ -543,8 +703,7 @@ async function generateConsolidatedData(basicServants, extraTraits) {
             consolidatedData.push(mergedServant);
         }
 
-        const consolidatedPath = path.join(__dirname, config.paths.dataDir, 'consolidated_servants.json');
-        await fsp.writeFile(consolidatedPath, JSON.stringify(consolidatedData, null, 2), 'utf8');
+        await writeFileAtomic(consolidatedPath, JSON.stringify(consolidatedData, null, 2));
         console.log(`✅ consolidated_servants.json 生成完毕，共包含 ${consolidatedData.length} 个从者数据。`);
     } catch (err) {
         console.error('生成合并后的从者数据时出错:', err.message);
@@ -709,4 +868,59 @@ async function copyLatestToploginData() {
     }
 }
 
-module.exports = {downloadAllData};
+// ==================== 全量数据后台定时更新 ====================
+
+let fullDataTimer = null;
+let isFullDataUpdating = false;
+
+// 一轮后台检查：未过期时只是本地判断（秒级），过期才发条件请求，真正下完才替换文件
+async function updateFullDataOnce() {
+    if (isFullDataUpdating) {
+        console.log('上一轮全量数据更新尚未结束，跳过本次检查');
+        return;
+    }
+    isFullDataUpdating = true;
+    const startedAt = Date.now();
+
+    try {
+        const updatedFlags = await Promise.all([
+            checkAndUpdateNiceServantData(),
+            checkAndUpdateNiceEventData()
+        ]);
+
+        if (!updatedFlags.some(Boolean)) {
+            console.log(`全量数据无需更新，本轮检查用时 ${((Date.now() - startedAt) / 1000).toFixed(1)} 秒`);
+            return;
+        }
+
+        // 全量数据换成新版本了，重建依赖它的派生数据并补齐图片
+        const fullServants = loadFullServantData();
+        const servantData = loadBasicServantData();
+        await rebuildDerivedData(servantData, fullServants);
+        await downloadAllServantImages(servantData, fullServants);
+
+        console.log(`全量数据更新完成，本轮总用时 ${((Date.now() - startedAt) / 1000).toFixed(1)} 秒`);
+    } catch (err) {
+        console.error('后台更新全量数据时出错:', err.message);
+    } finally {
+        isFullDataUpdating = false;
+    }
+}
+
+/**
+ * 启动全量数据的后台定时器：每 fullDataTimerInterval 分钟检查一次，
+ * 只有距上次更新超过 fullDataCheckInterval 才实际下载
+ */
+function startFullDataUpdater() {
+    if (fullDataTimer) return;
+
+    const intervalMinutes = config.dataUpdate.fullDataTimerInterval || 60;
+    console.log(`全量数据改为后台更新：每 ${intervalMinutes} 分钟检查一次，` +
+        `超过 ${config.dataUpdate.fullDataCheckInterval} 分钟未更新才实际下载`);
+
+    // 先查一次：本地数据新鲜时只是秒级判断，首次运行（本地没有全量数据）也能尽快把数据补上
+    updateFullDataOnce();
+    fullDataTimer = setInterval(() => updateFullDataOnce(), intervalMinutes * 60 * 1000);
+}
+
+module.exports = {downloadAllData, startFullDataUpdater};
