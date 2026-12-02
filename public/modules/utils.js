@@ -1,4 +1,5 @@
 import { traitNameMap, DEFAULT_BOND_INITIAL_CAP, BOND_INITIAL_CAP_OVERRIDES } from './constants.js';
+import { matchesBondCETrait } from './bondBonusRules.js';
 
 // ==================== 牵绊等级上限计算 ====================
 
@@ -498,87 +499,10 @@ export function filterServantsByCriteria(servants, filters) {
             }
         }
 
-        // 牵绊礼装特性筛选
+        // 牵绊礼装特性筛选：命中判定一律走共享规则模块，与优化器、随机组队共用同一份实现
         if (filters.bondCe && filters.bondCe.size > 0) {
-            const hasCostume = filters.bondCe.has('hasCostume');
-            const hasAnimalsCharacteristics = filters.bondCe.has('havingAnimalsCharacteristics');
-            const hasLivingHuman = filters.bondCe.has('livingHuman');
-            const hasLawfulAndGood = filters.bondCe.has('lawfulAndGood');
-            const hasCasterClass = filters.bondCe.has('casterClass');
-            const hasRiderClass = filters.bondCe.has('riderClass');
-            const hasLawfulAndFemale = filters.bondCe.has('lawfulAndFemale');
-            const hasStarOrEvil = filters.bondCe.has('starOrEvil');
-            const hasFSNServant = filters.bondCe.has('FSNServant');
-
-            if (hasCostume) {
-                // 检查从者是否有有效灵衣
-                const validCostumes = getValidCostumes(servant);
-                if (validCostumes.length === 0) {
-                    return false;
-                }
-            }
-
-            if (hasAnimalsCharacteristics) {
-                // 检查从者是否具有兽科从者特性
-                const hasTrait = allServantTraits.includes('havingAnimalsCharacteristics');
-                if (!hasTrait) {
-                    return false;
-                }
-            }
-
-            if (hasLivingHuman) {
-                // 检查从者是否具有活在当下的人类特性
-                const hasTrait = allServantTraits.includes('livingHuman');
-                if (!hasTrait) {
-                    return false;
-                }
-            }
-
-            if (hasLawfulAndGood) {
-                // 检查从者是否同时具有秩序和善特性
-                const hasLawful = allServantTraits.includes('alignmentLawful');
-                const hasGood = allServantTraits.includes('alignmentGood');
-                if (!hasLawful || !hasGood) {
-                    return false;
-                }
-            }
-
-            if (hasCasterClass) {
-                // 检查从者是否为术阶（Caster）
-                if (servant.className !== 'caster') {
-                    return false;
-                }
-            }
-
-            if (hasRiderClass) {
-                // 检查从者是否为骑阶（Rider）
-                if (servant.className !== 'rider') {
-                    return false;
-                }
-            }
-
-            if (hasLawfulAndFemale) {
-                // 检查从者是否同时具有秩序特性和女性性别
-                const hasLawful = allServantTraits.includes('alignmentLawful');
-                const hasFemale = allServantTraits.includes('genderFemale');
-                if (!hasLawful || !hasFemale) {
-                    return false;
-                }
-            }
-
-            if (hasStarOrEvil) {
-                // 检查从者是否具有星属性或恶阵营（任一满足即可）
-                const hasStar = allServantTraits.includes('attributeStar');
-                const hasEvil = allServantTraits.includes('alignmentEvil');
-                if (!hasStar && !hasEvil) {
-                    return false;
-                }
-            }
-
-            if (hasFSNServant) {
-                // 检查从者是否为 Fate/stay night 从者
-                const hasTrait = allServantTraits.includes('FSNServant');
-                if (!hasTrait) {
+            for (const trait of filters.bondCe) {
+                if (!matchesBondCETrait(trait, allServantTraits, servant.className)) {
                     return false;
                 }
             }

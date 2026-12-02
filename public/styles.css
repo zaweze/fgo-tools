@@ -1956,5 +1956,32 @@ h1 {
     opacity: 0.65; /* 已结束的卡片降低不透明度 */
 }
 
+/* ==========================================================================
+   前五最优方案切换按钮
+   ========================================================================== */
+.top-result-buttons {
+    display: flex;
+    gap: 8px;
+    margin: 12px 0;
+    flex-wrap: wrap;
+}
 
+.top-result-buttons button {
+    padding: 6px 14px;
+    border: 1px solid #ccc;
+    background: #f8f9fa;
+    cursor: pointer;
+    border-radius: 4px;
+    font-size: 13px;
+    transition: all 0.2s;
+}
 
+.top-result-buttons button:hover {
+    background: #e9ecef;
+}
+
+.top-result-buttons button.active {
+    background: #007bff;
+    color: white;
+    border-color: #007bff;
+}

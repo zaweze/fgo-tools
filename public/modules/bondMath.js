@@ -1,16 +1,15 @@
 import { BOND_CE_TRAIT_MAP, UNIVERSAL_BOND_CES, TEAM_SIZE } from './constants.js';
+import { getTraitCEBonusRate, getUniversalCEBonusValue } from './bondBonusRules.js';
 import { filterServantsByCriteria, isBondPendingOpen } from './utils.js';
 
 /**
  * 获取牵绊礼装的加成率
+ * 真值在共享规则模块里，此处保留导出名以服务现有调用方
  * @param {string} traitValue - 特性值
  * @returns {number} - 加成率
  */
 export function getBondCEBonusRate(traitValue) {
-    if (BOND_CE_TRAIT_MAP && BOND_CE_TRAIT_MAP[traitValue]) {
-        return BOND_CE_TRAIT_MAP[traitValue].bonusRate || 0.2;
-    }
-    return 0.2; // 默认 20%
+    return getTraitCEBonusRate(traitValue);
 }
 
 /**
@@ -62,13 +61,27 @@ export function isServantUpgradable(servant) {
 }
 
 /**
+ * 仅作为敌方/剧情图鉴存在的单位（如盖提亚、Beast Ⅳ、Ｅ－玛丽等）：不可编入队伍
+ * @param {Object} servant - 从者数据
+ * @returns {boolean} 是否为仅供图鉴使用的剧情 NPC
+ */
+export function isNpcOnlyServant(servant) {
+    if (!servant) return false;
+    if (servant.type === 'enemyCollectionDetail') return true;
+    const flags = servant.flags || [];
+    return Array.isArray(flags) ? flags.includes('onlyUseForNpc') : String(flags).includes('onlyUseForNpc');
+}
+
+/**
  * 根据用户选项筛选从者池
  * @param {Array} allServants - 所有从者数据
  * @param {Object} userOptions - 用户筛选选项
  * @returns {Array} 筛选后的从者池
  */
 export function filterServantsByUserOptions(allServants, userOptions) {
-    let filteredServants = [...allServants];
+    // 剧情 NPC 图鉴单位一律不参与组队规划：它们的 Cost 为 0，若不剔除会被优化器当成「零成本战力」选进队伍
+    const poolWithoutNpc = allServants.filter(servant => !isNpcOnlyServant(servant));
+    let filteredServants = poolWithoutNpc;
 
     if (userOptions.servantOwned || userOptions.servantUpgradable) {
         if (userOptions.servantOwned) {
@@ -83,7 +96,7 @@ export function filterServantsByUserOptions(allServants, userOptions) {
 
         if (filteredServants.length === 0) {
             console.warn('⚠️ 筛选后从者池为空，将使用所有从者');
-            filteredServants = allServants;
+            filteredServants = poolWithoutNpc;
         }
     }
 
@@ -136,7 +149,7 @@ export function buildOwnCEPool(userOptions) {
                     type: 'trait',
                     trait: traitKey,
                     name: typeof config === 'object' ? config.name : config,
-                    bonusRate: config.bonusRate || 0.2,
+                    bonusRate: getTraitCEBonusRate(traitKey),
                     cost: config.cost || 12
                 });
             }
@@ -165,7 +178,7 @@ export function buildSupportCEPool(userOptions) {
                     type: 'trait',
                     trait: traitKey,
                     name: typeof config === 'object' ? config.name : config,
-                    bonusRate: config.bonusRate || 0.2,
+                    bonusRate: getTraitCEBonusRate(traitKey),
                     cost: config.cost || 12
                 });
             }
@@ -226,14 +239,16 @@ export function readUserOptions() {
         servantOwned: document.getElementById('servant-owned')?.checked ?? true,
         servantUpgradable: document.getElementById('servant-upgradable')?.checked ?? true,
         // 活动加成选项 (收集所有当前被勾选的活动 ID)
+        // 形态契约：字符串数组。同一个对象既要原样发给优化器，又要喂给结算函数，
+        // 不能再是集合，否则调用方必须先在原地把它换掉才能发出去
         activeEventIds: (() => {
             const ids = new Set();
             document.querySelectorAll('.limit-event-chk, .campaign-event-chk').forEach(chk => {
                 if (chk.checked && chk.dataset.eventId) {
-                    ids.add(chk.dataset.eventId.toString());
+                    ids.add(String(chk.dataset.eventId));
                 }
             });
-            return ids;
+            return [...ids];
         })()
     };
 }
@@ -531,6 +546,7 @@ export function calculateTeamBondGain(team, userOptions = null) {
         if (ce && UNIVERSAL_BOND_CES[ce.universalType]) {
             universalCEs.push({
                 ...UNIVERSAL_BOND_CES[ce.universalType],
+                universalType: ce.universalType,
                 isSupport: isSupport,
                 position: position
             });
@@ -548,6 +564,7 @@ export function calculateTeamBondGain(team, userOptions = null) {
         if (extraCE && UNIVERSAL_BOND_CES[extraCE.universalType]) {
             universalCEs.push({
                 ...UNIVERSAL_BOND_CES[extraCE.universalType],
+                universalType: extraCE.universalType,
                 isSupport: isSupport,
                 position: position,
                 isExtra: true
@@ -589,62 +606,22 @@ export function calculateTeamBondGain(team, userOptions = null) {
         }
     });
 
-    // 计算通用加成礼装的加成
+    // 计算通用加成礼装的加成：「己方携带还是助战携带取哪个值」止于共享规则模块，这里只做逐人记账
     universalCEs.forEach((universalCE) => {
-        const ownServantsCount = team.filter(m => m && !m.isSupport && m.servant).length;
-
-        if (universalCE.id === 'universal_chaldea_lunchtime') {
-            // Chaldea Lunchtime：所有从者 +10%
-
-            // 记录每个从者吃到的加成
-            team.forEach((teamMember, i) => {
-                if (!teamMember || !teamMember.servant || teamMember.isSupport) return;
-                const ceBonusItem = {
-                    universalName: universalCE.name,
-                    bonus: universalCE.bonusRate,
-                    ceIndex: universalCE.position,  // 使用礼装所在的位置序号
-                    isUniversal: true
-                };
-                if (!servantCEBonusMap.has(teamMember.servant.id)) {
-                    servantCEBonusMap.set(teamMember.servant.id, []);
-                }
-                servantCEBonusMap.get(teamMember.servant.id).push(ceBonusItem);
-            });
-        } else if (universalCE.id === 'universal_chaldea_teatime') {
-            // Chaldea Teatime：根据装备位置决定加成
-            // 记录每个从者吃到的加成
-            team.forEach((teamMember, i) => {
-                if (!teamMember || !teamMember.servant || teamMember.isSupport) return;
-                const bonusRate = universalCE.isSupport ? universalCE.supportBonusRate : universalCE.ownBonusRate;
-                const ceBonusItem = {
-                    universalName: universalCE.name,
-                    bonus: bonusRate,
-                    ceIndex: universalCE.position,  // 使用礼装所在的位置序号
-                    isUniversal: true
-                };
-                if (!servantCEBonusMap.has(teamMember.servant.id)) {
-                    servantCEBonusMap.set(teamMember.servant.id, []);
-                }
-                servantCEBonusMap.get(teamMember.servant.id).push(ceBonusItem);
-            });
-        } else if (universalCE.id === 'universal_bond_5_ce') {
-            // 牵绊 5% 通用加成礼装：所有从者 +5%
-
-            // 记录每个从者吃到的加成
-            team.forEach((teamMember, i) => {
-                if (!teamMember || !teamMember.servant || teamMember.isSupport) return;
-                const ceBonusItem = {
-                    universalName: universalCE.name,
-                    bonus: universalCE.bonusRate,
-                    ceIndex: universalCE.position,  // 使用礼装所在的位置序号
-                    isUniversal: true
-                };
-                if (!servantCEBonusMap.has(teamMember.servant.id)) {
-                    servantCEBonusMap.set(teamMember.servant.id, []);
-                }
-                servantCEBonusMap.get(teamMember.servant.id).push(ceBonusItem);
-            });
-        }
+        const bonusRate = getUniversalCEBonusValue(universalCE, universalCE.isSupport);
+        team.forEach((teamMember) => {
+            if (!teamMember || !teamMember.servant || teamMember.isSupport) return;
+            const ceBonusItem = {
+                universalName: universalCE.name,
+                bonus: bonusRate,
+                ceIndex: universalCE.position,  // 使用礼装所在的位置序号
+                isUniversal: true
+            };
+            if (!servantCEBonusMap.has(teamMember.servant.id)) {
+                servantCEBonusMap.set(teamMember.servant.id, []);
+            }
+            servantCEBonusMap.get(teamMember.servant.id).push(ceBonusItem);
+        });
     });
 
     // 生成每个从者的详细信息
@@ -723,7 +700,8 @@ export function calculateTeamBondGain(team, userOptions = null) {
     // 重新计算考虑前排加成后的总牵绊获取量
     let adjustedTotalBondGain = 0;
     const opts = userOptions || readUserOptions();
-    const activeIds = opts && opts.activeEventIds ? opts.activeEventIds : new Set();
+    // 数组还是集合、元素是字符串还是数字都吃：在此按字符串归一，调用方不必再维持某种形态
+    const activeIds = new Set(Array.from((opts && opts.activeEventIds) || []).map(String));
     const allowMaxed = opts && opts.servantUpgradable === false;
     const currentEvents = window.currentEvents || [];
 
@@ -745,7 +723,7 @@ export function calculateTeamBondGain(team, userOptions = null) {
             let eventBonusSum = 0;
 
             currentEvents.forEach(evt => {
-                const isChecked = activeIds.has(evt.id.toString());
+                const isChecked = activeIds.has(String(evt.id));
                 if (isChecked && evt.campaigns && Array.isArray(evt.campaigns)) {
                     evt.campaigns.forEach(camp => {
                         const isFriendship = camp.target === 'questFriendship' || camp.target === 'friendship';

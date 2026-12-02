@@ -4,7 +4,7 @@ module.exports = {
 
     // 服务器配置
     server: {
-        port: process.env.PORT || 3000,
+        port: process.env.PORT || 3001,
         host: process.env.HOST || 'localhost'
     },
 

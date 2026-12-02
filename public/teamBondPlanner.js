@@ -1,9 +1,10 @@
 // 组队牵绊规划功能
 // Team Bond Planner - FGO 从者组队牵绊规划工具
 
-import { TEAM_SIZE, OWN_SERVANT_COUNT, UNIVERSAL_BOND_CES, BOND_CE_TRAIT_MAP } from './modules/constants.js';
+import { TEAM_SIZE, OWN_SERVANT_COUNT, UNIVERSAL_BOND_CES, BOND_CE_TRAIT_MAP, MIN_COST_LIMIT } from './modules/constants.js';
 import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, cacheBondCETraits, clearBondCEFilterCache, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, servantCostGroupCache, clearServantCostGroupCache, buildServantCostGroupCache } from './modules/bondMath.js';
 import { getBondOpenCap, isBondPendingOpen } from './modules/utils.js';
+import { getCEBonusValue, getUniversalCEBonusValue, getTraitCEBonusRate, sortCEsByBonusValue } from './modules/bondBonusRules.js';
 // 移除对 './app.js' 的直接导入以防止模块被浏览器二次实例化导致两套隔离状态副本的 Bug
 // 使用 Proxy 动态代理到共享的全局 window.allServants
 const allServants = new Proxy([], {
@@ -270,14 +271,8 @@ function updateTeamDisplay(team) {
             
             const extraCeRate = ceExtraElement.querySelector('.slot-bonus-rate');
             if (extraCeRate) {
-                let rate = 0;
-                const eCE = teamMember.extraCE;
-                if (eCE.universalType && UNIVERSAL_BOND_CES[eCE.universalType]) {
-                    rate = UNIVERSAL_BOND_CES[eCE.universalType].bonusRate || 0;
-                } else if (eCE.trait) {
-                    rate = getBondCEBonusRate(eCE.trait);
-                }
-                extraCeRate.textContent = `${(rate * 100).toFixed(0)}%`;
+                // 加成率取自共享规则模块：午茶按携带方取 5% / 15%，不在这里按类型重查一遍表
+                extraCeRate.textContent = `${(getCEBonusValue(teamMember.extraCE, isSupport) * 100).toFixed(0)}%`;
             }
             ceExtraElement.style.display = 'block';
         } else {
@@ -375,23 +370,10 @@ function updateTeamDisplay(team) {
         // 更新主概念礼装加成比率 (使用 :not(.slot-ce-extra) 与额外礼装位完全脱耦)
         const ceBonusRate = slotElement.querySelector('.slot-ce:not(.slot-ce-extra) .slot-bonus-rate');
         if (ceBonusRate) {
-            if (teamMember && teamMember.ce) {
-                let rate = 0;
-                const ce = teamMember.ce;
-                if (ce.universalType && UNIVERSAL_BOND_CES[ce.universalType]) {
-                    const universalCE = UNIVERSAL_BOND_CES[ce.universalType];
-                    if (ce.universalType === 'chaldea_teatime') {
-                        rate = isSupport ? (universalCE.supportBonusRate || 0) : (universalCE.ownBonusRate || 0);
-                    } else {
-                        rate = universalCE.bonusRate || universalCE.ownBonusRate || 0;
-                    }
-                } else if (ce.trait) {
-                    rate = getBondCEBonusRate(ce.trait);
-                }
-                ceBonusRate.textContent = `${(rate * 100).toFixed(0)}%`;
-            } else {
-                ceBonusRate.textContent = '0%';
-            }
+            // 与额外礼装位共用同一份口径，助战携带的午茶在这里同样显示 +15%
+            ceBonusRate.textContent = teamMember && teamMember.ce
+                ? `${(getCEBonusValue(teamMember.ce, isSupport) * 100).toFixed(0)}%`
+                : '0%';
         }
 
         // --- 新增：更新可替换从者列表 ---
@@ -422,6 +404,17 @@ function updateTeamDisplay(team) {
 }
 
 /**
+ * Cost 预算统一口径：所有地方都走这里，不再各自兜底。
+ * 抓到账号的 costMax 就用它；costMax 缺失或异常时按 MIN_COST_LIMIT(56) 兜底——
+ * 御主 1 级的上限就是 56，不存在比它更小的合法预算，故取两者较大值而不是把 0 当「不限制」。
+ */
+function getCostLimit() {
+    const masterUser = window.masterUser || null;
+    const costMax = Number(masterUser && masterUser.costMax) || 0;
+    return Math.max(costMax, MIN_COST_LIMIT);
+}
+
+/**
  * 更新队伍统计信息显示
  */
 function updateTeamStats(team) {
@@ -430,21 +423,14 @@ function updateTeamStats(team) {
     const costResult = calculateTeamCost(team);
     const totalCostElement = document.getElementById('team-total-cost');
     if (totalCostElement) {
-        const masterUser = window.masterUser || null;
-        const costLimit = masterUser ? (masterUser.costMax || 0) : 0;
-
-        if (costLimit > 0) {
-            totalCostElement.textContent = `${costResult.totalCost} / ${costLimit}`;
-            if (costResult.totalCost > costLimit) {
-                totalCostElement.classList.add('cost-exceeded');
-                totalCostElement.title = `超出 Cost 上限 ${costResult.totalCost - costLimit} 点`;
-            } else {
-                totalCostElement.classList.remove('cost-exceeded');
-                totalCostElement.title = '';
-            }
+        const costLimit = getCostLimit();
+        totalCostElement.textContent = `${costResult.totalCost} / ${costLimit}`;
+        if (costResult.totalCost > costLimit) {
+            totalCostElement.classList.add('cost-exceeded');
+            totalCostElement.title = `超出 Cost 上限 ${costResult.totalCost - costLimit} 点`;
         } else {
-            totalCostElement.textContent = costResult.totalCost;
             totalCostElement.classList.remove('cost-exceeded');
+            totalCostElement.title = '';
         }
     }
 
@@ -581,25 +567,24 @@ function generateOptimizedRandomTeam() {
                 if (ce.type === 'trait') {
                     const cachedList = bondCEFilterCache.get(ce.trait);
                     if (cachedList && cachedList.some(cached => cached.id === servant.id)) totalBonus += getBondCEBonusRate(ce.trait);
-                } else if (ce.type === 'universal') {
-                    if (ce.universalType === 'chaldea_lunchtime') totalBonus += 0.1;
-                    else if (ce.universalType === 'bond_5_ce') totalBonus += 0.05;
+                } else {
+                    totalBonus += getUniversalCEBonusValue(ce, false);
                 }
             }
             // 助战主礼装加成
-            if (selectedSupportCE.type === 'universal' && selectedSupportCE.universalType === 'chaldea_teatime') totalBonus += 0.15;
-            else if (selectedSupportCE.type === 'trait') {
+            if (selectedSupportCE.type === 'trait') {
                 const cachedList = bondCEFilterCache.get(selectedSupportCE.trait);
                 if (cachedList && cachedList.some(cached => cached.id === servant.id)) totalBonus += getBondCEBonusRate(selectedSupportCE.trait);
+            } else {
+                totalBonus += getUniversalCEBonusValue(selectedSupportCE, true);
             }
-            // 助战额外礼装加成
+            // 助战额外礼装加成（助战两个槽位等价，午茶只要挂在助战身上就是 +15%）
             if (selectedSupportExtraCE) {
-                if (selectedSupportExtraCE.type === 'universal') {
-                    if (selectedSupportExtraCE.universalType === 'chaldea_lunchtime') totalBonus += 0.1;
-                    else if (selectedSupportExtraCE.universalType === 'bond_5_ce') totalBonus += 0.05;
-                } else if (selectedSupportExtraCE.type === 'trait') {
+                if (selectedSupportExtraCE.type === 'trait') {
                     const cachedList = bondCEFilterCache.get(selectedSupportExtraCE.trait);
                     if (cachedList && cachedList.some(cached => cached.id === servant.id)) totalBonus += getBondCEBonusRate(selectedSupportExtraCE.trait);
+                } else {
+                    totalBonus += getUniversalCEBonusValue(selectedSupportExtraCE, true);
                 }
             }
             return { servant, totalBonus };
@@ -612,11 +597,7 @@ function generateOptimizedRandomTeam() {
             return b.totalBonus - a.totalBonus;
         });
 
-        const sortedCEs = [...selectedCEs].sort((a, b) => {
-            const rateA = a.type === 'universal' ? (a.universalType === 'chaldea_lunchtime' ? 0.1 : 0.05) : getBondCEBonusRate(a.trait);
-            const rateB = b.type === 'universal' ? (b.universalType === 'chaldea_lunchtime' ? 0.1 : 0.05) : getBondCEBonusRate(b.trait);
-            return rateB - rateA;
-        });
+        const sortedCEs = sortCEsByBonusValue(selectedCEs);
 
         const frontRowPositions = [0, 1, 2].filter(p => p !== supportIndex);
         const backRowPositions = [3, 4, 5].filter(p => p !== supportIndex);
@@ -644,7 +625,7 @@ function generateOptimizedRandomTeam() {
                         bonus = getBondCEBonusRate(ce.trait);
                     }
                 } else if (ce.type === 'universal') {
-                    bonus = ce.universalType === 'chaldea_lunchtime' ? 0.1 : 0.05;
+                    bonus = getCEBonusValue(ce);
                 }
                 if (bonus > maxBonus) {
                     maxBonus = bonus;
@@ -698,9 +679,8 @@ function generateOptimizedRandomTeam() {
 
         // 校验 Cost 并重试限制
         const costResult = calculateTeamCost(team);
-        const masterUser = window.masterUser || null;
-        const costLimit = masterUser ? (masterUser.costMax || 0) : 0;
-        if (costLimit > 0 && costResult.totalCost > costLimit) {
+        const costLimit = getCostLimit();
+        if (costResult.totalCost > costLimit) {
             const currentRetryCount = parseInt(window.generateTeamRetryCount || '0');
             if (currentRetryCount < 3) {
                 window.generateTeamRetryCount = currentRetryCount + 1;
@@ -756,25 +736,21 @@ function generateOptimizedRandomTeam() {
             if (ce.type === 'trait') {
                 const cachedList = bondCEFilterCache.get(ce.trait);
                 if (cachedList && cachedList.some(cached => cached.id === servant.id)) totalBonus += getBondCEBonusRate(ce.trait);
-            } else if (ce.type === 'universal') {
-                if (ce.universalType === 'chaldea_lunchtime') totalBonus += 0.1;
-                else if (ce.universalType === 'bond_5_ce') totalBonus += 0.05;
+            } else {
+                totalBonus += getUniversalCEBonusValue(ce, false);
             }
         }
-        if (selectedSupportCE.type === 'universal' && selectedSupportCE.universalType === 'chaldea_teatime') totalBonus += 0.15;
-        else if (selectedSupportCE.type === 'trait') {
+        if (selectedSupportCE.type === 'trait') {
             const cachedList = bondCEFilterCache.get(selectedSupportCE.trait);
             if (cachedList && cachedList.some(cached => cached.id === servant.id)) totalBonus += getBondCEBonusRate(selectedSupportCE.trait);
+        } else {
+            totalBonus += getUniversalCEBonusValue(selectedSupportCE, true);
         }
         return { servant, totalBonus };
     });
 
     servantBonusList.sort((a, b) => b.totalBonus - a.totalBonus);
-    const sortedCEs = [...selectedCEs].sort((a, b) => {
-        const rateA = a.type === 'universal' ? (a.universalType === 'chaldea_lunchtime' ? 0.1 : 0.05) : getBondCEBonusRate(a.trait);
-        const rateB = b.type === 'universal' ? (b.universalType === 'chaldea_lunchtime' ? 0.1 : 0.05) : getBondCEBonusRate(a.trait);
-        return rateB - rateA;
-    });
+    const sortedCEs = sortCEsByBonusValue(selectedCEs);
 
     const frontRowPositions = [0, 1, 2].filter(p => p !== supportIndex);
     const backRowPositions = [3, 4, 5].filter(p => p !== supportIndex);
@@ -807,9 +783,8 @@ function generateOptimizedRandomTeam() {
     });
 
     const costResult = calculateTeamCost(team);
-    const masterUser = window.masterUser || null;
-    const costLimit = masterUser ? (masterUser.costMax || 0) : 0;
-    if (costLimit > 0 && costResult.totalCost > costLimit) {
+    const costLimit = getCostLimit();
+    if (costResult.totalCost > costLimit) {
         const currentRetryCount = parseInt(window.generateTeamRetryCount || '0');
         if (currentRetryCount < 3) {
             window.generateTeamRetryCount = currentRetryCount + 1;
@@ -846,9 +821,6 @@ function calculateOptimalBond() {
     }
 
     const userOptions = readUserOptions();
-    if (userOptions.activeEventIds instanceof Set) {
-        userOptions.activeEventIds = Array.from(userOptions.activeEventIds);
-    }
     let filteredServants = filterServantsByUserOptions(allServants, userOptions);
 
     let grandServants = [];
@@ -866,8 +838,7 @@ function calculateOptimalBond() {
 
     buildServantCostGroupCache(filteredServants);
 
-    const masterUser = window.masterUser || null;
-    const costLimit = masterUser ? (masterUser.costMax || 54) : 54;
+    const costLimit = getCostLimit();
     const cePool = buildOwnCEPool(userOptions);
     const supportCEPool = buildSupportCEPool(userOptions);
     const btnCalculate = document.getElementById('btn-calculate-optimal');
@@ -878,7 +849,7 @@ function calculateOptimalBond() {
         btnCalculate.style.backgroundColor = '#17a2b8';
     }
 
-    const worker = new Worker('/optimal-bond-worker.js');
+    const worker = new Worker('/optimal-bond-worker.js', { type: 'module' });
     worker.postMessage({
         action: 'calculate',
         payload: {
@@ -886,7 +857,6 @@ function calculateOptimalBond() {
             supportCEPool: [...supportCEPool], // 发送全量助战礼装池
             servantCostGroupCacheArray: Array.from(servantCostGroupCache.entries()),
             cePool: cePool,
-            bondCEMap: BOND_CE_TRAIT_MAP,
             mode: currentTeamMode,
             selectedClass: currentGrandClass,
             grandServants: grandServants,
@@ -897,9 +867,12 @@ function calculateOptimalBond() {
 
     worker.onmessage = function (e) {
         if (e.data.status === 'done') {
-            const { bestTeamConfig } = e.data.data;
-            if (bestTeamConfig) {
-                updateTeamDisplay(bestTeamConfig.team);
+            const { topResults, evaluationCount, dupSkipped } = e.data.data;
+            console.log(`[Team Planner] 计算完成：保留 ${(topResults || []).length} 个不同方案，去重丢弃 ${dupSkipped || 0} 次等价枚举，共评估 ${evaluationCount || 0} 次`);
+            if (topResults && topResults.length > 0) {
+                window.__topResults = topResults;
+                renderTopResultButtons(topResults.length);
+                showTopResult(0); // 默认显示最优
             } else {
                 alert('未能计算出最优牵绊配置，请调整筛选条件后重试');
             }
@@ -937,6 +910,35 @@ function calculateOptimalBond() {
 }
 
 /**
+ * 渲染前五最优方案切换按钮
+ */
+function renderTopResultButtons(count) {
+    const container = document.getElementById('top-result-buttons');
+    if (!container) return;
+    container.innerHTML = '';
+    for (let i = 0; i < count; i++) {
+        const btn = document.createElement('button');
+        btn.textContent = `方案 ${i + 1}`;
+        btn.dataset.index = i;
+        btn.onclick = () => showTopResult(i);
+        container.appendChild(btn);
+    }
+}
+
+/**
+ * 显示指定索引的最优方案
+ */
+function showTopResult(index) {
+    const results = window.__topResults;
+    if (!results || !results[index]) return;
+    updateTeamDisplay(results[index].team);
+    // 高亮当前按钮
+    document.querySelectorAll('#top-result-buttons button').forEach((btn, i) => {
+        btn.classList.toggle('active', i === index);
+    });
+}
+
+/**
  * 初始化特性礼装选择选项
  */
 function initTraitCEOptions() {
@@ -951,7 +953,7 @@ function initTraitCEOptions() {
     container.innerHTML = '';
     Object.entries(BOND_CE_TRAIT_MAP).forEach(([traitKey, config]) => {
         const traitName = typeof config === 'object' ? config.name : config;
-        const bonusRate = (config.bonusRate || 0.2) * 100;
+        const bonusRate = getTraitCEBonusRate(traitKey) * 100;
 
         const label = document.createElement('label');
         label.className = 'checkbox-label';
@@ -1224,115 +1226,6 @@ function initPlannerMarkBtnEvents() {
             }
         }
     });
-}
-
-/**
- * 下列为底层缓存与笛卡尔积计算辅助函数
- */
-function generateAllTeamCombinations(costLimit) {
-    if (costLimit === undefined || costLimit === null) {
-        const masterUser = window.masterUser || null;
-        costLimit = masterUser ? (masterUser.costMax || 54) : 54;
-    }
-    const servantCosts = [16, 12, 7, 4, 3];
-    const validCombinations = [];
-
-    for (let servantCount = 4; servantCount <= 5; servantCount++) {
-        const servantCombinations = servantCombinationsCache[servantCount];
-        for (const servantCombo of servantCombinations) {
-            const servantTotalCost = servantCombo.reduce((a, b) => a + b, 0);
-            if (servantTotalCost > costLimit) continue;
-            const maxCECount = Math.min(servantCount, Math.floor((costLimit - servantTotalCost) / 9));
-            for (let ceCount = 0; ceCount <= maxCECount; ceCount++) {
-                const has9Options = [false, true];
-                for (const has9 of has9Options) {
-                    const cacheKey = `${ceCount}-${has9}`;
-                    const ceCombinations = ceCombinationsCache[cacheKey] || [];
-                    for (const ceCombo of ceCombinations) {
-                        const ceTotalCost = ceCombo.reduce((a, b) => a + b, 0);
-                        const totalCost = servantTotalCost + ceTotalCost;
-                        const remainingCost = costLimit - totalCost;
-                        if (totalCost <= costLimit) {
-                            let isOptimal = true;
-                            if (servantCount < 5 && remainingCost >= 3) isOptimal = false;
-                            if (isOptimal && ceCount < servantCount) {
-                                if (!has9 && remainingCost >= 9) isOptimal = false;
-                                else if (has9 && remainingCost >= 12) isOptimal = false;
-                            }
-                            if (isOptimal) {
-                                validCombinations.push({
-                                    servantCount,
-                                    servantCosts: [...servantCombo].sort((a, b) => b - a),
-                                    ceCount,
-                                    ceCosts: [...ceCombo].sort((a, b) => b - a),
-                                    totalCost,
-                                    remainingCost
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    return validCombinations;
-}
-
-function getCombinationsWithRepetition(values, count) {
-    const results = [];
-    function backtrack(current, start) {
-        if (current.length === count) {
-            results.push([...current]);
-            return;
-        }
-        for (let i = start; i < values.length; i++) {
-            current.push(values[i]);
-            backtrack(current, i);
-            current.pop();
-        }
-    }
-    backtrack([], 0);
-    return results;
-}
-
-function getCECombinations(costs, count) {
-    if (count === 0) return [[]];
-    const results = [];
-    const [cost12, cost9] = costs;
-    for (let count9 = 0; count9 <= Math.min(1, count); count9++) {
-        const count12 = count - count9;
-        const combo = [];
-        for (let i = 0; i < count12; i++) combo.push(cost12);
-        for (let i = 0; i < count9; i++) combo.push(cost9);
-        results.push(combo);
-    }
-    return results;
-}
-
-const servantCombinationsCache = { 4: null, 5: null };
-const ceCombinationsCache = {};
-function initCombinationCaches() {
-    const servantCosts = [16, 12, 7, 4, 3];
-    servantCombinationsCache[4] = getCombinationsWithRepetition(servantCosts, 4);
-    servantCombinationsCache[5] = getCombinationsWithRepetition(servantCosts, 5);
-    for (let count = 0; count <= 5; count++) {
-        const combos = getCECombinations([12, 9], count);
-        ceCombinationsCache[`${count}-false`] = combos.filter(combo => !combo.includes(9));
-        ceCombinationsCache[`${count}-true`] = combos.filter(combo => combo.includes(9));
-    }
-}
-initCombinationCaches();
-
-function cartesianProduct(...arrays) {
-    if (arrays.length === 0) return [[]];
-    const [first, ...rest] = arrays;
-    if (rest.length === 0) return first.map(item => [item]);
-    const restProduct = cartesianProduct(...rest);
-    const result = [];
-    for (const item of first) {
-        for (const combo of restProduct) result.push([item, ...combo]);
-    }
-    return result;
 }
 
 window.initPlannerEventsUI = function() {

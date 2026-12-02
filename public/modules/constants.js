@@ -4,6 +4,10 @@
 export const TEAM_SIZE = 6;
 export const OWN_SERVANT_COUNT = 5;
 
+// 队伍 Cost 预算下限：御主 1 级的 Cost 上限就是 56，账号数据不可能低于这个值，
+// 因此 costMax 缺失或异常偏小时统一按它兜底
+export const MIN_COST_LIMIT = 56;
+
 // 从者初始牵绊等级上限（即尚未做任何等级突破时可开放到的最高牵绊等级）
 export const DEFAULT_BOND_INITIAL_CAP = 10;
 
