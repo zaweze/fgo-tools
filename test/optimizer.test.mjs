@@ -130,6 +130,37 @@ test('全队型活动 provider 入队后全队加成生效', () => {
     assert.ok(hasProvider, '提供者应入队');
 });
 
+test('同加成可选：不含已入选从者、不含自己、不重复', () => {
+    const servants = [
+        // 同一从者的两个同 Cost 形态，用于验证替代名单不会把同一个名字放两次
+        makeServant({
+            id: 1,
+            name: '双形态',
+            cost: 3,
+            forms: [
+                {k: 'asc0', n: '灵基再临1', c: 3, t: []},
+                {k: 'asc3', n: '灵基再临4', c: 3, t: []}
+            ]
+        }),
+        ...Array.from({length: 6}, (_, i) => makeServant({id: i + 2, name: '从者' + (i + 2), cost: 3, traits: []}))
+    ];
+
+    const result = runOptimize({servants, costLimit: 15});
+    assert.ok(result.topResults.length > 0);
+
+    for (const row of result.topResults) {
+        const ownMembers = row.team.filter(member => member && !member.isSupport);
+        const teamNames = ownMembers.map(member => member.servant.name);
+        for (const member of ownMembers) {
+            assert.ok(!member.alternatives.includes(member.servant.name), '替代名单不能包含自己');
+            assert.equal(new Set(member.alternatives).size, member.alternatives.length, '替代名单不能重复');
+            for (const name of member.alternatives) {
+                assert.ok(!teamNames.includes(name), '替代名单不能包含已入选从者');
+            }
+        }
+    }
+});
+
 test('按形态匹配特性：只选有该特性的形态', () => {
     const servant = makeServant({
         id: 1,

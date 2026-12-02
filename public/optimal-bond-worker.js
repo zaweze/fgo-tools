@@ -541,9 +541,17 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
     };
 
     const availableSlots = [0, 1, 2, 3, 4, 5].filter(i => i !== supportPos);
-    const placedIds = new Set();
     const radiation = Math.floor(CONTEXT.baseBond * 25 * (result.best.P || 0) / 100);
     const bucketByCost = new Map((result.buckets || []).map(bucket => [bucket.cost, bucket]));
+
+    // 已入选的从者（含冠位/15 绊 provider），同加成可选里必须排除它们
+    const chosenIds = new Set();
+    for (const item of result.best.chosen) chosenIds.add(String(item.entry.svt.id));
+    for (const entry of result.best.providerEntries) chosenIds.add(String(entry.svt.id));
+    for (const entry of result.reserved) {
+        if (entry.is15 && !entry.upgradable) chosenIds.add(String(entry.svt.id));
+    }
+
     let slotIndex = 0;
 
     const place = (entry, points) => {
@@ -553,13 +561,19 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
 
         // 同加成可选：同 Cost 桶内、扣除 15 绊辐射后点数相同的其他从者
         const bucket = bucketByCost.get(entry.cost);
+        const seenAltIds = new Set();
         const alternatives = bucket
             ? bucket.candidates
-                .filter(candidate => candidate.base === points - radiation && !placedIds.has(candidate.entry.svt.id))
+                .filter(candidate => {
+                    const candidateId = String(candidate.entry.svt.id);
+                    if (candidate.base !== points - radiation) return false;
+                    if (chosenIds.has(candidateId)) return false;
+                    if (seenAltIds.has(candidateId)) return false;
+                    seenAltIds.add(candidateId);
+                    return true;
+                })
                 .map(candidate => candidate.entry.svt.name)
             : [];
-
-        placedIds.add(entry.svt.id);
         team[slot] = {
             servant: entry.svt,
             formKey: entry.form.k,

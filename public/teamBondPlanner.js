@@ -155,15 +155,15 @@ function updateTeamDisplay(team) {
                     }
                 }
 
-                // 形态标识：显示优化器选中的再临/灵衣名（只有多形态从者才显示）
+                // 形态标识：仅当该从者存在多个形态（再临/灵衣）时才显示，单形态不占空间
                 let formBadge = slotServant.querySelector('.form-badge');
                 const servantForms = Array.isArray(teamMember.servant.forms) ? teamMember.servant.forms : [];
                 const formName = teamMember.formName
                     || (servantForms.length > 1 ? servantForms[0].n : '');
                 const showFormBadge = !teamMember.isSupport
+                    && servantForms.length > 1
                     && !!formName
-                    && formName !== '默认'
-                    && (servantForms.length > 1 || !!teamMember.formName);
+                    && formName !== '默认';
 
                 if (showFormBadge) {
                     if (!formBadge) {
