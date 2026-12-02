@@ -337,24 +337,6 @@ export function cacheBondCETraits(allServants) {
         // 直接使用特性值作为缓存键
         bondCEFilterCache.set(trait.value, cachedResult);
     });
-
-    // 为每个从者添加受加成的特性礼装列表
-    allServants.forEach(servant => {
-        // 找出该从者受哪些特性礼装加成
-        const applicableTraits = [];
-
-        bondCeTraits.forEach(trait => {
-            const cachedServants = bondCEFilterCache.get(trait.value) || [];
-            const isMatched = cachedServants.some(s => s.id === servant.id);
-
-            if (isMatched) {
-                applicableTraits.push(trait.value);
-            }
-        });
-
-        // 添加到从者对象上
-        servant.bondCETraits = applicableTraits;
-    });
 }
 
 /**
@@ -702,7 +684,6 @@ export function calculateTeamBondGain(team, userOptions = null) {
     const opts = userOptions || readUserOptions();
     // 数组还是集合、元素是字符串还是数字都吃：在此按字符串归一，调用方不必再维持某种形态
     const activeIds = new Set(Array.from((opts && opts.activeEventIds) || []).map(String));
-    const allowMaxed = opts && opts.servantUpgradable === false;
     const currentEvents = window.currentEvents || [];
 
     details.forEach(detail => {

@@ -979,23 +979,21 @@ function resetFilters() {
         servantSearchInput.value = '';
     }
 
-    // 重置数据并应用默认排序（按序号倒序）
-    filteredServants = [...allServants];
-    // 应用默认排序：按 collectionNo 倒序
-    filteredServants.sort((a, b) => {
-        const valueA = a.collectionNo;
-        const valueB = b.collectionNo;
-        let comparison;
-        if (valueA < valueB) comparison = -1;
-        else if (valueA > valueB) comparison = 1;
-        else comparison = 0;
-        // 由于是倒序，返回 -comparison
-        return -comparison;
-    });
-    filterSummary.textContent = '当前显示: 全部从者';
-    currentPage = 1;
-    showPage(currentPage);
-    setupPagination();
+    // 恢复初始状态：默认只显示已拥有，并按 No. 降序（与首次进入页面一致）
+    filters.owned.add('owned');
+    document.querySelector('#owned-filters .filter-option[data-value="owned"]')?.classList.add('selected');
+
+    currentSortColumn = 'no';
+    currentSortDirection = 'desc';
+
+    const bondOnlyCheckbox = document.getElementById('filter-bond-only');
+    if (bondOnlyCheckbox) {
+        bondOnlyCheckbox.checked = false;
+        refreshEventVisibility();
+    }
+
+    // applyFilters 内部会重新筛选、排序并刷新排序指示器，这里不再维护第二份排序逻辑
+    applyFilters();
 }
 
 // 更新筛选摘要
@@ -1253,9 +1251,6 @@ function showPage(page) {
         const bondGrowth = servant.bondGrowth || [];
         let nextFriendship = '-';
 
-        // 确定牵绊等级显示文本
-        let friendshipRankDisplay = '-';
-
         // 初始化diamonds变量
         let diamonds = '';
 
@@ -1330,8 +1325,6 @@ function showPage(page) {
 
                     diamonds += '</div></div>';
                 }
-
-                friendshipRankDisplay = `<span class="current-rank">${friendshipRank}</span>/${friendshipRank} <span class="pending-indicator">待开放</span> ${diamonds}`;
             } else {
                 // 牵绊等级未达到需要开放的等级或已开放，使用文字显示
                 let rankText = '';
@@ -1485,7 +1478,6 @@ function showPage(page) {
         } else {
             // 从者未拥有，牵绊相关显示都不适用
             nextFriendship = '-';
-            friendshipRankDisplay = '-';
         }
 
         if (servant.isGrandSvt) {

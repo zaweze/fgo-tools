@@ -1,8 +1,8 @@
 // 组队牵绊规划功能
 // Team Bond Planner - FGO 从者组队牵绊规划工具
 
-import { TEAM_SIZE, OWN_SERVANT_COUNT, UNIVERSAL_BOND_CES, BOND_CE_TRAIT_MAP, MIN_COST_LIMIT } from './modules/constants.js';
-import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, cacheBondCETraits, clearBondCEFilterCache, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, servantCostGroupCache, clearServantCostGroupCache, buildServantCostGroupCache, isServantUpgradable } from './modules/bondMath.js';
+import { UNIVERSAL_BOND_CES, BOND_CE_TRAIT_MAP, MIN_COST_LIMIT } from './modules/constants.js';
+import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, servantCostGroupCache, buildServantCostGroupCache, isServantUpgradable } from './modules/bondMath.js';
 import { getBondMarkTarget } from './modules/utils.js';
 import { getCEBonusValue, getUniversalCEBonusValue, getTraitCEBonusRate, sortCEsByBonusValue } from './modules/bondBonusRules.js';
 import { markServantBond, unmarkServantBond, confirmThenRun } from './modules/friendshipApi.js';
@@ -396,6 +396,12 @@ function updateTeamDisplay(team) {
             alternativesContainer.innerHTML = '';
             alternativesContainer.style.display = 'none';
         }
+    }
+
+    // 调试断言：队伍结构不合法时给出提示（正常流程由优化器/随机组队保证）
+    const validation = validateTeam(team, currentTeamMode, currentGrandClass);
+    if (!validation.valid) {
+        console.warn('[Team Planner] 队伍结构校验未通过:', validation.error);
     }
 
     updateTeamStats(team);
@@ -796,6 +802,37 @@ function generateOptimizedRandomTeam() {
     if (typeof updateTeamDisplay === 'function') updateTeamDisplay(team);
 }
 
+// ==================== 优化器任务生命周期 ====================
+// 同一时刻只允许一个 Worker 在跑：重复计算或切换模式时先终止旧任务，
+// 避免旧结果在切换后被写回面板，也避免按钮一直卡在禁用态
+let activeWorker = null;
+let calcTimer = null;
+let calculateButtonState = null;
+
+function stopActiveCalc() {
+    if (calcTimer) {
+        clearTimeout(calcTimer);
+        calcTimer = null;
+    }
+    if (activeWorker) {
+        activeWorker.terminate();
+        activeWorker = null;
+    }
+    if (calculateButtonState) {
+        const {button, text} = calculateButtonState;
+        button.disabled = false;
+        button.innerHTML = text;
+        button.style.backgroundColor = '';
+        calculateButtonState = null;
+    }
+}
+
+function clearTopResults() {
+    window.__topResults = null;
+    const container = document.getElementById('top-result-buttons');
+    if (container) container.innerHTML = '';
+}
+
 /**
  * 计算当前最优牵绊配置
  */
@@ -819,6 +856,10 @@ function calculateOptimalBond() {
     }
 
     const userOptions = readUserOptions();
+    // 先终止可能还在跑的上一轮任务，避免两份结果互相覆盖
+    stopActiveCalc();
+    clearTopResults();
+
     let filteredServants = filterServantsByUserOptions(allServants, userOptions);
 
     let grandServants = [];
@@ -846,8 +887,24 @@ function calculateOptimalBond() {
         btnCalculate.innerHTML = '⚙️ 后台高性能计算中...';
         btnCalculate.style.backgroundColor = '#17a2b8';
     }
+    calculateButtonState = btnCalculate ? {button: btnCalculate, text: originalText} : null;
 
-    const worker = new Worker('/optimal-bond-worker.js', { type: 'module' });
+    let worker;
+    try {
+        worker = new Worker('/optimal-bond-worker.js', { type: 'module' });
+    } catch (err) {
+        console.error('创建优化器 Worker 失败:', err);
+        alert('计算模块加载失败，请刷新页面后重试');
+        stopActiveCalc();
+        return null;
+    }
+
+    activeWorker = worker;
+    calcTimer = setTimeout(() => {
+        alert('计算超时（30 秒），已终止本次计算，请缩小筛选范围后重试');
+        stopActiveCalc();
+    }, 30000);
+
     worker.postMessage({
         action: 'calculate',
         payload: {
@@ -868,27 +925,29 @@ function calculateOptimalBond() {
             const { topResults, evaluationCount, dupSkipped } = e.data.data;
             console.log(`[Team Planner] 计算完成：保留 ${(topResults || []).length} 个不同方案，去重丢弃 ${dupSkipped || 0} 次等价枚举，共评估 ${evaluationCount || 0} 次`);
             if (topResults && topResults.length > 0) {
+                // 一致性检查：优化器分数与页面结算函数必须给出同一个数，否则说明两处公式已经漂移
+                const mismatches = topResults.map((result, index) => ({
+                    index: index,
+                    workerScore: result.totalScore,
+                    pageScore: calculateTeamBondGain(result.team, userOptions).totalBondGain
+                })).filter(item => Math.abs(item.workerScore - item.pageScore) > 1e-6);
+
+                window.__scoreMismatch = mismatches.length > 0 ? mismatches : null;
+                if (mismatches.length > 0) {
+                    console.warn('[Team Planner] 优化器与页面结算口径不一致:', mismatches);
+                }
+
                 window.__topResults = topResults;
                 renderTopResultButtons(topResults.length);
                 showTopResult(0); // 默认显示最优
             } else {
                 alert('未能计算出最优牵绊配置，请调整筛选条件后重试');
             }
-            if (btnCalculate) {
-                btnCalculate.disabled = false;
-                btnCalculate.innerHTML = originalText;
-                btnCalculate.style.backgroundColor = '';
-            }
-            worker.terminate();
+            stopActiveCalc();
         } else if (e.data.status === 'error') {
             console.error('Worker 计算出错:', e.data.error, e.data.stack);
             alert('高性能计算过程中发生错误: ' + e.data.error);
-            if (btnCalculate) {
-                btnCalculate.disabled = false;
-                btnCalculate.innerHTML = originalText;
-                btnCalculate.style.backgroundColor = '';
-            }
-            worker.terminate();
+            stopActiveCalc();
         } else if (e.data.status === 'progress') {
             if (btnCalculate) {
                 btnCalculate.innerHTML = `⚙️ 计算中 (${e.data.data.count})...`;
@@ -898,12 +957,8 @@ function calculateOptimalBond() {
 
     worker.onerror = function (err) {
         console.error('Worker 严重加载错误:', err);
-        if (btnCalculate) {
-            btnCalculate.disabled = false;
-            btnCalculate.innerHTML = originalText;
-            btnCalculate.style.backgroundColor = '';
-        }
-        worker.terminate();
+        alert('计算模块加载失败，请刷新页面后重试');
+        stopActiveCalc();
     };
 }
 
@@ -992,6 +1047,10 @@ function initModeToggle() {
             currentTeamMode = selectedMode;
             window.currentTeamMode = currentTeamMode;
 
+            // 模式变了，上一轮算出的队伍不再适用：终止在算任务并清掉旧方案
+            stopActiveCalc();
+            clearTopResults();
+
             // 切换标签高亮
             tabs.forEach(t => t.classList.remove('active'));
             tab.classList.add('active');
@@ -1057,35 +1116,12 @@ if (document.readyState === 'loading') {
         initModeToggle();
         initGrandClassSelector();
         initPlannerMarkBtnEvents();
-        initEventBonusToggleEvents();
     });
 } else {
     initTraitCEOptions();
     initModeToggle();
     initGrandClassSelector();
     initPlannerMarkBtnEvents();
-    initEventBonusToggleEvents();
-}
-
-/**
- * 初始化活动加成开关的事件绑定，以便在切换加成规则时实时刷新队伍加成显示
- */
-function initEventBonusToggleEvents() {
-    const passiveBonusCheckbox = document.getElementById('event-passive-bonus');
-    const campaignBonusCheckbox = document.getElementById('event-campaign-bonus');
-    
-    const handleChange = () => {
-        if (currentTeamData) {
-            updateTeamDisplay(currentTeamData);
-        }
-    };
-
-    if (passiveBonusCheckbox) {
-        passiveBonusCheckbox.addEventListener('change', handleChange);
-    }
-    if (campaignBonusCheckbox) {
-        campaignBonusCheckbox.addEventListener('change', handleChange);
-    }
 }
 
 /**
