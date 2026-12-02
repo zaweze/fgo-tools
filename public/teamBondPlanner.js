@@ -2,9 +2,10 @@
 // Team Bond Planner - FGO 从者组队牵绊规划工具
 
 import { TEAM_SIZE, OWN_SERVANT_COUNT, UNIVERSAL_BOND_CES, BOND_CE_TRAIT_MAP, MIN_COST_LIMIT } from './modules/constants.js';
-import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, cacheBondCETraits, clearBondCEFilterCache, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, servantCostGroupCache, clearServantCostGroupCache, buildServantCostGroupCache } from './modules/bondMath.js';
-import { getBondOpenCap, isBondPendingOpen } from './modules/utils.js';
+import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, cacheBondCETraits, clearBondCEFilterCache, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, servantCostGroupCache, clearServantCostGroupCache, buildServantCostGroupCache, isServantUpgradable } from './modules/bondMath.js';
+import { getBondMarkTarget } from './modules/utils.js';
 import { getCEBonusValue, getUniversalCEBonusValue, getTraitCEBonusRate, sortCEsByBonusValue } from './modules/bondBonusRules.js';
+import { markServantBond, unmarkServantBond, confirmThenRun } from './modules/friendshipApi.js';
 // 移除对 './app.js' 的直接导入以防止模块被浏览器二次实例化导致两套隔离状态副本的 Bug
 // 使用 Proxy 动态代理到共享的全局 window.allServants
 const allServants = new Proxy([], {
@@ -156,10 +157,9 @@ function updateTeamDisplay(team) {
 
                 // 新增：在右上角渲染“标记升满”或“撤销”动作按钮
                 let plannerMarkBtn = slotServant.querySelector('.planner-mark-btn');
-                const bondGrowth = teamMember.servant.bondGrowth || [];
-                const friendshipRank = teamMember.servant.friendshipRank || 0;
-                const bondOpenCap = getBondOpenCap(teamMember.servant);
-                const isUpgradable = !teamMember.isSupport && bondGrowth.length > 0 && friendshipRank < bondGrowth.length && !isBondPendingOpen(teamMember.servant);
+                // 可升级判定统一走 bondMath；目标等级统一走 getBondMarkTarget，两处不再各算一份
+                const markTarget = teamMember.isSupport ? null : getBondMarkTarget(teamMember.servant);
+                const isUpgradable = !teamMember.isSupport && isServantUpgradable(teamMember.servant) && !!markTarget;
 
                 if (isUpgradable || teamMember.servant.isMarkedUpgrade) {
                     if (!plannerMarkBtn) {
@@ -178,10 +178,8 @@ function updateTeamDisplay(team) {
                         plannerMarkBtn.textContent = '标记升满';
                         plannerMarkBtn.className = 'planner-mark-btn mark-full';
                         plannerMarkBtn.dataset.action = 'mark';
-                        const targetRank = Math.min(bondOpenCap, friendshipRank < 10 ? 10 : friendshipRank + 1);
-                        const targetExp = bondGrowth[targetRank - 1] || 0;
-                        plannerMarkBtn.dataset.nextRank = targetRank;
-                        plannerMarkBtn.dataset.nextExp = targetExp;
+                        plannerMarkBtn.dataset.nextRank = markTarget.targetRank;
+                        plannerMarkBtn.dataset.nextExp = markTarget.targetExp;
                     }
                     plannerMarkBtn.dataset.svtId = teamMember.servant.id;
                 } else {
@@ -1091,6 +1089,28 @@ function initEventBonusToggleEvents() {
 }
 
 /**
+ * 标记/撤销成功后统一刷新：先重载全局从者池，再把新属性合并回当前队伍并局部重绘。
+ * 主列表由 app.js 自己重绘表格，这里只处理面板。
+ * @param {string} svtId
+ */
+async function refreshAfterBondChange(svtId) {
+    if (typeof window.refreshServantsData === 'function') {
+        await window.refreshServantsData();
+    }
+    if (!currentTeamData) return;
+
+    const latest = allServants.find(s => String(s.id) === String(svtId));
+    if (!latest) return;
+
+    currentTeamData.forEach(member => {
+        if (member && member.servant && String(member.servant.id) === String(svtId)) {
+            member.servant = {...member.servant, ...latest};
+        }
+    });
+    updateTeamDisplay(currentTeamData);
+}
+
+/**
  * 初始化组队卡槽中标记按钮的事件绑定 (使用事件委托绑定在大容器上，并开启双重防连击防重绑保护)
  */
 function initPlannerMarkBtnEvents() {
@@ -1106,124 +1126,38 @@ function initPlannerMarkBtnEvents() {
 
     teamSlotsContainer.addEventListener('click', async (e) => {
         const target = e.target;
-        if (target.classList.contains('planner-mark-btn')) {
-            e.stopPropagation(); // 阻止事件冒泡，避免触发选中从者面板的行为
-            
-            const svtId = target.dataset.svtId;
-            const action = target.dataset.action;
+        if (!target.classList.contains('planner-mark-btn')) return;
 
+        e.stopPropagation(); // 阻止事件冒泡，避免触发选中从者面板的行为
+
+        const svtId = target.dataset.svtId;
+        const action = target.dataset.action;
+        const actionLabel = action === 'cancel' ? '撤销' : '标记';
+
+        try {
             if (action === 'mark') {
-                const nextRank = Number(target.dataset.nextRank);
-                const nextExp = Number(target.dataset.nextExp);
-
-                if (!target.classList.contains('pending-confirm')) {
-                    // 复位其他所有待确认按钮
-                    document.querySelectorAll('.planner-mark-btn.pending-confirm').forEach(btn => {
-                        if (btn !== target) {
-                            btn.classList.remove('pending-confirm');
-                            btn.textContent = '标记升满';
-                            if (btn._confirmTimeout) clearTimeout(btn._confirmTimeout);
-                        }
-                    });
-
-                    target.classList.add('pending-confirm');
-                    target.textContent = '确认升满？';
-                    target._confirmActivatedTime = Date.now();
-
-                    target._confirmTimeout = setTimeout(() => {
-                        target.classList.remove('pending-confirm');
-                        target.textContent = '标记升满';
-                    }, 3000);
-                } else {
-                    // 300 毫秒防抖限制
-                    const activatedTime = target._confirmActivatedTime || 0;
-                    if (Date.now() - activatedTime < 300) return;
-
-                    if (target._confirmTimeout) clearTimeout(target._confirmTimeout);
-                    target.disabled = true;
-                    target.textContent = '⏱️...';
-
-                    try {
-                        const response = await fetch('/api/mark-friendship', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                svtId: svtId,
-                                friendshipRank: nextRank,
-                                friendship: nextExp
-                            })
-                        });
-                        const result = await response.json();
-                        if (result.success) {
-                            // 1. 触发全局从者池数据刷新
-                            if (typeof window.refreshServantsData === 'function') {
-                                await window.refreshServantsData();
-                            }
-                            // 2. 将新属性合并回 currentTeamData
-                            if (currentTeamData) {
-                                currentTeamData.forEach(member => {
-                                    if (member && member.servant && member.servant.id.toString() === svtId.toString()) {
-                                        const latest = allServants.find(s => s.id.toString() === svtId.toString());
-                                        if (latest) {
-                                            member.servant = { ...member.servant, ...latest };
-                                        }
-                                    }
-                                });
-                                // 3. 局部重绘
-                                updateTeamDisplay(currentTeamData);
-                            }
-                        } else {
-                            alert('标记失败: ' + (result.error || '未知错误'));
-                            target.disabled = false;
-                            target.classList.remove('pending-confirm');
-                            target.textContent = '标记升满';
-                        }
-                    } catch (err) {
-                        console.error('标记请求失败:', err);
-                        alert('网络请求失败');
-                        target.disabled = false;
-                        target.classList.remove('pending-confirm');
-                        target.textContent = '标记升满';
+                await confirmThenRun(target, {
+                    idleText: '标记升满',
+                    confirmText: '确认升满？',
+                    run: async () => {
+                        target.disabled = true;
+                        target.textContent = '⏱️...';
+                        await markServantBond(svtId, Number(target.dataset.nextRank), Number(target.dataset.nextExp));
+                        await refreshAfterBondChange(svtId);
                     }
-                }
+                });
             } else if (action === 'cancel') {
                 target.disabled = true;
                 target.textContent = '⏱️...';
-
-                try {
-                    const response = await fetch('/api/mark-friendship', {
-                        method: 'DELETE',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ svtId: svtId })
-                    });
-                    const result = await response.json();
-                    if (result.success) {
-                        if (typeof window.refreshServantsData === 'function') {
-                            await window.refreshServantsData();
-                        }
-                        if (currentTeamData) {
-                            currentTeamData.forEach(member => {
-                                if (member && member.servant && member.servant.id.toString() === svtId.toString()) {
-                                    const latest = allServants.find(s => s.id.toString() === svtId.toString());
-                                    if (latest) {
-                                        member.servant = { ...member.servant, ...latest };
-                                    }
-                                }
-                            });
-                            updateTeamDisplay(currentTeamData);
-                        }
-                    } else {
-                        alert('撤销失败: ' + (result.error || '未知错误'));
-                        target.disabled = false;
-                        target.textContent = '撤销';
-                    }
-                } catch (err) {
-                    console.error('撤销请求失败:', err);
-                    alert('网络请求失败');
-                    target.disabled = false;
-                    target.textContent = '撤销';
-                }
+                await unmarkServantBond(svtId);
+                await refreshAfterBondChange(svtId);
             }
+        } catch (err) {
+            console.error(actionLabel + '失败:', err);
+            alert(actionLabel + '失败: ' + err.message);
+            target.disabled = false;
+            target.classList.remove('pending-confirm');
+            target.textContent = action === 'cancel' ? '撤销' : '标记升满';
         }
     });
 }

@@ -39,6 +39,34 @@ export function isBondPendingOpen(servant) {
     return friendshipRank >= getBondOpenCap(servant);
 }
 
+/**
+ * 「标记升满」的目标等级与目标经验（图鉴列表与组队面板共用）
+ *
+ * 目标必须严格高于当前等级：标记值不大于游戏数据时会在服务端被判为失效并清理，
+ * 所以不可升级 / 待开放 / 已满级一律返回 null，调用方据此隐藏入口。
+ * @param {Object} servant - 从者数据
+ * @returns {{targetRank:number, targetExp:number}|null}
+ */
+export function getBondMarkTarget(servant) {
+    if (!servant) return null;
+
+    const bondGrowth = servant.bondGrowth || [];
+    const friendshipRank = Number(servant.friendshipRank) || 0;
+
+    if (bondGrowth.length === 0 || friendshipRank >= bondGrowth.length) return null;
+    if (isBondPendingOpen(servant)) return null;
+
+    // 首次标记一律推到 10 级，之后每次只推高一级，且不超过已开放上限
+    const targetRank = Math.min(getBondOpenCap(servant), friendshipRank < 10 ? 10 : friendshipRank + 1);
+    if (targetRank <= friendshipRank) return null;
+
+    return {
+        targetRank: targetRank,
+        // bondGrowth 为累计经验，达到 targetRank 所需即第 targetRank 项的累计值
+        targetExp: bondGrowth[targetRank - 1] || 0
+    };
+}
+
 // ==================== 从者特性解析与显示工具 ====================
 
 // 获取从者的所有特性（包括 traits、traitAdd、costume、ascension）
@@ -389,6 +417,15 @@ export function compareValues(valueA, valueB, column) {
 export function servantComparator(a, b, column, direction) {
     const valueA = getSortValue(a, column);
     const valueB = getSortValue(b, column);
+
+    // 「不适用」用 Infinity/NaN 表示，必须无视排序方向恒排最后：
+    // 若先比较再按方向取反，降序会把它们翻到最前面
+    const isNotApplicableA = valueA === Infinity || Number.isNaN(valueA);
+    const isNotApplicableB = valueB === Infinity || Number.isNaN(valueB);
+    if (isNotApplicableA || isNotApplicableB) {
+        if (isNotApplicableA && isNotApplicableB) return 0;
+        return isNotApplicableA ? 1 : -1;
+    }
 
     let comparison = compareValues(valueA, valueB, column);
 

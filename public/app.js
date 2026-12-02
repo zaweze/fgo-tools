@@ -1,6 +1,7 @@
 import { BOND_CE_TRAIT_MAP, traitNameMap } from './modules/constants.js';
-import { filterServantsByCriteria, servantComparator, getAllServantTraits, getTraitDisplayName, getTraitTooltipHTML, getValidCostumes, getBondOpenCap, isBondPendingOpen } from './modules/utils.js';
+import { filterServantsByCriteria, servantComparator, getAllServantTraits, getTraitDisplayName, getTraitTooltipHTML, getValidCostumes, getBondOpenCap, isBondPendingOpen, getBondMarkTarget } from './modules/utils.js';
 import { cacheBondCETraits } from './modules/bondMath.js';
+import { markServantBond, unmarkServantBond, confirmThenRun } from './modules/friendshipApi.js';
 
 // 全局变量
 export let allServants = [];
@@ -152,97 +153,43 @@ function initApp() {
         servantListContainer.addEventListener('click', async (e) => {
             const target = e.target;
 
-            // 1. 响应“标记升满”点击交互 (二次确认免弹窗逻辑)
+            // 1. 响应“标记升满”点击交互（两段式确认协议见 modules/friendshipApi.js）
             if (target.classList.contains('mark-upgrade-btn')) {
-                const svtId = target.dataset.svtId;
-                const nextRank = Number(target.dataset.nextRank);
-                const nextExp = Number(target.dataset.nextExp);
-
-                if (!target.classList.contains('pending-confirm')) {
-                    // 复位全表格所有其他处于待确认状态的标记按钮以防冲突
-                    document.querySelectorAll('.mark-upgrade-btn.pending-confirm').forEach(btn => {
-                        if (btn !== target) {
-                            btn.classList.remove('pending-confirm');
-                            btn.textContent = '标记升满';
-                            if (btn._confirmTimeout) clearTimeout(btn._confirmTimeout);
+                try {
+                    await confirmThenRun(target, {
+                        idleText: '标记升满',
+                        confirmText: '确认升满？',
+                        run: async () => {
+                            target.disabled = true;
+                            target.textContent = '⏱️ 处理中...';
+                            await markServantBond(
+                                target.dataset.svtId,
+                                Number(target.dataset.nextRank),
+                                Number(target.dataset.nextExp)
+                            );
+                            await refreshServantsData();
                         }
                     });
-
-                    target.classList.add('pending-confirm');
-                    target.textContent = '确认升满？';
-                    // 记录标记为待确认状态的时间戳以作防抖
-                    target._confirmActivatedTime = Date.now();
-
-                    // 开启 3 秒重置保护机制
-                    target._confirmTimeout = setTimeout(() => {
-                        target.classList.remove('pending-confirm');
-                        target.textContent = '标记升满';
-                    }, 3000);
-                } else {
-                    // 二次确认，必须间隔至少 300 毫秒以防止连击/重复分发的事件直接击穿
-                    const activatedTime = target._confirmActivatedTime || 0;
-                    if (Date.now() - activatedTime < 300) {
-                        return;
-                    }
-
-                    if (target._confirmTimeout) clearTimeout(target._confirmTimeout);
-                    target.disabled = true;
-                    target.textContent = '⏱️ 处理中...';
-
-                    try {
-                        const response = await fetch('/api/mark-friendship', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                svtId: svtId,
-                                friendshipRank: nextRank,
-                                friendship: nextExp
-                            })
-                        });
-
-                        const result = await response.json();
-                        if (result.success) {
-                            await refreshServantsData();
-                        } else {
-                            alert('标记失败: ' + (result.error || '未知错误'));
-                            target.disabled = false;
-                            target.classList.remove('pending-confirm');
-                            target.textContent = '标记升满';
-                        }
-                    } catch (err) {
-                        console.error('标记网络请求失败:', err);
-                        alert('网络请求失败，请稍后重试');
-                        target.disabled = false;
-                        target.classList.remove('pending-confirm');
-                        target.textContent = '标记升满';
-                    }
+                } catch (err) {
+                    console.error('标记失败:', err);
+                    alert('标记失败: ' + err.message);
+                    target.disabled = false;
+                    target.classList.remove('pending-confirm');
+                    target.textContent = '标记升满';
                 }
             }
 
             // 2. 响应“撤销”点击交互
             if (target.classList.contains('cancel-mark-btn')) {
-                const svtId = target.dataset.svtId;
                 target.disabled = true;
                 target.textContent = '⏱️ 撤销中...';
 
                 try {
-                    const response = await fetch('/api/mark-friendship', {
-                        method: 'DELETE',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ svtId: svtId })
-                    });
-
-                    const result = await response.json();
-                    if (result.success) {
-                        await refreshServantsData();
-                    } else {
-                        alert('撤销失败: ' + (result.error || '未知错误'));
-                        target.disabled = false;
-                        target.textContent = '撤销';
-                    }
+                    await unmarkServantBond(target.dataset.svtId);
+                    await refreshServantsData();
                 } catch (err) {
-                    console.error('撤销网络请求失败:', err);
-                    alert('网络请求失败，请稍后重试');
+                    console.error('撤销失败:', err);
+                    alert('撤销失败: ' + err.message);
                     target.disabled = false;
                     target.textContent = '撤销';
                 }
@@ -1575,12 +1522,9 @@ function showPage(page) {
             })()}<br>${((bondGrowth.length > 0 && friendshipRank >= bondGrowth.length) ? '<span class="max-indicator">MAX</span>' : (isPendingOpen ? '<span class="pending-indicator">待开放</span>' : ''))}${servant.isMarkedUpgrade ? '<br><span class="marked-badge">已标记</span>' : ''}` : '-'}</td>
                     <td>${isOwned ? diamonds : '-'}</td>
                     <td style="white-space: nowrap;">${isOwned ? (servant.isMarkedUpgrade ? `<span style="color: #fa8c16; font-weight: bold;">已标记</span> <button class="cancel-mark-btn" data-svt-id="${servant.id}">撤销</button>` : `${nextFriendship}${(() => {
-                if (bondGrowth.length > 0 && friendshipRank < bondGrowth.length && !isPendingOpen) {
-                    const targetRank = Math.min(bondOpenCap, friendshipRank < 10 ? 10 : friendshipRank + 1);
-                    const targetExp = bondGrowth[targetRank - 1] || 0;
-                    return ` <button class="mark-upgrade-btn" data-svt-id="${servant.id}" data-next-rank="${targetRank}" data-next-exp="${targetExp}">标记升满</button>`;
-                }
-                return '';
+                const markTarget = getBondMarkTarget(servant);
+                if (!markTarget) return '';
+                return ` <button class="mark-upgrade-btn" data-svt-id="${servant.id}" data-next-rank="${markTarget.targetRank}" data-next-exp="${markTarget.targetExp}">标记升满</button>`;
             })()}`) : '-'}</td>
                 `;
 

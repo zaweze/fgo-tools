@@ -1,0 +1,95 @@
+// utils.js 纯函数单元测试：不依赖 DOM，可直接用 node --test 运行
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+    getBondOpenCap,
+    isBondPendingOpen,
+    getBondMarkTarget,
+    servantComparator,
+    getSortValue
+} from '../public/modules/utils.js';
+
+/**
+ * 构造从者测试数据：bondGrowth 为累计经验，第 i 项代表升到 i+1 级所需
+ */
+function makeServant({id = 100100, rank = 0, exp = 0, exceed = 0, growth = 15, status = '2'} = {}) {
+    return {
+        id,
+        status,
+        friendship: exp,
+        friendshipRank: rank,
+        friendshipExceedCount: exceed,
+        bondGrowth: Array.from({length: growth}, (_, i) => (i + 1) * 1000)
+    };
+}
+
+test('getBondOpenCap：默认 10 级起算，每突破一次 +1', () => {
+    assert.equal(getBondOpenCap(makeServant()), 10);
+    assert.equal(getBondOpenCap(makeServant({exceed: 3})), 13);
+    assert.equal(getBondOpenCap(null), 0);
+});
+
+test('getBondOpenCap：玛修初始上限为 5', () => {
+    assert.equal(getBondOpenCap(makeServant({id: 800100})), 5);
+    assert.equal(getBondOpenCap(makeServant({id: 800100, exceed: 2})), 7);
+});
+
+test('getBondOpenCap：不超过 bondGrowth 长度', () => {
+    assert.equal(getBondOpenCap(makeServant({exceed: 10, growth: 12})), 12);
+    // 无 bondGrowth 数据时不做裁剪
+    assert.equal(getBondOpenCap(makeServant({exceed: 10, growth: 0})), 20);
+});
+
+test('isBondPendingOpen：达开放上限但未满级为待开放，绝对满级为 MAX', () => {
+    assert.equal(isBondPendingOpen(makeServant({rank: 10})), true);
+    assert.equal(isBondPendingOpen(makeServant({rank: 10, exceed: 1})), false);
+    assert.equal(isBondPendingOpen(makeServant({rank: 15})), false);
+    assert.equal(isBondPendingOpen(null), false);
+});
+
+test('getBondMarkTarget：首次标记推到 10 级，之后逐级 +1', () => {
+    const rank9 = makeServant({rank: 9});
+    assert.deepEqual(getBondMarkTarget(rank9), {targetRank: 10, targetExp: 10000});
+
+    // 已开放到 11 级：10 → 11
+    const rank10Cap11 = makeServant({rank: 10, exceed: 1});
+    assert.deepEqual(getBondMarkTarget(rank10Cap11), {targetRank: 11, targetExp: 11000});
+
+    // 目标不得超过已开放上限：9 级、上限 10 → 10
+    const rank9Cap10 = makeServant({rank: 9, exceed: 0});
+    assert.equal(getBondMarkTarget(rank9Cap10).targetRank, 10);
+});
+
+test('getBondMarkTarget：不可标记的情况返回 null', () => {
+    assert.equal(getBondMarkTarget(null), null);
+    assert.equal(getBondMarkTarget(makeServant({growth: 0})), null);
+    // 已满级
+    assert.equal(getBondMarkTarget(makeServant({rank: 15})), null);
+    // 待开放（上限 10、已到 10）
+    assert.equal(getBondMarkTarget(makeServant({rank: 10})), null);
+    // 玛修上限 5、已到 5
+    assert.equal(getBondMarkTarget(makeServant({id: 800100, rank: 5})), null);
+});
+
+test('servantComparator：不适用（Infinity）在升降序都排最后', () => {
+    const upgradable = makeServant({id: 1, rank: 3, exp: 100});
+    const maxed = makeServant({id: 2, rank: 15});
+    const unowned = makeServant({id: 3, status: '0'});
+    const list = [maxed, upgradable, unowned];
+
+    const asc = [...list].sort((a, b) => servantComparator(a, b, 'nextFriendship', 'asc'));
+    assert.equal(asc[0].id, 1);
+
+    const desc = [...list].sort((a, b) => servantComparator(a, b, 'nextFriendship', 'desc'));
+    assert.equal(desc[0].id, 1, '降序时最需要升级的从者仍排第一');
+    assert.ok(desc.slice(1).every(s => getSortValue(s, 'nextFriendship') === Infinity),
+        '不适用项必须留在末尾');
+});
+
+test('servantComparator：普通数值列仍按方向排序', () => {
+    const a = makeServant({id: 1, rank: 3});
+    const b = makeServant({id: 2, rank: 7});
+    assert.ok(servantComparator(a, b, 'friendshipRank', 'asc') < 0);
+    assert.ok(servantComparator(a, b, 'friendshipRank', 'desc') > 0);
+});
