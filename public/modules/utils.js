@@ -262,6 +262,10 @@ export function getTraitTooltipHTML(servant, filters) {
             selectedTraits.add('attributeStar');
             selectedTraits.add('alignmentEvil');
         }
+        if (filters.bondCe.has('chaoticAndSevenKnights')) {
+            selectedTraits.add('alignmentChaotic');
+            selectedTraits.add('standardClassServant');
+        }
         // 术阶和骑阶是职阶筛选，不直接关联特性，所以不需要添加
     }
 

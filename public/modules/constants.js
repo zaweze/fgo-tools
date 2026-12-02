@@ -28,7 +28,8 @@ export const BOND_CE_TRAIT_MAP = {
     'riderClass': {name: '骑阶', bonusRate: 0.2, cost: 12},
     'hasCostume': {name: '持有灵衣', bonusRate: 0.2, cost: 12},
     'lawfulAndFemale': {name: '秩序且女性', bonusRate: 0.2, cost: 12},
-    'starOrEvil': {name: '星或恶', bonusRate: 0.2, cost: 12}
+    'starOrEvil': {name: '星或恶', bonusRate: 0.2, cost: 12},
+    'chaoticAndSevenKnights': {name: '混沌且七骑士', bonusRate: 0.2, cost: 12}
 };
 
 // 通用加成礼装配置

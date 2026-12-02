@@ -43,6 +43,9 @@ export function matchesBondCETrait(trait, traits, className) {
             return servantTraits.includes('alignmentLawful') && servantTraits.includes('genderFemale');
         case 'starOrEvil':
             return servantTraits.includes('attributeStar') || servantTraits.includes('alignmentEvil');
+        case 'chaoticAndSevenKnights':
+            // 七骑士指七大标准职阶；数据里的 standardClassServant 与七骑士职阶完全一一对应
+            return servantTraits.includes('alignmentChaotic') && servantTraits.includes('standardClassServant');
         // 其余特性（兽科、活在当下的人类、持有灵衣、FSN 从者）都是数据里的真实特性名，直接查集合
         default:
             return servantTraits.includes(trait);
