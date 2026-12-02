@@ -2,6 +2,7 @@ const express = require('express');
 const compression = require('compression');
 const path = require('path');
 const {downloadAllData, startFullDataUpdater} = require('./downloadServantData');
+const {openInBrowser} = require('./openBrowser');
 const config = require('../config');
 const fs = require('fs').promises;
 
@@ -97,4 +98,11 @@ app.listen(PORT, bindHost, async () => {
 
     // 全量从者/活动数据不在启动流程里下载，交给后台定时器按周期检查并更新
     startFullDataUpdater();
+
+    // 启动流程结束、数据已就绪，再打开页面，避免落在数据加载页
+    if (config.server.openBrowser) {
+        const localUrl = `http://localhost:${PORT}`;
+        console.log(`正在用默认浏览器打开 ${localUrl}`);
+        openInBrowser(localUrl);
+    }
 });

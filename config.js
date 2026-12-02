@@ -8,7 +8,14 @@ module.exports = {
         // 日志展示用的主机名（对外展示，不代表实际绑定地址）
         host: process.env.HOST || 'localhost',
         // 实际监听地址：默认监听所有网卡，便于局域网内访问；只想本机访问时设置 BIND_HOST=127.0.0.1
-        bindHost: process.env.BIND_HOST || '0.0.0.0'
+        bindHost: process.env.BIND_HOST || '0.0.0.0',
+        // 启动完成后是否自动用默认浏览器打开页面：
+        // OPEN_BROWSER=0 关闭；=1 强制开启；不设置时 npm run dev（nodemon 反复重启）不打开
+        openBrowser: (() => {
+            if (process.env.OPEN_BROWSER === '0') return false;
+            if (process.env.OPEN_BROWSER === '1') return true;
+            return process.env.npm_lifecycle_event !== 'dev';
+        })()
     },
 
     // API 数据源配置

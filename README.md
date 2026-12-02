@@ -78,6 +78,7 @@
    npm start
    ```
    访问 [http://localhost:3001](http://localhost:3001) 即可开始使用（端口可用 `PORT` 覆盖）。
+   启动流程结束、数据就绪后会自动用默认浏览器打开该页面。
 
 4. **运行单元测试**:
    ```bash
@@ -86,6 +87,7 @@
 
 > 服务器默认监听 `0.0.0.0`，供局域网内访问；只想本机访问时设置 `BIND_HOST=127.0.0.1`。
 > 账号数据目录可用 `TOPLOGIN_DIR` 覆盖（默认 `//localhost/toplogin`）。
+> 自动打开浏览器可用 `OPEN_BROWSER=0` 关闭、`OPEN_BROWSER=1` 强制开启；`npm run dev`（nodemon 反复重启）下默认不打开。
 > 注意：本服务没有鉴权，写接口（标记升满）请只在可信网络内暴露。
 
 ## 📈 待办事项 (TODO)
