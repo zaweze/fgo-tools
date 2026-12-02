@@ -8,6 +8,24 @@ const config = require('../../config');
 
 const router = express.Router();
 
+// 数据类接口允许浏览器重验证：内容未变时直接 304 复用本地副本，省掉整包重传
+function allowRevalidation(res) {
+    res.setHeader('Cache-Control', 'no-cache');
+}
+
+// 流式解析大 JSON 里的一个数组字段：内存占用与文件大小无关
+function parseJsonStreamItems(filePath, jsonPath, onItem) {
+    return new Promise((resolve, reject) => {
+        const stream = fs.createReadStream(filePath, {encoding: 'utf8'});
+        const parser = JSONStream.parse(jsonPath);
+        parser.on('data', onItem);
+        parser.on('end', resolve);
+        parser.on('error', reject);
+        stream.on('error', reject);
+        stream.pipe(parser);
+    });
+}
+
 // 本地关卡名称缓存文件
 const questCachePath = path.join(__dirname, '../../data/quest_name_cache.json');
 let questNameCache = {};
@@ -29,6 +47,30 @@ async function saveQuestCache() {
     } catch (err) {
         console.error('Failed to save quest cache:', err);
     }
+}
+
+// 同一 qid 的并发请求共用一次外网查询
+const questNameInFlight = new Map();
+// 缓存条数上限：对象上的数字键按值升序排列，超限时淘汰最小的 1000 个（即最老的关卡）
+const QUEST_NAME_CACHE_LIMIT = 5000;
+
+function fetchQuestNameOnce(qid) {
+    if (questNameInFlight.has(qid)) return questNameInFlight.get(qid);
+
+    const task = fetchQuestNameFromApi(qid).finally(() => questNameInFlight.delete(qid));
+    questNameInFlight.set(qid, task);
+    return task;
+}
+
+function rememberQuestName(qid, name) {
+    questNameCache[qid] = name;
+
+    const keys = Object.keys(questNameCache);
+    if (keys.length <= QUEST_NAME_CACHE_LIMIT) return;
+
+    keys.sort((a, b) => Number(a) - Number(b))
+        .slice(0, 1000)
+        .forEach(key => delete questNameCache[key]);
 }
 
 function fetchQuestNameFromApi(qid) {
@@ -76,6 +118,9 @@ let niceEventsMtime = 0;
 // 于是并解析出多份内存副本；这里让并发请求共用同一次加载
 let niceDataLoading = null;
 
+// 限时活动的被动羁绊加成扫描结果：同一活动只扫一次，nice 从者数据换版时清空
+const limitTimeCampaignCache = new Map();
+
 function loadNiceDataIfNeeded() {
     if (!niceDataLoading) {
         niceDataLoading = readNiceDataIntoMemory().finally(() => {
@@ -101,6 +146,7 @@ async function readNiceDataIntoMemory() {
             }
             niceServantsMap = newMap;
             niceServantsMtime = sMtime;
+            limitTimeCampaignCache.clear();
             console.log(`API: ✅ nice_servants_full.json 加载成功，共 ${niceServantsMap.size} 个从者`);
         } catch (err) {
             console.error('加载 nice_servants_full.json 失败:', err);
@@ -122,6 +168,41 @@ async function readNiceDataIntoMemory() {
             console.error('加载 nice_events_full.json 失败:', err);
         }
     }
+}
+
+/**
+ * 限时活动没有常规 campaigns 时，从从者 extraPassive 中扫描本活动关联的羁绊加成，
+ * 结果按「加成比例」聚合成 campaign 结构。
+ * @param {string} eventId
+ * @returns {Array<{target:string, targetIds:number[], value:number}>}
+ */
+function scanLimitTimeCampaigns(eventId) {
+    const numericEventId = Number(eventId);
+    const matchingCampaigns = [];
+
+    for (const [svtId, servant] of niceServantsMap.entries()) {
+        const extraPassives = servant.extraPassive || [];
+        for (const ep of extraPassives) {
+            const isEventMatch = ep.eventId === numericEventId ||
+                (ep.script && ep.script.otherValidEventId === numericEventId) ||
+                (Array.isArray(ep.extraPassive) && ep.extraPassive.some(sub => sub.eventId === numericEventId));
+
+            if (!isEventMatch) continue;
+
+            const friendshipFunc = ep.functions ? ep.functions.find(f => f.funcType === 'servantFriendshipUp') : null;
+            if (!friendshipFunc || !friendshipFunc.svals || friendshipFunc.svals.length === 0) continue;
+
+            const ratePercent = friendshipFunc.svals[0].RateCount / 10; // 200 => 20
+            let camp = matchingCampaigns.find(c => c.value === ratePercent);
+            if (!camp) {
+                camp = {target: 'questFriendship', targetIds: [], value: ratePercent};
+                matchingCampaigns.push(camp);
+            }
+            camp.targetIds.push(Number(svtId));
+        }
+    }
+
+    return matchingCampaigns;
 }
 
 let servantsCache = {
@@ -243,40 +324,22 @@ router.get('/servants', async (req, res) => {
         const hasToplogin = await getFileMtime(toploginDataPath) > 0;
         
         if (hasToplogin) {
-            // 首先流式读取并解析常规从者数据
-            const collectionStream = fs.createReadStream(toploginDataPath, {encoding: 'utf8'});
-            const collectionParser = JSONStream.parse(['cache', 'replaced', 'userSvtCollection', true]);
-
-            collectionParser.on('data', function (item) {
-                userSvtCollectionMap.set(item.svtId, {
-                    friendship: Number(item.friendship) || 0,
-                    friendshipRank: Number(item.friendshipRank) || 0,
-                    friendshipExceedCount: Number(item.friendshipExceedCount) || 0,
-                    status: String(item.status || '0')
-                });
-            });
-
-            await new Promise((resolve, reject) => {
-                collectionParser.on('end', resolve);
-                collectionParser.on('error', reject);
-                collectionStream.pipe(collectionParser);
-            });
-
-            // 紧接着流式读取并解析冠位从者设定数据
-            const grandStream = fs.createReadStream(toploginDataPath, {encoding: 'utf8'});
-            const grandParser = JSONStream.parse(['cache', 'replaced', 'userSvtGrand', true]);
-
-            grandParser.on('data', function (item) {
-                if (item.grandSvt === 1 || item.grandSvt === '1') {
-                    grandSvtSet.add(item.svtId.toString());
-                }
-            });
-
-            await new Promise((resolve, reject) => {
-                grandParser.on('end', resolve);
-                grandParser.on('error', reject);
-                grandStream.pipe(grandParser);
-            });
+            // 两个数组互不依赖：并行读两路流，避免串行解析把重建耗时翻倍
+            await Promise.all([
+                parseJsonStreamItems(toploginDataPath, ['cache', 'replaced', 'userSvtCollection', true], function (item) {
+                    userSvtCollectionMap.set(item.svtId, {
+                        friendship: Number(item.friendship) || 0,
+                        friendshipRank: Number(item.friendshipRank) || 0,
+                        friendshipExceedCount: Number(item.friendshipExceedCount) || 0,
+                        status: String(item.status || '0')
+                    });
+                }),
+                parseJsonStreamItems(toploginDataPath, ['cache', 'replaced', 'userSvtGrand', true], function (item) {
+                    if (item.grandSvt === 1 || item.grandSvt === '1') {
+                        grandSvtSet.add(item.svtId.toString());
+                    }
+                })
+            ]);
         }
 
         const markedData = await readMarkedData();
@@ -356,6 +419,7 @@ router.get('/servants', async (req, res) => {
 router.get('/user', async (req, res) => {
     let claimed = false;
     try {
+        allowRevalidation(res);
         const toploginDataPath = path.join(__dirname, '../../data/toplogin.json');
         const currentMtime = await getFileMtime(toploginDataPath);
         
@@ -542,6 +606,7 @@ router.delete('/mark-friendship', async (req, res) => {
 // API 路由 - 获取当前正在进行的活动
 router.get('/current-events', async (req, res) => {
     try {
+        allowRevalidation(res);
         const eventDataPath = path.join(__dirname, '../../data/basic_event.json');
         
         // 检查文件是否存在
@@ -572,6 +637,7 @@ router.get('/current-events', async (req, res) => {
 // API 路由 - 获取单活动详情
 router.get('/event-detail/:id', async (req, res) => {
     try {
+        allowRevalidation(res);
         const eventId = req.params.id;
         if (!/^\d+$/.test(eventId)) {
             return res.status(400).json({ error: '无效的活动 ID' });
@@ -634,10 +700,10 @@ router.get('/event-detail/:id', async (req, res) => {
 
                 // 3. 尝试从在线 API 查找
                 try {
-                    name = await fetchQuestNameFromApi(qidStr);
+                    name = await fetchQuestNameOnce(qidStr);
                     if (name) {
                         exceptedQuestNames[qidStr] = name;
-                        questNameCache[qidStr] = name;
+                        rememberQuestName(qidStr, name);
                         hasNewCache = true;
                         return;
                     }
@@ -661,40 +727,19 @@ router.get('/event-detail/:id', async (req, res) => {
         const hasNoBondCampaign = !data.campaigns || data.campaigns.length === 0;
 
         if (isLimitTimeEvent && hasNoBondCampaign) {
-            const matchingCampaigns = [];
-
-            // 遍历内存中的所有从者，扫描其 extraPassive 关联本活动 ID 且含有羁绊加成函数的配置
-            for (const [svtId, servant] of niceServantsMap.entries()) {
-                const extraPassives = servant.extraPassive || [];
-                for (const ep of extraPassives) {
-                    const isEventMatch = ep.eventId === Number(eventId) || 
-                        (ep.script && ep.script.otherValidEventId === Number(eventId)) ||
-                        (Array.isArray(ep.extraPassive) && ep.extraPassive.some(sub => sub.eventId === Number(eventId)));
-                    
-                    if (isEventMatch) {
-                        const friendshipFunc = ep.functions ? ep.functions.find(f => f.funcType === 'servantFriendshipUp') : null;
-                        if (friendshipFunc && friendshipFunc.svals && friendshipFunc.svals.length > 0) {
-                            const rateCount = friendshipFunc.svals[0].RateCount;
-                            const ratePercent = rateCount / 10; // 200 => 20
-
-                            let camp = matchingCampaigns.find(c => c.value === ratePercent);
-                            if (!camp) {
-                                camp = {
-                                    target: 'questFriendship',
-                                    targetIds: [],
-                                    value: ratePercent
-                                };
-                                matchingCampaigns.push(camp);
-                            }
-                            camp.targetIds.push(Number(svtId));
-                        }
-                    }
+            let matchingCampaigns = limitTimeCampaignCache.get(eventId);
+            if (!matchingCampaigns) {
+                matchingCampaigns = scanLimitTimeCampaigns(eventId);
+                limitTimeCampaignCache.set(eventId, matchingCampaigns);
+                if (matchingCampaigns.length > 0) {
+                    const total = matchingCampaigns.reduce((acc, c) => acc + c.targetIds.length, 0);
+                    console.log(`API: 🔍 成功从 Nice Servant 被动技能中为限时活动 ${eventId} 扫描到 ${total} 个加成从者`);
                 }
             }
 
             if (matchingCampaigns.length > 0) {
-                console.log(`API: 🔍 成功从 Nice Servant 被动技能中为限时活动 ${eventId} 扫描到 ${matchingCampaigns.reduce((acc, c) => acc + c.targetIds.length, 0)} 个加成从者`);
-                data.campaigns = matchingCampaigns;
+                // 缓存数组不直接挂到响应上，避免调用方修改污染缓存
+                data.campaigns = JSON.parse(JSON.stringify(matchingCampaigns));
             }
         }
 

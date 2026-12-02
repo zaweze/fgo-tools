@@ -63,8 +63,8 @@ window.showPage = showPage;
 function initApp() {
     // 加载从者数据和用户数据
     Promise.all([
-        fetch(`/api/servants?t=${Date.now()}`).then(response => response.json()),
-        fetch(`/api/user?t=${Date.now()}`).then(response => response.json()).catch(err => {
+        fetch('/api/servants').then(response => response.json()),
+        fetch('/api/user').then(response => response.json()).catch(err => {
             console.warn('加载用户数据失败:', err.message);
             return null; // 返回 null 表示用户数据加载失败
         })
@@ -217,6 +217,8 @@ function loadCurrentEvents() {
         .then(res => res.json())
         .then(events => {
             if (events && events.length > 0) {
+                // 从者 id → 从者：活动加成名单解析时复用，避免对全表反复 find
+                const servantById = new Map(allServants.map(servant => [String(servant.id), servant]));
                 const now = Math.floor(Date.now() / 1000);
                 const allowedTypes = ['eventQuest', 'warBoard', 'questCampaign', 'combineCampaign'];
 
@@ -278,7 +280,7 @@ function loadCurrentEvents() {
                             .then(detail => {
                                 // 解析该活动的加成详情，并将解析结果挂载在 event 对象上
                                 event.campaigns = detail.campaigns || [];
-                                const parsedResult = parseEventDetail(event, detail);
+                                const parsedResult = parseEventDetail(event, detail, servantById);
                                 event.isBond = parsedResult.isBond;
                                 event.bonusHtml = parsedResult.html;
                             })
@@ -383,7 +385,7 @@ function loadCurrentEvents() {
 }
 
 // 辅助函数：解析活动详细数据并组装加成与排除关卡 HTML
-function parseEventDetail(event, detail) {
+function parseEventDetail(event, detail, servantById) {
     const bonuses = [];
     let isBondBonus = false;
 
@@ -394,7 +396,7 @@ function parseEventDetail(event, detail) {
                 // 过滤出在此配置中真正属于从者的 ID
                 const names = [];
                 camp.targetIds.forEach(id => {
-                    const svt = allServants.find(s => s.id === id);
+                    const svt = servantById.get(String(id));
                     if (svt) {
                         names.push(svt.name);
                     }
@@ -441,7 +443,7 @@ function parseEventDetail(event, detail) {
     // 2. 从 svts 字段解析限时加入从者
     if (detail.svts && detail.svts.length > 0) {
         const joinSvts = detail.svts.filter(s => s.type === 'join').map(s => {
-            const svt = allServants.find(sv => sv.id === s.svtId);
+            const svt = servantById.get(String(s.svtId));
             return svt ? svt.name : `从者 ${s.svtId}`;
         });
         if (joinSvts.length > 0) {
@@ -533,7 +535,7 @@ if (document.readyState === 'loading') {
 // 新增：重载并重新对齐从者数据以进行表格与加成状态重绘
 async function refreshServantsData(keepPage = true) {
     try {
-        const response = await fetch(`/api/servants?t=${Date.now()}`);
+        const response = await fetch('/api/servants', {cache: 'no-cache'});
         const servants = await response.json();
         if (servants && Array.isArray(servants)) {
             allServants = servants.map(servant => {
@@ -755,10 +757,15 @@ function bindFilterEvents() {
     // 牵绊是否可升级筛选（静态选项）
     bindFilterEventsForContainer(friendshipUpgradeFiltersContainer, 'friendshipUpgrade');
 
-    // 搜索筛选
+    // 搜索筛选：输入防抖，避免每敲一个字符就重建整页表格
+    let searchTimer = null;
     servantSearchInput.addEventListener('input', function () {
-        filters.search = this.value.trim();
-        applyFilters();
+        const value = this.value.trim();
+        if (searchTimer) clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => {
+            filters.search = value;
+            applyFilters();
+        }, 150);
     });
 }
 

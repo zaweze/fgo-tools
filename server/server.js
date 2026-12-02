@@ -13,16 +13,19 @@ const PORT = config.server.port;
 // 数据更新状态跟踪
 let isDataUpdating = true; // 初始状态为正在更新
 
-// 全局禁用缓存的中间件
-app.use((req, res, next) => {
-    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-    res.setHeader('Pragma', 'no-cache');
-    res.setHeader('Expires', '0');
-    next();
-});
+// 缓存策略按路由分别设置：数据接口允许浏览器重验证（304 省流量），
+// 轮询接口必须 no-store，HTML 必须重验证才能拿到最新的 {{v}}
+function setNoStore(res) {
+    res.setHeader('Cache-Control', 'no-store');
+}
+
+function setMustRevalidate(res) {
+    res.setHeader('Cache-Control', 'no-cache');
+}
 
 // API路由 - 提供数据更新状态
 app.get('/api/data-status', (req, res) => {
+    setNoStore(res);
     res.json({isUpdating: isDataUpdating});
 });
 
@@ -33,6 +36,8 @@ async function sendHtmlWithVersion(res, fileName) {
         let content = await fs.readFile(filePath, 'utf8');
         // 替换 {{v}} 占位符
         content = content.replace(/\{\{v\}\}/g, config.assetVersion);
+        // HTML 必须每次重验证，否则资源版本号更新后用户仍会拿到旧页面
+        setMustRevalidate(res);
         res.send(content);
     } catch (err) {
         console.error(`读取 HTML 文件失败: ${fileName}`, err);
@@ -44,7 +49,8 @@ async function sendHtmlWithVersion(res, fileName) {
 app.use('/api', require('./routes/api'));
 
 // 主页路由 - 根据数据更新状态决定是否显示加载页面
-app.get('/', async (req, res) => {
+// 同时接管 /index.html：否则静态中间件会原样返回未替换 {{v}} 的文件
+app.get(['/', '/index.html'], async (req, res) => {
     if (isDataUpdating) {
         // 如果数据正在更新，显示加载页面
         await sendHtmlWithVersion(res, 'loading.html');
