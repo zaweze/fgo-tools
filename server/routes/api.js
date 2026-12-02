@@ -65,6 +65,7 @@ let dataVersion = 0; // 新增：内存标记数据版本，每次修改标记�
 
 const niceServantsPath = path.join(__dirname, '../../data/nice_servants_full.json');
 const niceEventsPath = path.join(__dirname, '../../data/nice_events_full.json');
+const MARKED_FRIENDSHIP_PATH = path.join(__dirname, '../../data/marked_friendship.json');
 
 let niceServantsMap = new Map();
 let niceEventsMap = new Map();
@@ -278,16 +279,9 @@ router.get('/servants', async (req, res) => {
             });
         }
 
-        const markedPath = path.join(__dirname, '../../data/marked_friendship.json');
-        let markedData = {};
-        try {
-            const fileData = await fsp.readFile(markedPath, 'utf8');
-            markedData = JSON.parse(fileData);
-        } catch (err) {
-            // 不存在或解析出错
-        }
-
-        let isMarkedDataChanged = false;
+        const markedData = await readMarkedData();
+        // 只记录本轮判定为过期的 id：写回时按 id 删除，避免整文件覆盖掉期间新增的标记
+        const staleMarkedIds = [];
 
         // 3. 构建最终的返回数据
         const finalServantsData = consolidatedServants.map(servant => {
@@ -304,9 +298,9 @@ router.get('/servants', async (req, res) => {
                     friendship = markedInfo.friendship;
                     isMarkedUpgrade = true;
                 } else {
-                    // 若不高于，则清除对应标记
+                    // 等级未被标记值超过：标记已失效（游戏数据已追平或更高），记下待清理
                     delete markedData[servant.id.toString()];
-                    isMarkedDataChanged = true;
+                    staleMarkedIds.push(servant.id.toString());
                 }
             }
 
@@ -322,10 +316,21 @@ router.get('/servants', async (req, res) => {
             };
         });
 
-        // 如果标记数据发生了自清洗，写回文件
-        if (isMarkedDataChanged) {
+        // 标记自清洗：与 POST/DELETE 共用同一把写锁，并且只删本轮确认过期的 id，
+        // 不整文件覆盖，避免把期间用户新加的标记一起抹掉
+        if (staleMarkedIds.length > 0) {
             try {
-                await fsp.writeFile(markedPath, JSON.stringify(markedData, null, 4), 'utf8');
+                await withMarkWriteLock(async () => {
+                    const latestMarkedData = await readMarkedData();
+                    let removed = false;
+                    for (const id of staleMarkedIds) {
+                        if (Object.prototype.hasOwnProperty.call(latestMarkedData, id)) {
+                            delete latestMarkedData[id];
+                            removed = true;
+                        }
+                    }
+                    if (removed) await writeMarkedData(latestMarkedData);
+                });
             } catch (err) {
                 console.error('自清洗标记牵绊数据保存失败:', err);
             }
@@ -427,29 +432,74 @@ router.get('/user', async (req, res) => {
     }
 });
 
+// ==================== 标记牵绊写入 ====================
+// 「读文件 → 改内存 → 整文件覆盖写」在并发请求下会互相覆盖（后写者用旧快照），
+// 这里用进程内队列把读改写串行化；本项目单进程部署，不需要文件锁
+let markWriteQueue = Promise.resolve();
+
+function withMarkWriteLock(task) {
+    const run = markWriteQueue.then(task, task);
+    // 某次失败不能让队列断掉，后续请求仍然要排队执行
+    markWriteQueue = run.then(() => {}, () => {});
+    return run;
+}
+
+const SVT_ID_PATTERN = /^\d{1,9}$/;
+const MAX_FRIENDSHIP_RANK = 99;
+const MAX_FRIENDSHIP_VALUE = 2000000000;
+
+/**
+ * 校验标记入参。非法时返回 { error }，合法时返回归一化后的字段。
+ * 只接受整数：前端传的是 Number，字符串数字属于调用方 bug，不做隐式转换。
+ * @param {Object} body
+ * @returns {{svtId:string, friendshipRank:number, friendship:number}|{error:string}}
+ */
+function parseMarkPayload(body) {
+    const {svtId, friendshipRank, friendship} = body || {};
+
+    if (!SVT_ID_PATTERN.test(String(svtId))) {
+        return {error: 'svtId 必须是 1-9 位数字'};
+    }
+    if (!Number.isInteger(friendshipRank) || friendshipRank < 1 || friendshipRank > MAX_FRIENDSHIP_RANK) {
+        return {error: `friendshipRank 必须是 1-${MAX_FRIENDSHIP_RANK} 的整数`};
+    }
+    if (!Number.isInteger(friendship) || friendship < 0 || friendship > MAX_FRIENDSHIP_VALUE) {
+        return {error: `friendship 必须是 0-${MAX_FRIENDSHIP_VALUE} 的整数`};
+    }
+
+    return {svtId: String(svtId), friendshipRank, friendship};
+}
+
+// 读失败按空对象处理：文件不存在是正常状态
+async function readMarkedData() {
+    try {
+        const parsed = JSON.parse(await fsp.readFile(MARKED_FRIENDSHIP_PATH, 'utf8'));
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch (err) {
+        return {};
+    }
+}
+
+function writeMarkedData(markedData) {
+    return fsp.writeFile(MARKED_FRIENDSHIP_PATH, JSON.stringify(markedData, null, 4), 'utf8');
+}
+
 // API 路由 - 写入从者标记升级数据
 router.post('/mark-friendship', async (req, res) => {
     try {
-        const { svtId, friendshipRank, friendship } = req.body;
-        if (!svtId || friendshipRank === undefined || friendship === undefined) {
-            return res.status(400).json({ error: '缺少必要参数 svtId, friendshipRank 或 friendship' });
+        const payload = parseMarkPayload(req.body);
+        if (payload.error) {
+            return res.status(400).json({ error: payload.error });
         }
 
-        const markedPath = path.join(__dirname, '../../data/marked_friendship.json');
-        let markedData = {};
-        try {
-            const fileData = await fsp.readFile(markedPath, 'utf8');
-            markedData = JSON.parse(fileData);
-        } catch (err) {
-            // 文件不存在则置空
-        }
-
-        markedData[svtId.toString()] = {
-            friendshipRank: Number(friendshipRank),
-            friendship: Number(friendship)
-        };
-
-        await fsp.writeFile(markedPath, JSON.stringify(markedData, null, 4), 'utf8');
+        await withMarkWriteLock(async () => {
+            const markedData = await readMarkedData();
+            markedData[payload.svtId] = {
+                friendshipRank: payload.friendshipRank,
+                friendship: payload.friendship
+            };
+            await writeMarkedData(markedData);
+        });
         
         // 强制失效从者数据缓存，确保下一次 GET 重新计算
         servantsCache.data = null;
@@ -465,24 +515,18 @@ router.post('/mark-friendship', async (req, res) => {
 // API 路由 - 撤销从者标记升级数据
 router.delete('/mark-friendship', async (req, res) => {
     try {
-        const { svtId } = req.body;
-        if (!svtId) {
-            return res.status(400).json({ error: '缺少必要参数 svtId' });
+        const svtId = String((req.body && req.body.svtId) ?? '');
+        if (!SVT_ID_PATTERN.test(svtId)) {
+            return res.status(400).json({ error: 'svtId 必须是 1-9 位数字' });
         }
 
-        const markedPath = path.join(__dirname, '../../data/marked_friendship.json');
-        let markedData = {};
-        try {
-            const fileData = await fsp.readFile(markedPath, 'utf8');
-            markedData = JSON.parse(fileData);
-        } catch (err) {
-            // 文件不存在
-        }
-
-        if (markedData[svtId.toString()]) {
-            delete markedData[svtId.toString()];
-            await fsp.writeFile(markedPath, JSON.stringify(markedData, null, 4), 'utf8');
-        }
+        await withMarkWriteLock(async () => {
+            const markedData = await readMarkedData();
+            if (Object.prototype.hasOwnProperty.call(markedData, svtId)) {
+                delete markedData[svtId];
+                await writeMarkedData(markedData);
+            }
+        });
 
         // 强制失效从者数据缓存
         servantsCache.data = null;
