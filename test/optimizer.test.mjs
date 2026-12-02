@@ -177,4 +177,19 @@ test('按形态匹配特性：只选有该特性的形态', () => {
     });
     const member = result.topResults[0].team.find(m => m && !m.isSupport);
     assert.equal(member.formKey, 'asc3');
+    assert.equal(member.formMatters, true, '形态影响收益时应标记为需要显示');
+});
+
+test('形态不影响结果时 formMatters 为 false', () => {
+    const servant = makeServant({
+        id: 1,
+        name: '双形态同收益',
+        forms: [
+            {k: 'asc0', n: '灵基再临1', c: 12, t: ['alignmentLawful']},
+            {k: 'asc3', n: '灵基再临4', c: 12, t: ['alignmentLawful', 'alignmentGood']}
+        ]
+    });
+    const result = runOptimize({servants: [servant]});
+    const member = result.topResults[0].team.find(m => m && !m.isSupport);
+    assert.equal(member.formMatters, false);
 });

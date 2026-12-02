@@ -256,6 +256,7 @@ function evaluateSkeleton({
     partyEntries,
     partyPercent,
     excludedSvtIds,
+    formsBySvt,
     rateVector,
     universalPercent,
     eventSelfBonus
@@ -289,6 +290,14 @@ function evaluateSkeleton({
         universalPercent,
         (eventSelfBonus.get(String(entry.svt.id)) || 0) + partyPercent
     );
+
+    // 形态是否影响结果：同一从者的其他形态若有不同 Cost 或不同点数，说明"选哪个形态"有意义
+    const formMattersOf = (entry, basePoints) => {
+        const forms = (formsBySvt && formsBySvt.get(String(entry.svt.id))) || [entry];
+        if (forms.length <= 1) return false;
+        return forms.some(other => other.form.k !== entry.form.k
+            && (other.cost !== entry.cost || pointsOf(other) !== basePoints));
+    };
 
     // 每个 Cost 桶的候选：可升级 + 未满 15 的形态，按基础点数降序
     const excluded = excludedSvtIds || new Set();
@@ -348,7 +357,11 @@ function evaluateSkeleton({
                 used.add(candidate.entry.svt.id);
                 const points = candidate.base + radiationAdd;
                 earnerPoints.push(points);
-                chosen.push({entry: candidate.entry, points});
+                chosen.push({
+                    entry: candidate.entry,
+                    points,
+                    formMatters: formMattersOf(candidate.entry, candidate.base)
+                });
                 taken++;
             }
             if (taken < earnerCount) {
@@ -361,9 +374,10 @@ function evaluateSkeleton({
 
         for (const entry of reserved) {
             if (entry.is15 && !entry.upgradable) continue;
-            const points = pointsOf(entry) + radiationAdd;
+            const base = pointsOf(entry);
+            const points = base + radiationAdd;
             earnerPoints.push(points);
-            chosen.push({entry, points});
+            chosen.push({entry, points, formMatters: formMattersOf(entry, base)});
         }
 
         let total = 0;
@@ -554,7 +568,7 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
 
     let slotIndex = 0;
 
-    const place = (entry, points) => {
+    const place = (entry, points, formMatters = false) => {
         const slot = availableSlots[slotIndex];
         if (slot === undefined) return;
         slotIndex++;
@@ -578,6 +592,8 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
             servant: entry.svt,
             formKey: entry.form.k,
             formName: entry.form.n,
+            formImg: entry.form.img || null,
+            formMatters: !!formMatters,
             formCost: entry.cost,
             ce: null,
             extraCE: null,
@@ -586,7 +602,7 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
         };
     };
 
-    for (const item of result.best.chosen) place(item.entry, item.points);
+    for (const item of result.best.chosen) place(item.entry, item.points, item.formMatters);
     for (const entry of result.best.providerEntries) place(entry, -Infinity);
     for (const entry of result.reserved) {
         if (entry.is15 && !entry.upgradable) place(entry, -Infinity);
@@ -679,6 +695,13 @@ function optimize(payload, onProgress) {
     const {traitIndex, rates} = buildTraitIndex(cePool || [], finalSupportCEPool);
     applyEntryMasks(entries, traitIndex, rates);
 
+    const formsBySvt = new Map();
+    for (const entry of entries) {
+        const key = String(entry.svt.id);
+        if (!formsBySvt.has(key)) formsBySvt.set(key, []);
+        formsBySvt.get(key).push(entry);
+    }
+
     const groups = new Map();
     for (const entry of entries) {
         if (!groups.has(entry.cost)) groups.set(entry.cost, []);
@@ -750,6 +773,7 @@ function optimize(payload, onProgress) {
                                 partyEntries: partyState.entries,
                                 partyPercent: partyState.percent,
                                 excludedSvtIds: partyState.excluded,
+                                formsBySvt,
                                 rateVector: rateVectorBuffer,
                                 universalPercent: universal,
                                 eventSelfBonus

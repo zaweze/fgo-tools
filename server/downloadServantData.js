@@ -478,6 +478,16 @@ function buildServantForms(basicServant, fullServant, nowSeconds = Math.floor(Da
     const costumeAttr = (ascensionAdd.attribute && ascensionAdd.attribute.costume) || {};
     const costumeCost = (ascensionAdd.overwriteCost && ascensionAdd.overwriteCost.costume) || {};
     const baseCost = Number((fullServant && fullServant.cost) ?? (basicServant && basicServant.cost) ?? 0);
+    const servantId = (basicServant && basicServant.id) ?? (fullServant && fullServant.id);
+    const narrowFigure = (fullServant && fullServant.extraAssets && fullServant.extraAssets.narrowFigure) || {};
+    const narrowAscension = narrowFigure.ascension || {};
+    const narrowCostume = narrowFigure.costume || {};
+
+    const buildFormImage = (key) => {
+        if (!servantId) return undefined;
+        return `/images/servants/nf_${servantId}_${key.replace(':', '_')}.png`;
+    };
+    const hasNarrowFigure = (url) => typeof url === 'string' && url.length > 0;
 
     const forms = [];
 
@@ -486,7 +496,10 @@ function buildServantForms(basicServant, fullServant, nowSeconds = Math.floor(Da
         const extraTraits = toTraitNames(ascensionTraits[key]);
         const traits = applyAttributeOverride([...new Set([...baseSet, ...extraTraits])], ascensionAttr[key]);
         const cost = ascensionCost[key] !== undefined ? Number(ascensionCost[key]) : baseCost;
-        forms.push({ k: `asc${key}`, n: `灵基再临${Number(key) + 1}`, c: cost, t: traits });
+        const form = { k: `asc${key}`, n: `灵基再临${Number(key) + 1}`, c: cost, t: traits };
+        const imageUrl = narrowAscension[String(Number(key) + 1)];
+        if (hasNarrowFigure(imageUrl)) form.img = buildFormImage(form.k);
+        forms.push(form);
     }
 
     // 灵衣：costume 的 key 是 basic 数据的 costume 键，特性表是完整集合
@@ -500,7 +513,9 @@ function buildServantForms(basicServant, fullServant, nowSeconds = Math.floor(Da
             ? Number(costumeCost[String(costumeId)])
             : baseCost;
         const name = basicCostume && basicCostume.shortName ? basicCostume.shortName.trim() : '';
-        forms.push({ k: `cos:${costumeKey}`, n: name || '灵衣', c: cost, t: traits });
+        const form = { k: `cos:${costumeKey}`, n: name || '灵衣', c: cost, t: traits };
+        if (hasNarrowFigure(narrowCostume[costumeKey])) form.img = buildFormImage(form.k);
+        forms.push(form);
     }
 
     // 特性与 Cost 完全相同的形态只保留一个（再临优先于灵衣）
@@ -511,6 +526,20 @@ function buildServantForms(basicServant, fullServant, nowSeconds = Math.floor(Da
         seen.add(signature);
         return true;
     });
+}
+
+// 形态键 → nice 数据里的窄幅立绘 URL（asc0..3 对应 ascension 1..4，cos:<集合id> 对应 costume）
+function resolveFormImageUrl(fullServant, formKey) {
+    const narrowFigure = fullServant && fullServant.extraAssets && fullServant.extraAssets.narrowFigure;
+    if (!narrowFigure) return null;
+    if (formKey.startsWith('asc')) {
+        const stage = Number(formKey.slice(3)) + 1;
+        return (narrowFigure.ascension || {})[String(stage)] || null;
+    }
+    if (formKey.startsWith('cos:')) {
+        return (narrowFigure.costume || {})[formKey.slice(4)] || null;
+    }
+    return null;
 }
 
 // 从已解析的全量从者数据中提取 extraTraits
@@ -628,6 +657,8 @@ async function downloadAllServantImages(servants, fullServants) {
         let failCount = 0;
         let narrowFigureSuccessCount = 0;
         let narrowFigureFailCount = 0;
+        let formImageSuccessCount = 0;
+        let formImageFailCount = 0;
 
         const limit = config.dataUpdate.concurrencyLimit || 15;
         console.log(`图片并发限制数: ${limit}`);
@@ -636,6 +667,7 @@ async function downloadAllServantImages(servants, fullServants) {
             const chunk = servants.slice(i, i + limit);
             
             await Promise.all(chunk.map(async (servant) => {
+                const servantDetail = fullServantMap.get(servant.id.toString());
                 try {
                     // 下载头像
                     const filename = `f_${servant.id}.png`;
@@ -657,7 +689,6 @@ async function downloadAllServantImages(servants, fullServants) {
                         await fsp.access(narrowFigureFilepath);
                         narrowFigureSuccessCount++;
                     } catch {
-                        const servantDetail = fullServantMap.get(servant.id.toString());
                         const narrowFigureUrl = servantDetail?.extraAssets?.narrowFigure?.ascension?.["1"];
 
                         if (narrowFigureUrl) {
@@ -670,6 +701,29 @@ async function downloadAllServantImages(servants, fullServants) {
                             }
                         } else {
                             narrowFigureFailCount++;
+                        }
+                    }
+
+                    // 形态立绘（再临 2-4 / 各灵衣），供组队面板显示所选形态
+                    if (servantDetail) {
+                        const forms = buildServantForms(servant, servantDetail);
+                        for (const form of forms) {
+                            if (!form.img) continue;
+                            const formImagePath = path.join(imageDir, path.basename(form.img));
+                            try {
+                                await fsp.access(formImagePath);
+                                continue;
+                            } catch {
+                                // 需要下载
+                            }
+                            const url = resolveFormImageUrl(servantDetail, form.k);
+                            if (!url) continue;
+                            try {
+                                await downloadImage(url, formImagePath);
+                                formImageSuccessCount++;
+                            } catch (formImageErr) {
+                                formImageFailCount++;
+                            }
                         }
                     }
                 } catch (error) {
@@ -687,6 +741,7 @@ async function downloadAllServantImages(servants, fullServants) {
         console.log(`\n图片下载完成！`);
         console.log(`头像 - 成功：${successCount}, 失败：${failCount}`);
         console.log(`窄幅立绘 - 成功：${narrowFigureSuccessCount}, 失败：${narrowFigureFailCount}`);
+        console.log(`形态立绘 - 成功：${formImageSuccessCount}, 失败：${formImageFailCount}`);
     } catch (error) {
         console.error('下载图片过程中出现错误:', error);
     }

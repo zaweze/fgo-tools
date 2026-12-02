@@ -95,11 +95,13 @@ function updateTeamDisplay(team) {
         if (servantPlaceholder && slotServant) {
             if (teamMember && teamMember.servant) {
                 // 有从者时显示头像和名字
-                const localImagePath = `/images/servants/nf_${teamMember.servant.id}.png`;
+                const defaultImagePath = `/images/servants/nf_${teamMember.servant.id}.png`;
 
-                if (localImagePath && !teamMember.isSupport) {
-                    // 仅对己方从者尝试加载实际头像（使用窄幅立绘作为背景）
-                    const narrowFigurePath = localImagePath;
+                if (defaultImagePath && !teamMember.isSupport) {
+                    // 有形态立绘时优先用所选形态，缺失则退回默认立绘
+                    const formImagePath = teamMember.formImg || defaultImagePath;
+                    const narrowFigurePath = formImagePath;
+                    let fallbackTried = formImagePath === defaultImagePath;
 
                     // 创建临时图片对象预加载
                     const tempImg = new Image();
@@ -112,8 +114,13 @@ function updateTeamDisplay(team) {
                         slotServant.removeAttribute('data-no-image'); // 清除问号标记
                     };
 
-                    // 图片加载失败时显示问号标记
+                    // 图片加载失败时先退回默认立绘，再失败才显示问号
                     tempImg.onerror = function () {
+                        if (!fallbackTried) {
+                            fallbackTried = true;
+                            tempImg.src = defaultImagePath;
+                            return;
+                        }
                         console.warn(`立绘加载失败：${teamMember.servant.name}`, narrowFigurePath);
                         slotServant.style.backgroundImage = 'none';
                         slotServant.style.backgroundColor = '#ccc'; // 浅灰色底
@@ -161,6 +168,7 @@ function updateTeamDisplay(team) {
                 const formName = teamMember.formName
                     || (servantForms.length > 1 ? servantForms[0].n : '');
                 const showFormBadge = !teamMember.isSupport
+                    && teamMember.formMatters === true
                     && servantForms.length > 1
                     && !!formName
                     && formName !== '默认';

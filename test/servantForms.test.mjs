@@ -107,6 +107,30 @@ test('buildServantForms：已过期的 traitAdd 不计入', () => {
     assert.ok(!forms[0].t.includes('eventOnlyTrait'));
 });
 
+test('buildServantForms：形态立绘路径按形态键生成，缺失资源时省略', () => {
+    const forms = buildServantForms(
+        basic({id: 800100, costume: {}}),
+        full({
+            id: 800100,
+            ascensionAdd: {
+                individuality: {ascension: {'1': [{name: 'traitA'}], '2': [{name: 'traitB'}], '3': [{name: 'traitC'}]}}
+            },
+            extraAssets: {
+                narrowFigure: {
+                    ascension: {'1': 'https://x/nf1.png', '2': 'https://x/nf2.png', '4': 'https://x/nf4.png'},
+                    costume: {}
+                }
+            }
+        })
+    );
+    const byKey = new Map(forms.map(form => [form.k, form]));
+    assert.equal(byKey.get('asc0').img, '/images/servants/nf_800100_asc0.png');
+    assert.equal(byKey.get('asc1').img, '/images/servants/nf_800100_asc1.png');
+    // asc2 对应 ascension["3"]，测试数据里没有 → 不生成 img
+    assert.equal(byKey.get('asc2').img, undefined);
+    assert.equal(byKey.get('asc3').img, '/images/servants/nf_800100_asc3.png');
+});
+
 test('getServantForms：有 forms 时直接返回，没有时兜底为单形态', () => {
     const withForms = { forms: [{ k: 'asc0', n: '灵基再临1', c: 12, t: ['a'] }] };
     assert.equal(getServantForms(withForms), withForms.forms);
