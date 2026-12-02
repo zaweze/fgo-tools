@@ -2,7 +2,7 @@
 // Team Bond Planner - FGO 从者组队牵绊规划工具
 
 import { UNIVERSAL_BOND_CES, BOND_CE_TRAIT_MAP, MIN_COST_LIMIT } from './modules/constants.js';
-import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, servantCostGroupCache, buildServantCostGroupCache, isServantUpgradable, getTeamMemberCost } from './modules/bondMath.js';
+import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, isServantUpgradable, getTeamMemberCost } from './modules/bondMath.js';
 import { getBondMarkTarget } from './modules/utils.js';
 import { getCEBonusValue, getUniversalCEBonusValue, getTraitCEBonusRate, sortCEsByBonusValue } from './modules/bondBonusRules.js';
 import { markServantBond, unmarkServantBond, confirmThenRun } from './modules/friendshipApi.js';
@@ -923,8 +923,6 @@ function calculateOptimalBond() {
             return null;
         }
     }
-
-    buildServantCostGroupCache(filteredServants);
 
     const costLimit = getCostLimit();
     const cePool = buildOwnCEPool(userOptions);
