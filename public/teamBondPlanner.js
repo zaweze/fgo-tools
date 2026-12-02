@@ -978,7 +978,7 @@ function calculateOptimalBond() {
                 const mismatches = topResults.map((result, index) => ({
                     index: index,
                     workerScore: result.totalScore,
-                    pageScore: calculateTeamBondGain(result.team, userOptions).totalBondGain
+                    pageScore: calculateTeamBondGain(result.team, userOptions).totalPoints
                 })).filter(item => Math.abs(item.workerScore - item.pageScore) > 1e-6);
 
                 window.__scoreMismatch = mismatches.length > 0 ? mismatches : null;
