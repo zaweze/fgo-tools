@@ -121,6 +121,36 @@ let niceDataLoading = null;
 // 限时活动的被动羁绊加成扫描结果：同一活动只扫一次，nice 从者数据换版时清空
 const limitTimeCampaignCache = new Map();
 
+// 全队型（funcTargetType=ptFull）羁绊加成索引：eventId → [{svtId, value}]
+let eventPartyBonusIndex = new Map();
+
+function buildEventPartyBonusIndex(servantsMap) {
+    const index = new Map();
+    for (const [svtId, servant] of servantsMap) {
+        for (const ep of servant.extraPassive || []) {
+            const eventIds = [];
+            if (ep.eventId) eventIds.push(Number(ep.eventId));
+            if (ep.script && ep.script.otherValidEventId) eventIds.push(Number(ep.script.otherValidEventId));
+            if (Array.isArray(ep.extraPassive)) {
+                for (const sub of ep.extraPassive) if (sub.eventId) eventIds.push(Number(sub.eventId));
+            }
+            if (eventIds.length === 0) continue;
+
+            for (const fn of ep.functions || []) {
+                if (fn.funcType !== 'servantFriendshipUp' || fn.funcTargetType !== 'ptFull') continue;
+                const rateCount = fn.svals && fn.svals[0] ? Number(fn.svals[0].RateCount) || 0 : 0;
+                if (rateCount <= 0) continue;
+
+                for (const eventId of eventIds) {
+                    if (!index.has(eventId)) index.set(eventId, []);
+                    index.get(eventId).push({svtId: Number(svtId), value: rateCount / 10});
+                }
+            }
+        }
+    }
+    return index;
+}
+
 function loadNiceDataIfNeeded() {
     if (!niceDataLoading) {
         niceDataLoading = readNiceDataIntoMemory().finally(() => {
@@ -147,7 +177,8 @@ async function readNiceDataIntoMemory() {
             niceServantsMap = newMap;
             niceServantsMtime = sMtime;
             limitTimeCampaignCache.clear();
-            console.log(`API: ✅ nice_servants_full.json 加载成功，共 ${niceServantsMap.size} 个从者`);
+            eventPartyBonusIndex = buildEventPartyBonusIndex(newMap);
+            console.log(`API: ✅ nice_servants_full.json 加载成功，共 ${niceServantsMap.size} 个从者（${eventPartyBonusIndex.size} 个活动含全队加成）`);
         } catch (err) {
             console.error('加载 nice_servants_full.json 失败:', err);
         }
@@ -191,6 +222,8 @@ function scanLimitTimeCampaigns(eventId) {
 
             const friendshipFunc = ep.functions ? ep.functions.find(f => f.funcType === 'servantFriendshipUp') : null;
             if (!friendshipFunc || !friendshipFunc.svals || friendshipFunc.svals.length === 0) continue;
+            // 全队型加成由 partyBonus 单独处理，这里只聚合自身型
+            if (friendshipFunc.funcTargetType === 'ptFull') continue;
 
             const ratePercent = friendshipFunc.svals[0].RateCount / 10; // 200 => 20
             let camp = matchingCampaigns.find(c => c.value === ratePercent);
@@ -720,6 +753,8 @@ router.get('/event-detail/:id', async (req, res) => {
             }
         }
         data.exceptedQuestNames = exceptedQuestNames;
+        // 全队型活动加成（该从者入队时全队生效）
+        data.partyBonus = eventPartyBonusIndex.get(Number(eventId)) || [];
 
         // 3. 限时活动 (eventQuest/warBoard) 的被动羁绊从者和比例扫描
         // 判断是否为限时活动类型

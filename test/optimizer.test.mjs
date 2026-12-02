@@ -1,0 +1,149 @@
+// 优化器核心测试：小规模暴力对照 + 15 绊/活动 provider + 形态选择
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { optimize } from '../public/optimal-bond-worker.js';
+import { computeServantPoints } from '../public/modules/teamBondScore.js';
+import { matchesBondCETrait, getTraitCEBonusRate } from '../public/modules/bondBonusRules.js';
+
+function makeServant({id, name, cost = 12, rank = 0, traits = [], className = 'saber', forms = null}) {
+    return {
+        id,
+        name,
+        className,
+        cost,
+        status: '2',
+        friendshipRank: rank,
+        friendship: 0,
+        bondGrowth: Array.from({length: 15}, (_, i) => (i + 1) * 1000),
+        forms: forms || [{k: 'asc0', n: '灵基再临1', c: cost, t: traits}]
+    };
+}
+
+function runOptimize({servants, cePool = [], supportCEPool = [], costLimit = 56, baseBond = 1000, partyProviders = []}) {
+    return optimize({
+        costLimit,
+        cePool,
+        supportCEPool,
+        servantPool: servants,
+        mode: 'normal',
+        grandServants: [],
+        currentEvents: [],
+        baseBond,
+        partyProviders,
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    });
+}
+
+// 独立实现的暴力枚举（只支持单形态），用于对照
+function bruteForce({servants, cePool, supportCEPool, costLimit, baseBond}) {
+    const support = supportCEPool[0];
+    let best = 0;
+    const n = servants.length;
+    for (let mask = 0; mask < (1 << n); mask++) {
+        const subset = [];
+        let cost = 0;
+        for (let i = 0; i < n; i++) {
+            if (mask & (1 << i)) {
+                subset.push(servants[i]);
+                cost += servants[i].forms[0].c;
+            }
+        }
+        if (subset.length === 0 || subset.length > 5) continue;
+
+        for (let ceMask = 0; ceMask < (1 << cePool.length); ceMask++) {
+            const usedCEs = cePool.filter((_, i) => ceMask & (1 << i));
+            const ceCost = usedCEs.reduce((sum, ce) => sum + (ce.cost || 12), 0);
+            if (cost + ceCost > costLimit) continue;
+
+            for (const supportPos of [2, 3]) {
+                const providers = subset.filter(svt => svt.friendshipRank === 15).length;
+                const earners = subset.filter(svt => svt.friendshipRank !== 15);
+                const points = earners.map(svt => {
+                    const traits = svt.forms[0].t;
+                    const percent = [...usedCEs, ...(support ? [support] : [])]
+                        .reduce((sum, ce) => sum + (ce.type === 'trait' && matchesBondCETrait(ce.trait, traits, svt.className)
+                            ? getTraitCEBonusRate(ce.trait) * 100 : 0), 0);
+                    return computeServantPoints({baseBond, percent, radiationCount: providers});
+                }).sort((a, b) => b - a);
+
+                const mults = [];
+                for (let i = 0; i < 6 && mults.length < subset.length; i++) {
+                    if (i !== supportPos) mults.push((i < 3 ? 1.2 : 1.0) + (supportPos < 3 ? 0.04 : 0));
+                }
+                mults.sort((a, b) => b - a);
+                const total = points.reduce((sum, p, i) => sum + p * (mults[i] ?? 1), 0);
+                if (total > best) best = total;
+            }
+        }
+    }
+    return best;
+}
+
+test('优化器与暴力枚举结果一致（小规模）', () => {
+    const servants = [
+        makeServant({id: 1, name: '混沌A', traits: ['alignmentChaotic', 'standardClassServant']}),
+        makeServant({id: 2, name: '混沌B', traits: ['alignmentChaotic', 'standardClassServant']}),
+        makeServant({id: 3, name: '秩序C', traits: ['alignmentLawful', 'standardClassServant']}),
+        makeServant({id: 4, name: '普通D', traits: ['alignmentLawful']}),
+        makeServant({id: 5, name: '混沌E', traits: ['alignmentChaotic', 'standardClassServant']})
+    ];
+    const cePool = [{type: 'trait', trait: 'chaoticAndSevenKnights', cost: 12}];
+    const supportCEPool = [{type: 'trait', trait: 'chaoticAndSevenKnights', cost: 12}];
+    const config = {servants, cePool, supportCEPool, costLimit: 56, baseBond: 1000};
+
+    const result = runOptimize(config);
+    const expected = bruteForce(config);
+    assert.ok(result.topResults.length > 0);
+    assert.ok(Math.abs(result.topResults[0].totalScore - expected) < 1e-6,
+        `worker=${result.topResults[0].totalScore} brute=${expected}`);
+});
+
+test('15 绊 provider 会在划算时入队', () => {
+    const servants = [
+        makeServant({id: 1, name: 'A'}),
+        makeServant({id: 2, name: 'B'}),
+        makeServant({id: 3, name: 'C'}),
+        makeServant({id: 4, name: 'D'}),
+        makeServant({id: 5, name: 'E'}),
+        makeServant({id: 6, name: '满绊工具人', rank: 15})
+    ];
+    const result = runOptimize({servants, costLimit: 60});
+    const best = result.topResults[0];
+    const hasProvider = best.team.some(member => member && String(member.servant.id) === '6' && !member.isSupport);
+    assert.ok(hasProvider, '满绊工具人应被选中');
+});
+
+test('全队型活动 provider 入队后全队加成生效', () => {
+    const servants = [
+        makeServant({id: 1, name: 'A'}),
+        makeServant({id: 2, name: 'B'}),
+        makeServant({id: 3, name: 'C'}),
+        makeServant({id: 4, name: 'D'}),
+        makeServant({id: 5, name: 'E'}),
+        makeServant({id: 6, name: '加成提供者', cost: 0})
+    ];
+    const without = runOptimize({servants});
+    const withParty = runOptimize({servants, partyProviders: [{svtId: 6, percent: 5}]});
+    assert.ok(withParty.topResults[0].totalScore > without.topResults[0].totalScore);
+    const hasProvider = withParty.topResults[0].team.some(member => member && String(member.servant.id) === '6' && !member.isSupport);
+    assert.ok(hasProvider, '提供者应入队');
+});
+
+test('按形态匹配特性：只选有该特性的形态', () => {
+    const servant = makeServant({
+        id: 1,
+        name: '双形态',
+        forms: [
+            {k: 'asc0', n: '灵基再临1', c: 12, t: ['alignmentLawful']},
+            {k: 'asc3', n: '灵基再临4', c: 12, t: ['alignmentChaotic', 'standardClassServant']}
+        ]
+    });
+    const result = runOptimize({
+        servants: [servant],
+        cePool: [{type: 'trait', trait: 'chaoticAndSevenKnights', cost: 12}],
+        supportCEPool: []
+    });
+    const member = result.topResults[0].team.find(m => m && !m.isSupport);
+    assert.equal(member.formKey, 'asc3');
+});

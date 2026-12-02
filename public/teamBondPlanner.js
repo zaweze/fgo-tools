@@ -477,6 +477,24 @@ function updateTeamStats(team) {
 }
 
 /**
+ * 从当前勾选的活动里收集"全队型"加成提供者（该从者入队时全队生效）
+ * @param {Array<string>} activeEventIds
+ * @returns {Array<{svtId:string, percent:number}>}
+ */
+function collectPartyProviders(activeEventIds) {
+    const active = new Set((activeEventIds || []).map(String));
+    const totals = new Map();
+    for (const evt of window.currentEvents || []) {
+        if (!active.has(String(evt.id)) || !Array.isArray(evt.partyBonus)) continue;
+        for (const item of evt.partyBonus) {
+            const id = String(item.svtId);
+            totals.set(id, (totals.get(id) || 0) + Number(item.value || 0));
+        }
+    }
+    return [...totals.entries()].map(([svtId, percent]) => ({svtId, percent}));
+}
+
+/**
  * 随机生成队伍信息
  */
 function generateOptimizedRandomTeam() {
@@ -890,6 +908,7 @@ function calculateOptimalBond() {
     stopActiveCalc();
     clearTopResults();
 
+    const partyProviders = collectPartyProviders(userOptions.activeEventIds);
     let filteredServants = filterServantsByUserOptions(allServants, userOptions);
 
     let grandServants = [];
@@ -940,13 +959,14 @@ function calculateOptimalBond() {
         payload: {
             costLimit: costLimit,
             supportCEPool: [...supportCEPool], // 发送全量助战礼装池
-            servantCostGroupCacheArray: Array.from(servantCostGroupCache.entries()),
+            servantPool: filteredServants,     // 从者带上 forms，由 Worker 按形态建候选
             cePool: cePool,
             baseBond: userOptions.baseBond,
             mode: currentTeamMode,
             selectedClass: currentGrandClass,
             grandServants: grandServants,
             currentEvents: window.currentEvents || [],
+            partyProviders,
             userOptions: userOptions
         }
     });
