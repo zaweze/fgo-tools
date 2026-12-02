@@ -421,9 +421,100 @@ function buildFullServantMap(fullServants) {
     return map;
 }
 
+// ==================== 形态（再临/灵衣）数据 ====================
+// 优化器必须按形态计算特性：再临 2 才出现的特性不能算到再临 1 头上，
+// 灵衣特性也不能和基础特性同时生效。这里在数据层一次性算好每个形态的
+// 完整特性集与 Cost，前端只做读取。
+
+const FORM_ATTRIBUTE_MAP = {
+    sky: 'attributeSky',
+    earth: 'attributeEarth',
+    human: 'attributeHuman',
+    star: 'attributeStar',
+    beast: 'attributeBeast'
+};
+const ATTRIBUTE_TRAIT_NAMES = new Set(Object.values(FORM_ATTRIBUTE_MAP));
+
+function toTraitNames(list) {
+    const names = [];
+    for (const item of list || []) {
+        const name = typeof item === 'string' ? item : (item && item.name);
+        if (name) names.push(name);
+    }
+    return names;
+}
+
+// 形态的 attribute 覆盖（如玛修某些灵衣是 human 而不是 earth）
+function applyAttributeOverride(traits, attribute) {
+    const mapped = FORM_ATTRIBUTE_MAP[attribute];
+    if (!mapped) return traits;
+    return [...traits.filter(name => !ATTRIBUTE_TRAIT_NAMES.has(name)), mapped];
+}
+
+/**
+ * 构建单个从者的形态列表
+ * @param {Object} basicServant - basic_servant.json 中的从者（带 costume 名称/id）
+ * @param {Object} fullServant - nice_servants_full.json 中的从者（带 ascensionAdd）
+ * @param {number} nowSeconds - 当前时间（秒），用于过滤已过期的 traitAdd
+ * @returns {Array<{k:string,n:string,c:number,t:string[]}>}
+ */
+function buildServantForms(basicServant, fullServant, nowSeconds = Math.floor(Date.now() / 1000)) {
+    if (!basicServant && !fullServant) return [];
+
+    const baseTraits = toTraitNames((basicServant && basicServant.traits) || (fullServant && fullServant.traits));
+    const alwaysTraits = [];
+    for (const item of (fullServant && fullServant.traitAdd) || []) {
+        if (item.eventId !== 0) continue;
+        if (item.endedAt && item.endedAt < nowSeconds) continue;
+        alwaysTraits.push(...toTraitNames(item.trait));
+    }
+    const baseSet = [...new Set([...baseTraits, ...alwaysTraits])];
+
+    const ascensionAdd = (fullServant && fullServant.ascensionAdd) || {};
+    const ascensionTraits = (ascensionAdd.individuality && ascensionAdd.individuality.ascension) || {};
+    const ascensionAttr = (ascensionAdd.attribute && ascensionAdd.attribute.ascension) || {};
+    const ascensionCost = (ascensionAdd.overwriteCost && ascensionAdd.overwriteCost.ascension) || {};
+    const costumeTraits = (ascensionAdd.individuality && ascensionAdd.individuality.costume) || {};
+    const costumeAttr = (ascensionAdd.attribute && ascensionAdd.attribute.costume) || {};
+    const costumeCost = (ascensionAdd.overwriteCost && ascensionAdd.overwriteCost.costume) || {};
+    const baseCost = Number((fullServant && fullServant.cost) ?? (basicServant && basicServant.cost) ?? 0);
+
+    const forms = [];
+
+    // 再临 1-4：数据里 key 为 "0".."3"（"4" 与 "3" 重复，忽略）
+    for (const key of ['0', '1', '2', '3']) {
+        const extraTraits = toTraitNames(ascensionTraits[key]);
+        const traits = applyAttributeOverride([...new Set([...baseSet, ...extraTraits])], ascensionAttr[key]);
+        const cost = ascensionCost[key] !== undefined ? Number(ascensionCost[key]) : baseCost;
+        forms.push({ k: `asc${key}`, n: `灵基再临${Number(key) + 1}`, c: cost, t: traits });
+    }
+
+    // 灵衣：costume 的 key 是 basic 数据的 costume 键，特性表是完整集合
+    for (const costumeKey of Object.keys(costumeTraits)) {
+        const extraTraits = toTraitNames(costumeTraits[costumeKey]);
+        const traits = applyAttributeOverride([...new Set([...baseSet, ...extraTraits])], costumeAttr[costumeKey]);
+        const basicCostume = basicServant && basicServant.costume && basicServant.costume[costumeKey];
+        const costumeId = basicCostume && basicCostume.id;
+        // overwriteCost 的键是 costume.id，不是 costume 集合键
+        const cost = (costumeId !== undefined && costumeCost[String(costumeId)] !== undefined)
+            ? Number(costumeCost[String(costumeId)])
+            : baseCost;
+        const name = basicCostume && basicCostume.shortName ? basicCostume.shortName.trim() : '';
+        forms.push({ k: `cos:${costumeKey}`, n: name || '灵衣', c: cost, t: traits });
+    }
+
+    // 特性与 Cost 完全相同的形态只保留一个（再临优先于灵衣）
+    const seen = new Set();
+    return forms.filter(form => {
+        const signature = `${form.c}|${form.t.slice().sort().join(',')}`;
+        if (seen.has(signature)) return false;
+        seen.add(signature);
+        return true;
+    });
+}
+
 // 从已解析的全量从者数据中提取 extraTraits
-function extractExtraTraitsFromFullData(fullServants) {
-    console.log('正在从全量从者数据中提取额外特性数据 (extra_traits.json)...');
+function extractExtraTraitsFromFullData(fullServants) {    console.log('正在从全量从者数据中提取额外特性数据 (extra_traits.json)...');
     const extraTraits = {};
 
     try {
@@ -686,6 +777,8 @@ async function generateConsolidatedData(basicServants, extraTraits, fullServants
         const fullServantMap = buildFullServantMap(fullServants);
 
         const consolidatedData = [];
+        const nowSeconds = Math.floor(Date.now() / 1000);
+        let formCount = 0;
 
         for (const servant of basicServants) {
             const servantId = servant.id.toString();
@@ -699,12 +792,19 @@ async function generateConsolidatedData(basicServants, extraTraits, fullServants
             // 2. 读取并合并 bondGrowth (来自全量从者数据)
             const detailData = fullServantMap.get(servantId);
             mergedServant.bondGrowth = detailData?.bondGrowth || [];
+
+            // 3. 形态（再临/灵衣）的完整特性与 Cost，供优化器按形态计算
+            const forms = buildServantForms(servant, detailData, nowSeconds);
+            if (forms.length > 0) {
+                mergedServant.forms = forms;
+                formCount += forms.length;
+            }
             
             consolidatedData.push(mergedServant);
         }
 
         await writeFileAtomic(consolidatedPath, JSON.stringify(consolidatedData, null, 2));
-        console.log(`✅ consolidated_servants.json 生成完毕，共包含 ${consolidatedData.length} 个从者数据。`);
+        console.log(`✅ consolidated_servants.json 生成完毕，共包含 ${consolidatedData.length} 个从者数据（${formCount} 个形态）。`);
     } catch (err) {
         console.error('生成合并后的从者数据时出错:', err.message);
     }
@@ -923,4 +1023,4 @@ function startFullDataUpdater() {
     fullDataTimer = setInterval(() => updateFullDataOnce(), intervalMinutes * 60 * 1000);
 }
 
-module.exports = {downloadAllData, startFullDataUpdater};
+module.exports = {downloadAllData, startFullDataUpdater, buildServantForms};
