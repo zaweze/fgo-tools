@@ -9,6 +9,7 @@ import {
     servantComparator,
     getSortValue
 } from '../public/modules/utils.js';
+import { validateTeam } from '../public/modules/bondMath.js';
 
 /**
  * 构造从者测试数据：bondGrowth 为累计经验，第 i 项代表升到 i+1 级所需
@@ -92,4 +93,19 @@ test('servantComparator：普通数值列仍按方向排序', () => {
     const b = makeServant({id: 2, rank: 7});
     assert.ok(servantComparator(a, b, 'friendshipRank', 'asc') < 0);
     assert.ok(servantComparator(a, b, 'friendshipRank', 'desc') > 0);
+});
+
+test('validateTeam：戴冠战的分组职阶由 classMatcher 判定', () => {
+    const team = [
+        {servant: {id: 1, name: '冠位裁定者', className: 'ruler', isGrandSvt: true}, ce: null, isSupport: false},
+        {servant: {id: 'support', name: '助战从者'}, ce: null, isSupport: true},
+        null, null, null, null
+    ];
+    const extra1Matcher = (className) => ['ruler', 'avenger', 'moonCancer', 'shielder'].includes(className);
+
+    assert.equal(validateTeam(team, 'grand', 'extra1', extra1Matcher).valid, true);
+    // 不传 matcher 时按 selectedClass 精确比较：extra1 不是 real className，必然不通过
+    assert.equal(validateTeam(team, 'grand', 'extra1').valid, false);
+    // 普通模式不校验冠位从者
+    assert.equal(validateTeam(team, 'normal').valid, true);
 });

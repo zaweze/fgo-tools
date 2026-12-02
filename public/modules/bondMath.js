@@ -432,10 +432,12 @@ export function calculateTeamCost(team) {
  * @param {Array} team - 队伍数组
  *                      每个元素结构：{ servant: {...}, ce: {...}, isSupport: boolean }
  * @param {string} mode - 组队模式 ('normal' 或 'grand')
- * @param {string} selectedClass - 戴冠战选定职阶
+ * @param {string} selectedClass - 戴冠战选定职阶（含 extra1/extra2 分组）
+ * @param {Function} [classMatcher] - 职阶匹配函数，缺省按 selectedClass 精确比较；
+ *                                    戴冠战的 ExtraⅠ/Ⅱ 是对个多职阶分组，由调用方传入分组匹配
  * @returns {Object} - 验证结果
  */
-export function validateTeam(team, mode = 'normal', selectedClass = 'saber') {
+export function validateTeam(team, mode = 'normal', selectedClass = 'saber', classMatcher = null) {
     if (!team || !Array.isArray(team)) {
         return { valid: false, error: '队伍必须是数组格式' };
     }
@@ -466,8 +468,11 @@ export function validateTeam(team, mode = 'normal', selectedClass = 'saber') {
 
     // 戴冠战模式额外校验：己方包含且只能有 1 个所选职阶的冠位从者
     if (mode === 'grand') {
+        const matchesClass = typeof classMatcher === 'function'
+            ? classMatcher
+            : (className) => className === selectedClass;
         const ownServantsList = ownServants.map(m => m.servant).filter(Boolean);
-        const grandServants = ownServantsList.filter(s => s.className === selectedClass && (s.isGrandSvt === true || s.isGrandSvt === 'true' || s.isGrandSvt === 1 || s.isGrandSvt === '1'));
+        const grandServants = ownServantsList.filter(s => matchesClass(s.className) && (s.isGrandSvt === true || s.isGrandSvt === 'true' || s.isGrandSvt === 1 || s.isGrandSvt === '1'));
         if (grandServants.length === 0) {
             const classNames = { saber: 'Saber', archer: 'Archer', lancer: 'Lancer', rider: 'Rider', caster: 'Caster', assassin: 'Assassin', berserker: 'Berserker' };
             const chClass = classNames[selectedClass] || selectedClass;

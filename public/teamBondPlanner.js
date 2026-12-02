@@ -399,7 +399,7 @@ function updateTeamDisplay(team) {
     }
 
     // 调试断言：队伍结构不合法时给出提示（正常流程由优化器/随机组队保证）
-    const validation = validateTeam(team, currentTeamMode, currentGrandClass);
+    const validation = validateTeam(team, currentTeamMode, currentGrandClass, matchGrandClass);
     if (!validation.valid) {
         console.warn('[Team Planner] 队伍结构校验未通过:', validation.error);
     }
