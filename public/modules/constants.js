@@ -8,6 +8,10 @@ export const OWN_SERVANT_COUNT = 5;
 // 因此 costMax 缺失或异常偏小时统一按它兜底
 export const MIN_COST_LIMIT = 56;
 
+// 关卡基础羁绊点数：固定值羁绊礼装（如 +50）与取整都基于它；
+// 纯百分比场景下取值不影响排名
+export const DEFAULT_BASE_BOND = 1000;
+
 // 从者初始牵绊等级上限（即尚未做任何等级突破时可开放到的最高牵绊等级）
 export const DEFAULT_BOND_INITIAL_CAP = 10;
 

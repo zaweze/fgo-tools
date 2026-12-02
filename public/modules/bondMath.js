@@ -1,6 +1,8 @@
-import { BOND_CE_TRAIT_MAP, UNIVERSAL_BOND_CES, TEAM_SIZE } from './constants.js';
-import { getTraitCEBonusRate, getUniversalCEBonusValue } from './bondBonusRules.js';
+import { BOND_CE_TRAIT_MAP, UNIVERSAL_BOND_CES, TEAM_SIZE, DEFAULT_BASE_BOND } from './constants.js';
+import { getTraitCEBonusRate, getUniversalCEBonusValue, matchesBondCETrait } from './bondBonusRules.js';
 import { filterServantsByCriteria, isBondPendingOpen } from './utils.js';
+import { getServantForms, findServantForm } from './servantForms.js';
+import { computeServantPoints } from './teamBondScore.js';
 
 /**
  * 获取牵绊礼装的加成率
@@ -235,6 +237,8 @@ export function readUserOptions() {
         ownBond5Max: ownBond5MaxVal,
         supportTea: document.getElementById('support-tea')?.checked ?? true,
         supportLunch: document.getElementById('support-lunch')?.checked ?? true,
+        // 关卡基础羁绊（固定值礼装与取整用）
+        baseBond: Math.max(1, parseInt(document.getElementById('base-bond')?.value, 10) || DEFAULT_BASE_BOND),
         // 从者筛选选项
         servantOwned: document.getElementById('servant-owned')?.checked ?? true,
         servantUpgradable: document.getElementById('servant-upgradable')?.checked ?? true,
@@ -340,6 +344,21 @@ export function cacheBondCETraits(allServants) {
 }
 
 /**
+ * 队伍成员的从者 Cost：优先使用其形态 Cost（玛修灵衣可能是 16），
+ * 没有 formKey 时（随机队伍）退回第一个形态 / 基础 Cost
+ * @param {Object} member - { servant, formKey, isSupport }
+ * @returns {number}
+ */
+export function getTeamMemberCost(member) {
+    if (!member || !member.servant || member.isSupport) return 0;
+    const forms = getServantForms(member.servant);
+    const form = member.formKey
+        ? (forms.find(item => item.k === member.formKey) || forms[0])
+        : forms[0];
+    return Number(form && form.c) || 0;
+}
+
+/**
  * 计算队伍的总 cost
  * @param {Array} team - 队伍数组，包含最多 6 个从者 + 礼装组合对象
  *                      每个元素结构：{ servant: {...}, ce: {...}, extraCE: {...}, isSupport: boolean }
@@ -377,12 +396,8 @@ export function calculateTeamCost(team) {
             continue;
         }
 
-        // 获取从者的 cost（直接从 servant 对象中获取）
-        let servantCost = 0;
-        if (!isSupport) {
-            servantCost = servant.cost || 0;
-        }
-        // 助战从者的 cost 为 0
+        // 获取从者的 cost（按所选形态计算，助战为 0）
+        const servantCost = getTeamMemberCost(teamMember);
 
         // 获取礼装的 cost
         let ceCost = 0;
@@ -487,6 +502,33 @@ export function validateTeam(team, mode = 'normal', selectedClass = 'saber', cla
 }
 
 /**
+ * 在没有显式 formKey 时（随机队伍、旧数据），按当前特性礼装挑选收益最高的形态
+ * @param {Object} servant
+ * @param {Array<{trait:string}>} traitCEList
+ * @returns {Object} 形态对象
+ */
+function pickBestFormForCraftEssences(servant, traitCEList) {
+    const forms = getServantForms(servant);
+    if (forms.length <= 1) return forms[0];
+
+    let best = forms[0];
+    let bestScore = -Infinity;
+    for (const form of forms) {
+        let score = 0;
+        for (const ce of traitCEList) {
+            if (matchesBondCETrait(ce.trait, form.t, servant.className)) {
+                score += getTraitCEBonusRate(ce.trait);
+            }
+        }
+        if (score > bestScore) {
+            bestScore = score;
+            best = form;
+        }
+    }
+    return best;
+}
+
+/**
  * 计算队伍的总牵绊获取量（包含通用加成礼装）
  * @param {Array} team - 队伍数组，包含最多 6 个从者 + 礼装组合对象
  *                      每个元素结构：{ servant: {...}, ce: {...}, isSupport: boolean }
@@ -496,263 +538,214 @@ export function calculateTeamBondGain(team, userOptions = null) {
     if (!team || !Array.isArray(team)) {
         return {
             totalBondGain: 0,
+            totalPoints: 0,
             details: [],
             error: '无效的队伍数据'
         };
     }
 
+    const opts = userOptions || readUserOptions();
+    const baseBond = Math.max(1, Number(opts && opts.baseBond) || DEFAULT_BASE_BOND);
+    // 数组还是集合、元素是字符串还是数字都吃：在此按字符串归一
+    const activeIds = new Set(Array.from((opts && opts.activeEventIds) || []).map(String));
+    const currentEvents = window.currentEvents || [];
+    const memberCount = Math.min(team.length, TEAM_SIZE);
     const details = [];
 
-    // 收集队伍中所有从者（包括助战）装备的牵绊礼装信息
-    const teamCEList = [];  // [{trait, position, isSupport}, ...]
-
-    // 收集通用加成礼装
+    // 1. 收集队伍中所有牵绊礼装。特性礼装的效果对全体匹配成员生效，与佩戴者无关
+    const traitCEList = [];
     const universalCEs = [];
-
-    // 记录每个从者吃到的礼装加成（在函数开始时就初始化）
-    const servantCEBonusMap = new Map();  // key: servant.id, value: [{trait, bonus, ceIndex}, ...]
-
-    for (let i = 0; i < Math.min(team.length, TEAM_SIZE); i++) {
-        const teamMember = team[i];
-        if (!teamMember || !teamMember.servant) continue;
-
-        const ce = teamMember.ce;
-        const extraCE = teamMember.extraCE;
-        const position = i + 1; // 位置序号（1-6）
-        const isSupport = !!teamMember.isSupport;
-
-        if (ce && ce.trait) {
-            // 特性加成礼装
-            teamCEList.push({
-                trait: ce.trait,
-                position: position,
-                isSupport: isSupport
-            });
-        }
-        // 检查是否是通用加成礼装
-        if (ce && UNIVERSAL_BOND_CES[ce.universalType]) {
-            universalCEs.push({
-                ...UNIVERSAL_BOND_CES[ce.universalType],
-                universalType: ce.universalType,
-                isSupport: isSupport,
-                position: position
-            });
-        }
-
-        // 收集额外加成礼装
-        if (extraCE && extraCE.trait) {
-            teamCEList.push({
-                trait: extraCE.trait,
-                position: position,
-                isSupport: isSupport,
-                isExtra: true
-            });
-        }
-        if (extraCE && UNIVERSAL_BOND_CES[extraCE.universalType]) {
-            universalCEs.push({
-                ...UNIVERSAL_BOND_CES[extraCE.universalType],
-                universalType: extraCE.universalType,
-                isSupport: isSupport,
-                position: position,
-                isExtra: true
-            });
+    for (let i = 0; i < memberCount; i++) {
+        const member = team[i];
+        if (!member || !member.servant) continue;
+        const position = i + 1;
+        const isSupport = !!member.isSupport;
+        for (const ce of [member.ce, member.extraCE]) {
+            if (!ce) continue;
+            if (ce.trait) {
+                traitCEList.push({trait: ce.trait, position, isSupport, isExtra: ce === member.extraCE});
+            }
+            if (UNIVERSAL_BOND_CES[ce.universalType]) {
+                universalCEs.push({
+                    ...UNIVERSAL_BOND_CES[ce.universalType],
+                    universalType: ce.universalType,
+                    isSupport,
+                    position,
+                    isExtra: ce === member.extraCE
+                });
+            }
         }
     }
 
-    // 遍历队伍中的每张牵绊礼装 - 特性加成礼装部分
-    teamCEList.forEach((ceInfo) => {
-        const cachedList = bondCEFilterCache.get(ceInfo.trait);
-        if (!cachedList) return;
+    // 2. 解析每个己方成员使用的形态：优化器回传了 formKey 就用它，
+    //    否则按队伍当前的特性礼装挑选收益最高的形态（随机队伍/旧数据会走这里）
+    const formByIndex = new Map();
+    for (let i = 0; i < memberCount; i++) {
+        const member = team[i];
+        if (!member || !member.servant || member.isSupport) continue;
+        const form = member.formKey
+            ? findServantForm(member.servant, member.formKey)
+            : pickBestFormForCraftEssences(member.servant, traitCEList);
+        formByIndex.set(i, form);
+    }
 
-        // 统计队伍中符合该礼装条件的己方从者数量
-        let matchCount = 0;
-        for (let i = 0; i < Math.min(team.length, TEAM_SIZE); i++) {
-            const teamMember = team[i];
-            // 只统计非助战位置的己方从者
-            if (!teamMember || !teamMember.servant || teamMember.isSupport) continue;
+    // 3. 特性礼装：按形态特性匹配，累计每个己方成员的加成
+    const servantCEBonusMap = new Map();
+    for (const ceInfo of traitCEList) {
+        const bonusRate = getBondCEBonusRate(ceInfo.trait);
+        for (let i = 0; i < memberCount; i++) {
+            const member = team[i];
+            if (!member || !member.servant || member.isSupport) continue;
+            const form = formByIndex.get(i);
+            if (!matchesBondCETrait(ceInfo.trait, form.t, member.servant.className)) continue;
 
-            const servant = teamMember.servant;
-            // 检查该从者是否在该礼装的筛选结果中
-            const isMatch = cachedList.some(cached => cached.id === servant.id);
-
-            if (isMatch) {
-                matchCount++;
-                // 记录该从者吃到这张礼装的加成
-                const bonusRate = getBondCEBonusRate(ceInfo.trait);
-                const ceBonusItem = {
-                    trait: ceInfo.trait,
-                    bonus: bonusRate,
-                    ceIndex: ceInfo.position,  // 使用礼装所在的位置序号
-                    isUniversal: false
-                };
-                if (!servantCEBonusMap.has(servant.id)) {
-                    servantCEBonusMap.set(servant.id, []);
-                }
-                servantCEBonusMap.get(servant.id).push(ceBonusItem);
-            }
+            const list = servantCEBonusMap.get(member.servant.id) || [];
+            list.push({trait: ceInfo.trait, bonus: bonusRate, ceIndex: ceInfo.position, isUniversal: false});
+            servantCEBonusMap.set(member.servant.id, list);
         }
-    });
+    }
 
-    // 计算通用加成礼装的加成：「己方携带还是助战携带取哪个值」止于共享规则模块，这里只做逐人记账
-    universalCEs.forEach((universalCE) => {
+    // 4. 通用礼装：无条件加成，对每个己方成员各计一次
+    for (const universalCE of universalCEs) {
         const bonusRate = getUniversalCEBonusValue(universalCE, universalCE.isSupport);
-        team.forEach((teamMember) => {
-            if (!teamMember || !teamMember.servant || teamMember.isSupport) return;
-            const ceBonusItem = {
+        for (let i = 0; i < memberCount; i++) {
+            const member = team[i];
+            if (!member || !member.servant || member.isSupport) continue;
+            const list = servantCEBonusMap.get(member.servant.id) || [];
+            list.push({
                 universalName: universalCE.name,
                 bonus: bonusRate,
-                ceIndex: universalCE.position,  // 使用礼装所在的位置序号
+                ceIndex: universalCE.position,
                 isUniversal: true
-            };
-            if (!servantCEBonusMap.has(teamMember.servant.id)) {
-                servantCEBonusMap.set(teamMember.servant.id, []);
-            }
-            servantCEBonusMap.get(teamMember.servant.id).push(ceBonusItem);
-        });
-    });
-
-    // 生成每个从者的详细信息
-    for (let i = 0; i < Math.min(team.length, TEAM_SIZE); i++) {
-        const teamMember = team[i];
-
-        // 跳过空位
-        if (!teamMember) {
-            continue;
+            });
+            servantCEBonusMap.set(member.servant.id, list);
         }
+    }
 
-        const isSupport = !!teamMember.isSupport;
-        const position = i + 1; // 位置序号（1-6）
+    // 5. 位次与 15 绊计数
+    const supportPosition = team.findIndex(m => m && m.isSupport);
+    const isSupportInFront = supportPosition !== -1 && supportPosition < 3;
+    const supportBonusForTeam = isSupportInFront ? 0.04 : 0.0;
+    const bond15Count = team.filter(m => m && !m.isSupport && m.servant && m.servant.friendshipRank === 15).length;
 
-        if (!teamMember.servant) {
-            continue;
-        }
+    let adjustedTotalBondGain = 0;
+    let totalPoints = 0;
 
-        const servant = teamMember.servant;
-        const ce = teamMember.ce;
+    // 6. 逐个己方成员结算
+    for (let i = 0; i < memberCount; i++) {
+        const member = team[i];
+        if (!member || !member.servant) continue;
+        const position = i + 1;
 
-        // 如果是助战从者，不计入牵绊获取
-        if (isSupport) {
+        if (member.isSupport) {
             details.push({
-                index: i + 1,
-                servantId: servant.id,
-                servantName: servant.name || `从者${servant.id}`,
+                index: position,
+                servantId: member.servant.id,
+                servantName: member.servant.name || `从者${member.servant.id}`,
                 isSupport: true,
                 ceBonusList: [],
                 totalCeBonus: 0,
                 note: '助战从者',
                 isFrontRow: false,
-                frontRowBonus: 1.0
+                frontRowBonus: 1.0,
+                formKey: null,
+                formName: '助战从者',
+                percentPoints: 0,
+                points: 0
             });
             continue;
         }
 
-        // 计算该从者吃到的所有礼装加成
+        const servant = member.servant;
+        const form = formByIndex.get(i) || {
+            k: 'default',
+            n: '默认',
+            c: Number(servant.cost) || 0,
+            t: []
+        };
         const ceBonusList = servantCEBonusMap.get(servant.id) || [];
         const totalCeBonus = ceBonusList.reduce((sum, item) => sum + item.bonus, 0);
-
-        // 分离特性加成礼装和通用加成礼装
         const traitCEBonusList = ceBonusList.filter(item => !item.isUniversal);
         const universalCEBonusList = ceBonusList.filter(item => item.isUniversal);
 
-        // 判断是否为前排（前 3 个位置）
         const isFrontRow = position <= 3;
-        // 前排加成系数 1.2，后排 1.0
         const frontRowBonus = isFrontRow ? 1.2 : 1.0;
+        const finalMultiplier = frontRowBonus + supportBonusForTeam;
+
+        const isUpgradable = isServantUpgradable(servant);
+        const isSvt15 = servant.friendshipRank === 15;
+        const svtBond15Bonus = (isUpgradable && !isSvt15) ? bond15Count * 0.25 : 0;
+
+        // 活动加成统一换算成百分点（1300 → +30）
+        let eventBonusPercent = 0;
+        currentEvents.forEach(evt => {
+            if (!activeIds.has(String(evt.id)) || !Array.isArray(evt.campaigns)) return;
+            evt.campaigns.forEach(camp => {
+                const isFriendship = camp.target === 'questFriendship' || camp.target === 'friendship';
+                if (!isFriendship || !Array.isArray(camp.targetIds) || !camp.targetIds.includes(servant.id)) return;
+                if (!camp.value) return;
+                eventBonusPercent += camp.calcType === 'multiplication'
+                    ? (camp.value / 1000 - 1) * 100
+                    : camp.value;
+            });
+        });
+
+        const earnsBond = isUpgradable && !isSvt15;
+        const percentPoints = (totalCeBonus + eventBonusPercent / 100) * 100;
+        const points = earnsBond
+            ? computeServantPoints({
+                baseBond,
+                percent: percentPoints,
+                direct: 0,
+                radiationCount: bond15Count
+            })
+            : 0;
+
+        // 兼容旧的"倍率"显示口径
+        let finalBondGain = (1 + totalCeBonus + svtBond15Bonus + eventBonusPercent / 100) * finalMultiplier;
+        if (!earnsBond) finalBondGain = 0;
+
+        adjustedTotalBondGain += finalBondGain;
+        totalPoints += earnsBond ? points * finalMultiplier : 0;
+
+        const note = !earnsBond
+            ? '牵绊已达上限，无经验收益'
+            : (totalCeBonus > 0 ? `受到 ${ceBonusList.length} 张礼装加成` : '无加成');
 
         details.push({
-            index: i + 1,
+            index: position,
             servantId: servant.id,
             servantName: servant.name || `从者${servant.id}`,
             isSupport: false,
-            ceBonusList: ceBonusList,  // 该从者吃到的所有礼装加成 [{trait, bonus, ceIndex}]
-            traitCEBonusList: traitCEBonusList,  // 特性加成礼装
-            universalCEBonusList: universalCEBonusList,  // 通用加成礼装
-            totalCeBonus: totalCeBonus,  // 该从者的总礼装加成
-            note: totalCeBonus > 0 ? `受到 ${ceBonusList.length} 张礼装加成` : '无加成',
-            isFrontRow: isFrontRow,  // 是否前排
-            frontRowBonus: frontRowBonus  // 前排加成系数
+            ceBonusList,
+            traitCEBonusList,
+            universalCEBonusList,
+            totalCeBonus,
+            note,
+            isFrontRow,
+            frontRowBonus: earnsBond ? finalMultiplier : 0,
+            formKey: form.k,
+            formName: form.n,
+            percentPoints,
+            points: earnsBond ? points * finalMultiplier : 0,
+            bond15Bonus: svtBond15Bonus,
+            eventBonus: eventBonusPercent / 100,
+            finalBondGain
         });
     }
 
-    // 检查助战是否在前排（位置 1-3，即索引 0-2）
-    const supportPosition = team.findIndex(m => m && m.isSupport);
-    const isSupportInFront = supportPosition !== -1 && supportPosition < 3;
-    // 如果助战在前排，全队（己方从者）额外获得 4% 加成
-    const supportBonusForTeam = isSupportInFront ? 0.04 : 0.0;
-
-    // 统计己方的 15 级满级从者数量，满级15级可对队伍内所有其他己方从者增加 25% 牵绊加成
-    const bond15Count = team.filter(m => m && !m.isSupport && m.servant && m.servant.friendshipRank === 15).length;
-    const bond15Bonus = bond15Count * 0.25;
-
-    // 重新计算考虑前排加成后的总牵绊获取量
-    let adjustedTotalBondGain = 0;
-    const opts = userOptions || readUserOptions();
-    // 数组还是集合、元素是字符串还是数字都吃：在此按字符串归一，调用方不必再维持某种形态
-    const activeIds = new Set(Array.from((opts && opts.activeEventIds) || []).map(String));
-    const currentEvents = window.currentEvents || [];
-
-    details.forEach(detail => {
-        if (!detail.isSupport) {
-            // 基础倍率：前排 1.2，后排 1.0
-            // 最终倍率：基础倍率 + 助战前排额外加成 (0.04)
-            const baseMultiplier = detail.frontRowBonus; // 1.2 或 1.0
-            const finalMultiplier = baseMultiplier + supportBonusForTeam;
-
-            // 检查当前从者是否可升级
-            const teamMember = team[detail.index - 1];
-            const isUpgradable = teamMember && teamMember.servant ? isServantUpgradable(teamMember.servant) : true;
-            const isSvt15 = teamMember && teamMember.servant && teamMember.servant.friendshipRank === 15;
-            const svtBond15Bonus = (isUpgradable && !isSvt15) ? bond15Bonus : 0;
-            detail.bond15Bonus = svtBond15Bonus;
-
-            // 累计活动加成
-            let eventBonusSum = 0;
-
-            currentEvents.forEach(evt => {
-                const isChecked = activeIds.has(String(evt.id));
-                if (isChecked && evt.campaigns && Array.isArray(evt.campaigns)) {
-                    evt.campaigns.forEach(camp => {
-                        const isFriendship = camp.target === 'questFriendship' || camp.target === 'friendship';
-                        if (isFriendship && camp.targetIds && camp.targetIds.includes(detail.servantId)) {
-                            let val = 0;
-                            if (camp.value) {
-                                if (camp.calcType === 'multiplication') {
-                                    val = (camp.value / 1000) - 1;
-                                } else {
-                                    val = camp.value / 100;
-                                }
-                            }
-                            eventBonusSum += val;
-                        }
-                    });
-                }
-            });
-            detail.eventBonus = eventBonusSum;
-
-            // 计算公式：(1 + 礼装加成 + 15级辐射加成 + 活动加成) × 最终倍率
-            const isUpgradableForGain = isUpgradable;
-            let finalBondGain = (1 + detail.totalCeBonus + svtBond15Bonus + eventBonusSum) * finalMultiplier;
-            if (!isUpgradableForGain) {
-                finalBondGain = 0;
-                detail.note = '牵绊已达上限，无经验收益';
-            }
-
-            adjustedTotalBondGain += finalBondGain;
-
-            // 更新 detail 里的信息用于前端显示
-            detail.frontRowBonus = isUpgradableForGain ? finalMultiplier : 0;
-            detail.finalBondGain = finalBondGain;
-        }
-    });
-
     return {
-        totalBondGain: adjustedTotalBondGain,  // 总牵绊获取量（考虑前排加成和助战前排加成）
-        details: details,
+        totalBondGain: adjustedTotalBondGain,
+        totalPoints,
+        baseBond,
+        details,
         summary: {
-            servantsCount: team.length,  // 队伍总人数
-            totalCEBonus: adjustedTotalBondGain,  // 实际总加成折算值
-            adjustedTotalBondGain: adjustedTotalBondGain,
+            servantsCount: team.length,
+            totalCEBonus: adjustedTotalBondGain,
+            adjustedTotalBondGain,
             bondGainPercentage: `${(adjustedTotalBondGain * 100).toFixed(1)}%`,
+            totalPoints,
+            baseBond,
             frontRowBonusInfo: isSupportInFront ? '助战在前排：前排倍率 1.24 / 后排倍率 1.04' : '助战在后排：前排倍率 1.2 / 后排倍率 1.0'
         }
     };

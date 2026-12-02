@@ -1765,6 +1765,24 @@ h1 {
     box-shadow: 0 1px 2px rgba(24, 144, 255, 0.1);
 }
 
+/* 组队面板中从者名称下方的形态（再临/灵衣）徽章 */
+.form-badge {
+    display: inline-block;
+    background-color: #f6ffed;
+    color: #389e0d;
+    border: 1px solid #b7eb8f;
+    border-radius: 4px;
+    padding: 1px 6px;
+    font-size: 10px;
+    margin-top: 4px;
+    text-align: center;
+    line-height: 1.2;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 /* ==========================================================================
    标记升级从者特殊显示样式
    ========================================================================== */

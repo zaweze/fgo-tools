@@ -2,7 +2,7 @@
 // Team Bond Planner - FGO 从者组队牵绊规划工具
 
 import { UNIVERSAL_BOND_CES, BOND_CE_TRAIT_MAP, MIN_COST_LIMIT } from './modules/constants.js';
-import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, servantCostGroupCache, buildServantCostGroupCache, isServantUpgradable } from './modules/bondMath.js';
+import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, servantCostGroupCache, buildServantCostGroupCache, isServantUpgradable, getTeamMemberCost } from './modules/bondMath.js';
 import { getBondMarkTarget } from './modules/utils.js';
 import { getCEBonusValue, getUniversalCEBonusValue, getTraitCEBonusRate, sortCEsByBonusValue } from './modules/bondBonusRules.js';
 import { markServantBond, unmarkServantBond, confirmThenRun } from './modules/friendshipApi.js';
@@ -155,6 +155,28 @@ function updateTeamDisplay(team) {
                     }
                 }
 
+                // 形态标识：显示优化器选中的再临/灵衣名（只有多形态从者才显示）
+                let formBadge = slotServant.querySelector('.form-badge');
+                const servantForms = Array.isArray(teamMember.servant.forms) ? teamMember.servant.forms : [];
+                const formName = teamMember.formName
+                    || (servantForms.length > 1 ? servantForms[0].n : '');
+                const showFormBadge = !teamMember.isSupport
+                    && !!formName
+                    && formName !== '默认'
+                    && (servantForms.length > 1 || !!teamMember.formName);
+
+                if (showFormBadge) {
+                    if (!formBadge) {
+                        formBadge = document.createElement('div');
+                        formBadge.className = 'form-badge';
+                        slotServant.appendChild(formBadge);
+                    }
+                    formBadge.textContent = formName;
+                    formBadge.style.display = 'block';
+                } else if (formBadge) {
+                    formBadge.style.display = 'none';
+                }
+
                 // 新增：在右上角渲染“标记升满”或“撤销”动作按钮
                 let plannerMarkBtn = slotServant.querySelector('.planner-mark-btn');
                 // 可升级判定统一走 bondMath；目标等级统一走 getBondMarkTarget，两处不再各算一份
@@ -200,6 +222,10 @@ function updateTeamDisplay(team) {
                 const grandBadge = slotServant.querySelector('.grand-badge');
                 if (grandBadge) grandBadge.remove();
 
+                // 清除可能存在的形态标识
+                const formBadge = slotServant.querySelector('.form-badge');
+                if (formBadge) formBadge.remove();
+
                 // 清除可能存在的规划器标记动作按钮
                 const plannerMarkBtn = slotServant.querySelector('.planner-mark-btn');
                 if (plannerMarkBtn) plannerMarkBtn.remove();
@@ -210,7 +236,7 @@ function updateTeamDisplay(team) {
         const servantCost = slotElement.querySelector('.slot-servant .slot-cost');
         if (servantCost) {
             if (teamMember && teamMember.servant) {
-                servantCost.textContent = isSupport ? '0' : (teamMember.servant.cost || '0');
+                servantCost.textContent = isSupport ? '0' : String(getTeamMemberCost(teamMember) || '0');
             } else {
                 servantCost.textContent = '0';
             }
@@ -443,6 +469,10 @@ function updateTeamStats(team) {
     const bondGainElement = document.getElementById('team-bond-gain');
     if (bondGainElement) {
         bondGainElement.textContent = bondResult.summary.bondGainPercentage;
+    }
+    const pointsElement = document.getElementById('team-total-points');
+    if (pointsElement) {
+        pointsElement.textContent = Math.round(bondResult.totalPoints || 0).toLocaleString('zh-CN');
     }
 }
 
@@ -912,6 +942,7 @@ function calculateOptimalBond() {
             supportCEPool: [...supportCEPool], // 发送全量助战礼装池
             servantCostGroupCacheArray: Array.from(servantCostGroupCache.entries()),
             cePool: cePool,
+            baseBond: userOptions.baseBond,
             mode: currentTeamMode,
             selectedClass: currentGrandClass,
             grandServants: grandServants,

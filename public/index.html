@@ -318,6 +318,19 @@
                 </div>
 
                 <div class="config-section">
+                    <div class="config-label">关卡基础羁绊</div>
+                    <div class="config-options">
+                        <div class="option-row">
+                            <label class="checkbox-label">
+                                <span>基础羁绊点数</span>
+                                <input type="number" id="base-bond" min="1" step="10" value="1000" style="width: 80px;">
+                            </label>
+                            <span style="font-size: 12px; color: #868e96;">仅影响固定值羁绊礼装与取整</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="config-section">
                     <div class="config-label">从者筛选条件</div>
                     <div class="config-options">
                         <div class="option-row">
@@ -490,6 +503,10 @@
                     <div class="stat-item">
                         <span class="stat-label">队伍牵绊加成倍率总和:</span>
                         <span class="stat-value" id="team-bond-gain">0%</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-label">预计羁绊点数:</span>
+                        <span class="stat-value" id="team-total-points">0</span>
                     </div>
                 </div>
             </div>
