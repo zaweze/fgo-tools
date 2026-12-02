@@ -5,7 +5,10 @@ module.exports = {
     // 服务器配置
     server: {
         port: process.env.PORT || 3001,
-        host: process.env.HOST || 'localhost'
+        // 日志展示用的主机名（对外展示，不代表实际绑定地址）
+        host: process.env.HOST || 'localhost',
+        // 实际监听地址：默认监听所有网卡，便于局域网内访问；只想本机访问时设置 BIND_HOST=127.0.0.1
+        bindHost: process.env.BIND_HOST || '0.0.0.0'
     },
 
     // API 数据源配置
@@ -53,6 +56,7 @@ module.exports = {
         servantDetailsDir: '../data/servant_details',
         publicDir: '../public',
         imagesDir: '../public/images/servants',
-        userToploginDir: '//localhost/toplogin'
+        // 用户数据共享目录；换机器/换网段时用 TOPLOGIN_DIR 覆盖
+        userToploginDir: process.env.TOPLOGIN_DIR || '//localhost/toplogin'
     }
 };

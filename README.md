@@ -18,19 +18,38 @@
 ## 📁 项目结构
 
 ```
-├── public/                 # 前端静态资源
-│   ├── index.html          # 主页面
-│   ├── app.js              # 核心交互逻辑
-│   ├── optimal-bond-worker.js # 编队计算 Web Worker
-│   └── images/servants/    # 从者头像缓存
-├── data/                   # 本地数据存储
-│   ├── basic_servant.json  # 基础从者列表
-│   └── servant_details/    # 从者技能/特性详情
-├── server/                 # 服务端逻辑
-│   ├── server.js           # Express 服务器
-│   ├── routes/api.js       # 数据接口
-│   └── downloadServantData.js # 数据同步脚本
-└── package.json            # 依赖管理
+├── public/                     # 前端静态资源
+│   ├── index.html              # 主页面（图鉴 + 组队面板）
+│   ├── loading.html            # 数据更新中的等待页
+│   ├── app.js                  # 图鉴：筛选 / 排序 / 牵绊展示 / 标记升满
+│   ├── teamBondPlanner.js      # 组队牵绊规划面板与 Worker 调度
+│   ├── optimal-bond-worker.js  # 编队最优化算法（Web Worker）
+│   ├── styles.css
+│   ├── modules/                # 页面与 Worker 共用的纯逻辑
+│   │   ├── constants.js        # 队伍规模、Cost 下限、礼装加成表、特性名映射
+│   │   ├── bondBonusRules.js   # 礼装加成判定唯一真值源
+│   │   ├── bondMath.js         # Cost / 队伍合法性 / 全队牵绊结算
+│   │   ├── utils.js            # 牵绊上限、特性解析、排序、通用筛选
+│   │   └── friendshipApi.js    # 标记升满的请求与两段式确认
+│   └── images/servants/        # 从者头像与窄幅立绘缓存
+├── data/                       # 本地数据（不入库）
+│   ├── basic_servant.json      # Atlas 基础从者数据
+│   ├── basic_event.json        # Atlas 基础活动数据
+│   ├── nice_servants_full.json # Atlas 全量从者详情
+│   ├── nice_events_full.json   # Atlas 全量活动详情
+│   ├── consolidated_servants.json # 合并后的从者数据（派生）
+│   ├── extra_traits.json       # 特性/再临/灵衣附加特性（派生）
+│   ├── toplogin.json           # 账号数据（来自共享目录）
+│   ├── marked_friendship.json  # 手动标记的牵绊等级
+│   ├── quest_name_cache.json   # 关卡名缓存
+│   └── download_cache.json     # 下载条件请求的缓存元数据
+├── server/                     # 服务端逻辑
+│   ├── server.js               # Express 服务器
+│   ├── routes/api.js           # 数据接口
+│   └── downloadServantData.js  # 数据同步脚本
+├── test/                       # 纯函数单元测试（node --test）
+├── config.js                   # 进程级配置
+└── package.json                # 依赖管理
 ```
 
 ## 🛠️ 技术栈
@@ -58,7 +77,16 @@
    ```bash
    npm start
    ```
-   访问 [http://localhost:3000](http://localhost:3000) 即可开始使用。
+   访问 [http://localhost:3001](http://localhost:3001) 即可开始使用（端口可用 `PORT` 覆盖）。
+
+4. **运行单元测试**:
+   ```bash
+   npm test
+   ```
+
+> 服务器默认监听 `0.0.0.0`，供局域网内访问；只想本机访问时设置 `BIND_HOST=127.0.0.1`。
+> 账号数据目录可用 `TOPLOGIN_DIR` 覆盖（默认 `//localhost/toplogin`）。
+> 注意：本服务没有鉴权，写接口（标记升满）请只在可信网络内暴露。
 
 ## 📈 待办事项 (TODO)
 - [ ] 活动配置一键导入

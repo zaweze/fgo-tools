@@ -74,8 +74,10 @@ app.use('/images', express.static(path.join(__dirname, config.paths.imagesDir), 
 }));
 
 // 启动服务器
-app.listen(PORT, async () => {
-    console.log(`服务器正在运行在 http://${config.server.host}:${PORT}`);
+const bindHost = config.server.bindHost || '0.0.0.0';
+
+app.listen(PORT, bindHost, async () => {
+    console.log(`服务器正在监听 ${bindHost}:${PORT}（本机访问 http://localhost:${PORT}）`);
 
     // 服务器启动后，开始下载数据
     console.log('开始下载最新数据...');

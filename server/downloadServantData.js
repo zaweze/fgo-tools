@@ -759,7 +759,7 @@ async function copyLatestToploginData() {
         try {
             await fsp.access(userToploginDir);
         } catch {
-            console.log(`用户数据目录不存在: ${userToploginDir}`);
+            console.log(`用户数据目录不存在: ${userToploginDir}（如需自定义请设置环境变量 TOPLOGIN_DIR）`);
             return;
         }
 

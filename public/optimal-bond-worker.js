@@ -144,14 +144,14 @@ function getCombinationsWithRepetition(values, count) {
 
 // 从者 Cost 档位：真实阶梯是 0/3/4/7/12/16。0 档默认不入骨架（会把骨架数翻倍），
 // 拿到筛选后的从者池后由 configureCostLadder 判断池子里是否真有可用的 0 Cost 从者再决定补上。
-let servantCosts = [16, 12, 7, 4, 3];
+let SERVANT_COST_LADDER = [16, 12, 7, 4, 3];
 let servantCombinationsCache = {};
 // 骨架里 0 Cost 槽位的数量上限 = 池中可用的 0 Cost 从者个数：每个槽位必须由不同的从者来填，
 // 多出来的 0 槽在取桶时必然因 usedServantIds 去重而落空，属于纯浪费，生成阶段直接剪掉（无损）
 let maxZeroCostSlots = 0;
 
 function pruneZeroSlotCombos(combos) {
-    if (servantCosts.indexOf(0) === -1) return combos;
+    if (SERVANT_COST_LADDER.indexOf(0) === -1) return combos;
     return combos.filter(combo => {
         let zeros = 0;
         for (const c of combo) if (c === 0) zeros++;
@@ -163,7 +163,7 @@ function rebuildServantCombinationsCache() {
     servantCombinationsCache = {};
     // 通常模式只取 4、5 人骨架（见 generateAbstractCostConfigs 里的 servantCombinationsCache 取值）
     for (let n = 4; n <= 5; n++) {
-        servantCombinationsCache[n] = pruneZeroSlotCombos(getCombinationsWithRepetition(servantCosts, n));
+        servantCombinationsCache[n] = pruneZeroSlotCombos(getCombinationsWithRepetition(SERVANT_COST_LADDER, n));
     }
 }
 rebuildServantCombinationsCache();
@@ -174,7 +174,7 @@ rebuildServantCombinationsCache();
 function configureCostLadder(servantCostGroups) {
     const zeroGroup = servantCostGroups.get(0);
     maxZeroCostSlots = zeroGroup ? zeroGroup.length : 0;
-    servantCosts = maxZeroCostSlots > 0 ? [16, 12, 7, 4, 3, 0] : [16, 12, 7, 4, 3];
+    SERVANT_COST_LADDER = maxZeroCostSlots > 0 ? [16, 12, 7, 4, 3, 0] : [16, 12, 7, 4, 3];
     rebuildServantCombinationsCache();
 }
 
@@ -198,16 +198,16 @@ function generateAbstractCostConfigs(costLimit, cePool, mode = 'normal', grandSv
     const configs = [];
     const availableCECosts = Array.from(new Set(cePool.map(ce => ce.cost || 12))).sort((a, b) => b - a);
 
-    // 通常模式：考虑 1 到 5 个人的情况 (应对极端 Cost 限制)
-    // 戴冠战模式：我们必须出满 5 人己方从者以使得牵绊最大化 (其中包含 1个己方冠位)
-    const minServantCount = mode === 'grand' ? 5 : 1;
-    const maxServantCount = mode === 'grand' ? 5 : 5;
+    // 通常模式：骨架缓存只建 4、5 人两档（Cost 下限 56 时更少的人数必被支配）
+    // 戴冠战模式：必须出满 5 人己方从者以使得牵绊最大化 (其中包含 1 个己方冠位)
+    const minServantCount = mode === 'grand' ? 5 : 4;
+    const maxServantCount = 5;
 
     for (let servantCount = minServantCount; servantCount <= maxServantCount; servantCount++) {
         let servantCombos = [];
         if (mode === 'grand') {
             // 1 个固定的己方冠位 Cost，其余 4 个是普通从者的重复组合
-            const normalCombos = pruneZeroSlotCombos(getCombinationsWithRepetition(servantCosts, 4));
+            const normalCombos = pruneZeroSlotCombos(getCombinationsWithRepetition(SERVANT_COST_LADDER, 4));
             servantCombos = normalCombos.map(combo => [grandSvtCost, ...combo]);
         } else {
             servantCombos = servantCombinationsCache[servantCount];
@@ -345,7 +345,7 @@ function getServantEventBonus(servant) {
 /**
  * 核心：计算固定礼装池和助战位次下的全队最大牵绊
  */
-function evaluateFixedSetup(servantCosts, ownCEs, supportCEs, supportPos, servantCostGroups, mode = 'normal', grandSvt = null, maxedToolGroups = null) {
+function evaluateFixedSetup(costCombo, ownCEs, supportCEs, supportPos, servantCostGroups, mode = 'normal', grandSvt = null, maxedToolGroups = null) {
     // 1. 己方 + 助战的礼装合成一个池：助战两个槽位等价，携带哪几张由外层枚举决定
     const fullCEPool = [...ownCEs, ...supportCEs];
     
@@ -359,7 +359,7 @@ function evaluateFixedSetup(servantCosts, ownCEs, supportCEs, supportPos, servan
     // 后面判断「要不要换入满级工具人」时必须把整队的位次分配重算一遍，光看单人价值会漏算收益
     const teamBonus = supportPos < 3 ? 0.04 : 0;
     const ownMultsSorted = [];
-    for (let i = 0; i < 6 && ownMultsSorted.length < servantCosts.length; i++) {
+    for (let i = 0; i < 6 && ownMultsSorted.length < costCombo.length; i++) {
         if (i !== supportPos) ownMultsSorted.push((i < 3 ? 1.2 : 1.0) + teamBonus);
     }
     ownMultsSorted.sort((a, b) => b - a);
@@ -370,8 +370,8 @@ function evaluateFixedSetup(servantCosts, ownCEs, supportCEs, supportPos, servan
     
     let isGrandAssigned = false;
 
-    for (let i = 0; i < servantCosts.length; i++) {
-        const cost = servantCosts[i];
+    for (let i = 0; i < costCombo.length; i++) {
+        const cost = costCombo[i];
         
         // 戴冠战模式下：强制第一个位置是指定的己方冠位从者
         if (mode === 'grand' && grandSvt && !isGrandAssigned) {
@@ -422,7 +422,7 @@ function evaluateFixedSetup(servantCosts, ownCEs, supportCEs, supportPos, servan
     //     无法在单桶比较中算清，只能拿整队的位次分配重算每次候选；此处的口径与第 5 步完全一致，
     //     置换前后的差值就是真实收益，所以只在分数确实变高时才换，并且一次只换收益最大的一个
     if (maxedToolGroups && maxedToolGroups.size > 0 && ownMultsSorted.length > 1
-        && servantCosts.some(c => maxedToolGroups.has(c))) {
+        && costCombo.some(c => maxedToolGroups.has(c))) {
         const totalOf = (sel) => {
             const radiation = sel.reduce((n, e) => n + (e.servant.friendshipRank === 15 ? 1 : 0), 0) * 0.25;
             const vals = sel.map(e => e.extraBonus < 0
@@ -444,7 +444,7 @@ function evaluateFixedSetup(servantCosts, ownCEs, supportCEs, supportPos, servan
             let best = null;
             for (let i = 0; i < selectedServants.length; i++) {
                 if (mode === 'grand' && grandSvt && selectedServants[i].servant.id === grandSvt.id) continue; // 己方冠位本人不可换
-                const tools = maxedToolGroups.get(servantCosts[i]);
+                const tools = maxedToolGroups.get(costCombo[i]);
                 if (!tools) continue;
                 for (const tool of tools) {
                     if (usedServantIds.has(tool.id)) continue;
