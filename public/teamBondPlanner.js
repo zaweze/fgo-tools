@@ -1556,6 +1556,8 @@ function renderConstraintPicker() {
 function openConstraintPicker() {
     ensureConstraintPicker();
     closeConstraintFormPicker();
+    closeCEConstraintPicker('own');
+    closeCEConstraintPicker('support');
     renderConstraintPicker();
     document.getElementById('constraint-servant-picker')?.classList.add('open');
 }
@@ -1701,6 +1703,8 @@ function renderConstraintFormPicker() {
 function openConstraintFormPicker() {
     ensureConstraintFormPicker();
     closeConstraintPicker();
+    closeCEConstraintPicker('own');
+    closeCEConstraintPicker('support');
     renderConstraintFormPicker();
     document.getElementById('constraint-form-picker')?.classList.add('open');
 }
@@ -1716,41 +1720,149 @@ function ceConstraintKeyOf(ce) {
     return null;
 }
 
-function readConstraintCEState(container) {
-    const state = new Map();
-    if (!container) return state;
-    container.querySelectorAll('input[type=checkbox]:checked').forEach(input => {
-        state.set(`${input.dataset.ceKind}:${input.dataset.ceId}`, input.dataset.ceState);
-    });
-    return state;
-}
-
-function renderConstraintCEList(container, pool) {
-    if (!container) return;
-    const previous = readConstraintCEState(container);
+// ==================== 礼装约束：chip 输入框 + 下拉 ====================
+function getCEConstraintPool(side) {
+    const userOptions = readUserOptions();
+    const pool = side === 'support' ? buildSupportCEPool(userOptions) : buildOwnCEPool(userOptions);
     const seen = new Set();
-    const rows = [];
+    const result = [];
     for (const ce of pool) {
         const key = ceConstraintKeyOf(ce);
         if (!key || seen.has(key)) continue;
         seen.add(key);
-        const kind = ce.type;
-        const id = ce.universalType || ce.trait;
-        const name = ce.name || (kind === 'trait' ? (BOND_CE_TRAIT_MAP[ce.trait]?.name || ce.trait) : id);
-        const state = previous.get(key);
-        rows.push(`<label class="constraint-ce-item">
-            <span class="constraint-ce-name">${name}</span>
-            <span class="constraint-ce-flag"><input type="checkbox" data-ce-kind="${kind}" data-ce-id="${id}" data-ce-state="required"${state === 'required' ? ' checked' : ''}>必选</span>
-            <span class="constraint-ce-flag"><input type="checkbox" data-ce-kind="${kind}" data-ce-id="${id}" data-ce-state="excluded"${state === 'excluded' ? ' checked' : ''}>排除</span>
-        </label>`);
+        result.push(ce);
     }
-    container.innerHTML = rows.join('') || '<span class="constraint-empty">当前礼装池为空</span>';
+    return result;
 }
 
+function getCEConstraintChips(side) {
+    return [...(document.getElementById(`constraint-${side}-ce-box`)?.querySelectorAll('.constraint-ce-chip') || [])];
+}
+
+function ceChipKey(chip) {
+    return `${chip.dataset.ceKind}:${chip.dataset.ceId}`;
+}
+
+function setCEConstraintChipState(chip, state) {
+    chip.dataset.state = state;
+    chip.classList.toggle('is-required', state === 'required');
+    chip.classList.toggle('is-excluded', state === 'excluded');
+    const mark = chip.querySelector('.constraint-chip-mark');
+    if (mark) mark.innerHTML = state === 'required' ? CONSTRAINT_ICON_REQUIRED : CONSTRAINT_ICON_EXCLUDED;
+    const name = chip.querySelector('.constraint-chip-name')?.textContent || '';
+    chip.title = `${state === 'required' ? '必选' : '排除'}：${name}`;
+}
+
+// 礼装 chip：必选在前、排除在后
+function sortCEConstraintChips(side) {
+    const box = document.getElementById(`constraint-${side}-ce-box`);
+    const input = document.getElementById(`constraint-${side}-ce-input`);
+    if (!box || !input) return;
+    const chips = getCEConstraintChips(side);
+    const ordered = [
+        ...chips.filter(chip => chip.dataset.state === 'required'),
+        ...chips.filter(chip => chip.dataset.state !== 'required')
+    ];
+    for (const chip of ordered) box.insertBefore(chip, input);
+}
+
+function addCEConstraintChip(side, ce, state) {
+    const box = document.getElementById(`constraint-${side}-ce-box`);
+    const input = document.getElementById(`constraint-${side}-ce-input`);
+    if (!box || !input || !ce) return;
+    const kind = ce.type;
+    const id = ce.universalType || ce.trait;
+    if (!kind || !id) return;
+    const key = `${kind}:${id}`;
+    const existing = getCEConstraintChips(side).find(chip => ceChipKey(chip) === key);
+    if (existing) {
+        if (existing.dataset.state !== state) {
+            setCEConstraintChipState(existing, state);
+            sortCEConstraintChips(side);
+            renderCEConstraintPicker(side);
+        }
+        return;
+    }
+    const resolvedCE = getCEConstraintPool(side).find(item => ceConstraintKeyOf(item) === key) || ce;
+    const name = resolvedCE.name || (kind === 'trait' ? (BOND_CE_TRAIT_MAP[resolvedCE.trait]?.name || resolvedCE.trait) : id);
+    const chip = document.createElement('span');
+    chip.className = 'constraint-chip constraint-ce-chip';
+    chip.dataset.ceKind = kind;
+    chip.dataset.ceId = id;
+    chip.innerHTML = `<span class="constraint-chip-mark"></span><span class="constraint-chip-name">${name}</span>
+        <button type="button" class="constraint-chip-remove" title="移除">×</button>`;
+    setCEConstraintChipState(chip, state);
+    box.insertBefore(chip, input);
+    sortCEConstraintChips(side);
+    renderCEConstraintPicker(side);
+}
+
+function ensureCEConstraintPicker(side) {
+    const picker = document.getElementById(`constraint-${side}-ce-picker`);
+    if (!picker || picker.dataset.bound === '1') return;
+    picker.dataset.bound = '1';
+    picker.addEventListener('click', event => {
+        event.stopPropagation();
+        const action = event.target.closest('[data-ce-action]');
+        if (!action) return;
+        const row = action.closest('.constraint-ce-option');
+        if (!row) return;
+        const kind = row.dataset.ceKind;
+        const ce = kind === 'universal'
+            ? {type: 'universal', universalType: row.dataset.ceId}
+            : {type: 'trait', trait: row.dataset.ceId};
+        addCEConstraintChip(side, ce, action.dataset.ceAction);
+    });
+}
+
+function renderCEConstraintPicker(side) {
+    const list = document.getElementById(`constraint-${side}-ce-picker-list`);
+    if (!list) return;
+    const pool = getCEConstraintPool(side);
+    const states = new Map(getCEConstraintChips(side).map(chip => [ceChipKey(chip), chip.dataset.state]));
+    list.innerHTML = pool.length === 0
+        ? '<div class="picker-empty">当前礼装池为空</div>'
+        : pool.map(ce => {
+            const kind = ce.type;
+            const id = ce.universalType || ce.trait;
+            const key = ceConstraintKeyOf(ce);
+            const name = ce.name || (kind === 'trait' ? (BOND_CE_TRAIT_MAP[ce.trait]?.name || ce.trait) : id);
+            const state = states.get(key);
+            const stateClass = state === 'required' ? ' is-required' : (state === 'excluded' ? ' is-excluded' : '');
+            const mark = state === 'required' ? CONSTRAINT_ICON_REQUIRED : (state === 'excluded' ? CONSTRAINT_ICON_EXCLUDED : '');
+            return `<div class="constraint-ce-option${stateClass}" data-ce-kind="${kind}" data-ce-id="${id}">
+                <span class="constraint-ce-option-name">${name}</span>
+                ${mark ? `<span class="constraint-ce-option-mark">${mark}</span>` : ''}
+                <span class="constraint-ce-option-actions">
+                    <button type="button" data-ce-action="required">必选</button>
+                    <button type="button" data-ce-action="excluded">排除</button>
+                </span>
+            </div>`;
+        }).join('');
+}
+
+function openCEConstraintPicker(side) {
+    ensureCEConstraintPicker(side);
+    closeConstraintPicker();
+    closeConstraintFormPicker();
+    closeCEConstraintPicker(side === 'own' ? 'support' : 'own');
+    renderCEConstraintPicker(side);
+    document.getElementById(`constraint-${side}-ce-picker`)?.classList.add('open');
+}
+
+function closeCEConstraintPicker(side) {
+    document.getElementById(`constraint-${side}-ce-picker`)?.classList.remove('open');
+}
+
+// 礼装池变化后重建下拉，并清掉已不在池里的 chip
 function renderConstraintCEs() {
-    const userOptions = readUserOptions();
-    renderConstraintCEList(document.getElementById('constraint-own-ce-list'), buildOwnCEPool(userOptions));
-    renderConstraintCEList(document.getElementById('constraint-support-ce-list'), buildSupportCEPool(userOptions));
+    for (const side of ['own', 'support']) {
+        const poolKeys = new Set(getCEConstraintPool(side).map(ceConstraintKeyOf));
+        for (const chip of getCEConstraintChips(side)) {
+            if (!poolKeys.has(ceChipKey(chip))) chip.remove();
+        }
+        renderCEConstraintPicker(side);
+    }
 }
 
 function initConstraintUI() {
@@ -1808,6 +1920,29 @@ function initConstraintUI() {
         if (!event.target.closest('#constraint-form-box')) closeConstraintFormPicker();
     });
 
+    // 礼装约束：己方/助战各一个 chip 输入框 + 下拉列表
+    for (const side of ['own', 'support']) {
+        const ceBox = document.getElementById(`constraint-${side}-ce-box`);
+        const ceInput = document.getElementById(`constraint-${side}-ce-input`);
+        ensureCEConstraintPicker(side);
+        ceBox?.addEventListener('mousedown', event => {
+            if (event.target.closest('.constraint-chip-remove')) return;
+            if (event.target.closest('.constraint-picker')) return;
+            ceInput?.focus();
+            openCEConstraintPicker(side);
+        });
+        ceInput?.addEventListener('focus', () => openCEConstraintPicker(side));
+        ceInput?.addEventListener('keydown', event => {
+            if (event.key === 'Escape') {
+                closeCEConstraintPicker(side);
+                ceInput.blur();
+            }
+        });
+        document.addEventListener('mousedown', event => {
+            if (!event.target.closest(`#constraint-${side}-ce-box`)) closeCEConstraintPicker(side);
+        });
+    }
+
     const panel = document.getElementById('team-bond-panel');
     if (panel) {
         panel.addEventListener('click', event => {
@@ -1816,20 +1951,14 @@ function initConstraintUI() {
             remove.closest('.constraint-chip')?.remove();
             renderConstraintPicker();
             renderConstraintFormPicker();
+            renderCEConstraintPicker('own');
+            renderCEConstraintPicker('support');
         });
 
         panel.addEventListener('change', event => {
             const target = event.target;
             if (!(target instanceof HTMLInputElement) || target.type !== 'checkbox') return;
-            if (target.closest('#constraint-section')) {
-                // 同一张礼装不能既必选又排除
-                if (target.checked) {
-                    const row = target.closest('.constraint-ce-item');
-                    if (row) row.querySelectorAll('input[type=checkbox]').forEach(other => { if (other !== target) other.checked = false; });
-                }
-                return;
-            }
-            // 礼装池本身变了（取消勾选通用/特性礼装）时，重建约束列表并保留仍可用的选择
+            // 礼装池本身变了（取消勾选通用/特性礼装）时，重建约束下拉并清掉已无效的 chip
             const isCEPoolOption = CONSTRAINT_CE_OPTION_IDS.includes(target.id) || !!target.closest('#trait-ce-options');
             if (isCEPoolOption) renderConstraintCEs();
         });
@@ -1848,16 +1977,15 @@ function collectSearchConstraints() {
         if (formKey) formOverrides[String(chip.dataset.svtId)] = formKey;
     });
 
-    const readCE = (containerId) => {
-        const container = document.getElementById(containerId);
+    const readCE = (side) => {
         const result = {required: [], excluded: []};
-        if (!container) return result;
-        container.querySelectorAll('input[type=checkbox]:checked').forEach(input => {
-            const kind = input.dataset.ceKind;
-            const id = input.dataset.ceId;
-            const ce = kind === 'universal' ? {type: 'universal', universalType: id} : {type: 'trait', trait: id};
-            (input.dataset.ceState === 'required' ? result.required : result.excluded).push(ce);
-        });
+        for (const chip of getCEConstraintChips(side)) {
+            const kind = chip.dataset.ceKind;
+            const ce = kind === 'universal'
+                ? {type: 'universal', universalType: chip.dataset.ceId}
+                : {type: 'trait', trait: chip.dataset.ceId};
+            (chip.dataset.state === 'required' ? result.required : result.excluded).push(ce);
+        }
         return result;
     };
 
@@ -1865,8 +1993,8 @@ function collectSearchConstraints() {
         requiredServantIds: chips.filter(chip => chip.dataset.state === 'required').map(chip => String(chip.dataset.svtId)),
         excludedServantIds: chips.filter(chip => chip.dataset.state === 'excluded').map(chip => String(chip.dataset.svtId)),
         formOverrides,
-        ownCE: readCE('constraint-own-ce-list'),
-        supportCE: readCE('constraint-support-ce-list')
+        ownCE: readCE('own'),
+        supportCE: readCE('support')
     };
 }
 

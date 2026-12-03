@@ -1173,10 +1173,11 @@ h1 {
 }
 
 .constraint-label {
-    flex: 0 0 72px;
+    flex: 0 0 88px;
     font-size: 12px;
     color: #495057;
     line-height: 28px;
+    white-space: nowrap;
 }
 
 .constraint-control {
@@ -1550,43 +1551,108 @@ h1 {
     background: #fff;
 }
 
-.constraint-ce-line {
-    align-items: flex-start;
+/* 礼装约束：chip 输入框 + 下拉列表 */
+.constraint-ce-chip.is-required {
+    background: #e7f1ff;
+    border-color: #b6d4fe;
+    color: #084298;
 }
 
-.constraint-ce-list {
+.constraint-ce-chip.is-excluded {
+    background: #fdecea;
+    border-color: #f5c2c7;
+    color: #842029;
+}
+
+.constraint-ce-picker {
+    width: min(440px, 92vw);
+}
+
+.constraint-ce-picker-list {
     display: flex;
-    flex-wrap: wrap;
-    gap: 4px 10px;
-    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 3px;
+    padding: 6px;
+    overflow-y: auto;
 }
 
-.constraint-ce-item {
-    display: inline-flex;
+.constraint-ce-option {
+    display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 12px;
-    color: #495057;
-    background: #f8f9fa;
+    padding: 3px 8px;
     border: 1px solid #e9ecef;
     border-radius: 3px;
-    padding: 2px 6px;
+    background: #fff;
+    color: #495057;
+    font-size: 12px;
 }
 
-.constraint-ce-flag {
+.constraint-ce-option:hover {
+    border-color: #adb5bd;
+    background: #f8f9fa;
+}
+
+.constraint-ce-option-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.constraint-ce-option-mark {
     display: inline-flex;
     align-items: center;
-    gap: 2px;
-    color: #6c757d;
+    justify-content: center;
+    width: 17px;
+    height: 17px;
+    border-radius: 3px;
+    background: #007bff;
+    color: #fff;
+    line-height: 0;
 }
 
-.constraint-ce-flag input {
-    margin: 0;
+.constraint-ce-option.is-excluded .constraint-ce-option-mark {
+    background: #dc3545;
+}
+
+.constraint-ce-option-actions {
+    display: none;
+    gap: 3px;
+}
+
+.constraint-ce-option:hover .constraint-ce-option-actions,
+.constraint-ce-option.is-required .constraint-ce-option-actions,
+.constraint-ce-option.is-excluded .constraint-ce-option-actions {
+    display: inline-flex;
+}
+
+.constraint-ce-option-actions button {
+    padding: 1px 6px;
+    border: 1px solid #ced4da;
+    border-radius: 3px;
+    background: #fff;
+    color: #495057;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.constraint-ce-option-actions button[data-ce-action="required"]:hover {
+    background: #007bff;
+    border-color: #007bff;
+    color: #fff;
+}
+
+.constraint-ce-option-actions button[data-ce-action="excluded"]:hover {
+    background: #dc3545;
+    border-color: #dc3545;
+    color: #fff;
 }
 
 .constraint-empty {
-    font-size: 12px;
     color: #adb5bd;
+    font-size: 12px;
 }
 
 /* 特性礼装选项横向排列 */
