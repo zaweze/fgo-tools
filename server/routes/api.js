@@ -4,6 +4,7 @@ const fs = require('fs');
 const fsp = require('fs').promises;
 const JSONStream = require('JSONStream');
 const https = require('https');
+const zlib = require('zlib');
 const config = require('../../config');
 const capture = require('../capture');
 
@@ -796,28 +797,69 @@ router.get('/event-detail/:id', async (req, res) => {
 
 // ==================== 用户数据导入 / 抓包 ====================
 
-// 导入本地用户数据文件（JSON 或 base64 文本），覆盖 data/toplogin.json
+// 导入本地用户数据文件（JSON / 标准 base64 / URL 编码 base64 / gzip+base64），覆盖 data/toplogin.json
+function decodeTopLoginContent(content) {
+    const trimmed = content.trim();
+    const candidates = [];
+    // 部分导出工具会对 base64 再做一次 URL 编码（%2B / %2F / %3D），优先尝试解码版本
+    if (/%[0-9A-Fa-f]{2}/.test(trimmed)) {
+        candidates.push(trimmed.replace(/%([0-9A-Fa-f]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16))));
+    }
+    candidates.push(trimmed);
+    for (const candidate of candidates) {
+        const text = candidate.trim();
+        if (text.startsWith('{')) {
+            try {
+                JSON.parse(text);
+                return text;
+            } catch (err) {
+                continue;
+            }
+        }
+        let buffer;
+        try {
+            buffer = Buffer.from(text, 'base64');
+        } catch (err) {
+            continue;
+        }
+        if (buffer.length < 2) continue;
+        try {
+            if (buffer[0] === 0x1f && buffer[1] === 0x8b) {
+                buffer = zlib.gunzipSync(buffer);
+            } else if (buffer[0] === 0x78) {
+                try { buffer = zlib.inflateSync(buffer); } catch (err) { /* 不是 zlib，保持原样 */ }
+            }
+        } catch (err) {
+            // 解压失败则按原 buffer 处理
+        }
+        const decoded = buffer.toString('utf8').trim();
+        if (decoded.startsWith('{')) {
+            try {
+                JSON.parse(decoded);
+                return decoded;
+            } catch (err) {
+                // 不是完整 JSON，继续尝试下一个候选
+            }
+        }
+    }
+    return null;
+}
+
 router.post('/user/import', express.json({limit: '50mb'}), async (req, res) => {
     try {
-        let content = req.body && req.body.content;
+        const content = req.body && req.body.content;
         if (typeof content !== 'string' || content.trim() === '') {
             return res.status(400).json({error: '文件内容为空'});
         }
-        content = content.trim();
-        let jsonText = content;
-        if (!jsonText.startsWith('{')) {
-            try {
-                const decoded = Buffer.from(content, 'base64').toString('utf8').trim();
-                if (decoded.startsWith('{')) jsonText = decoded;
-            } catch (err) {
-                // 不是 base64，后面统一报格式错误
-            }
+        const jsonText = decodeTopLoginContent(content);
+        if (!jsonText) {
+            return res.status(400).json({error: '不是有效的 JSON 或 Base64 用户数据（支持标准/URL 编码 base64 与 gzip）'});
         }
         let parsed;
         try {
             parsed = JSON.parse(jsonText);
         } catch (err) {
-            return res.status(400).json({error: '不是有效的 JSON 或 Base64 用户数据'});
+            return res.status(400).json({error: `用户数据 JSON 解析失败：${err.message}`});
         }
         if (!parsed || typeof parsed !== 'object') {
             return res.status(400).json({error: '用户数据格式不正确'});
