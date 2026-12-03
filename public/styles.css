@@ -1343,6 +1343,12 @@ h1 {
     font-weight: bold;
 }
 
+.constraint-chip-mark svg {
+    display: block;
+    width: 12px;
+    height: 12px;
+}
+
 /* 从者选择下拉：职阶/星级筛选 + 头像网格 */
 .constraint-picker {
     position: absolute;
@@ -1402,39 +1408,49 @@ h1 {
 
 .constraint-picker-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-    gap: 8px;
-    padding: 8px;
+    grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+    grid-auto-rows: max-content;
+    align-content: start;
+    min-height: 0;
+    gap: 4px;
+    padding: 6px;
     overflow-y: auto;
 }
 
 .picker-servant {
     position: relative;
-    padding: 4px 4px 2px;
+    display: flex;
+    flex-direction: column;
+    padding: 0;
     border: 1px solid #e9ecef;
-    border-radius: 5px;
+    border-radius: 4px;
     background: #fff;
     text-align: center;
+    overflow: hidden;
 }
 
 .picker-servant:hover {
     border-color: #adb5bd;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
 }
 
 .picker-servant img {
     display: block;
-    width: 72px;
+    width: 100%;
     height: 72px;
-    margin: 0 auto;
-    object-fit: contain;
+    margin: 0;
+    object-fit: cover;
+    background: #f1f3f5;
 }
 
 .picker-servant-name {
     display: block;
     overflow: hidden;
+    padding: 2px 3px;
+    background: #fff;
     color: #495057;
-    font-size: 11px;
+    font-size: 10px;
+    line-height: 1.3;
     white-space: nowrap;
     text-overflow: ellipsis;
 }
@@ -1451,12 +1467,21 @@ h1 {
     position: absolute;
     top: 3px;
     right: 3px;
-    padding: 0 3px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 17px;
+    height: 17px;
+    padding: 0;
     border-radius: 3px;
     background: #007bff;
     color: #fff;
-    font-size: 10px;
-    font-weight: bold;
+    line-height: 0;
+}
+
+.picker-state-mark svg {
+    width: 12px;
+    height: 12px;
 }
 
 .picker-servant.is-excluded .picker-state-mark {

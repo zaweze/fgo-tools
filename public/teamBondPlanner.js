@@ -1379,16 +1379,28 @@ function getConstraintCandidates() {
     return owned.length > 0 ? owned : all;
 }
 
-const CONSTRAINT_CLASS_LABELS = {
-    saber: 'Saber', archer: 'Archer', lancer: 'Lancer', rider: 'Rider', caster: 'Caster',
-    assassin: 'Assassin', berserker: 'Berserker', shielder: 'Shielder', ruler: 'Ruler',
-    avenger: 'Avenger', moonCancer: 'MoonCancer', alterEgo: 'AlterEgo', foreigner: 'Foreigner',
-    pretender: 'Pretender', beast: 'Beast', beastEresh: 'Beast Eresh',
-    unBeastOlgaMarie: 'U-奥尔加玛丽', unknown: '其他'
-};
-const CONSTRAINT_CLASS_ORDER = ['saber', 'archer', 'lancer', 'rider', 'caster', 'assassin', 'berserker',
-    'shielder', 'ruler', 'avenger', 'moonCancer', 'alterEgo', 'foreigner', 'pretender', 'beast',
-    'beastEresh', 'unBeastOlgaMarie', 'unknown'];
+// 职阶筛选只给 7 骑 + Extra 8 项；所有非七骑（Shielder/Ruler/…/Beast）都归到 Extra
+const CONSTRAINT_SEVEN_CLASSES = new Set(['saber', 'archer', 'lancer', 'rider', 'caster', 'assassin', 'berserker']);
+const CONSTRAINT_CLASS_FILTERS = [
+    {key: 'saber', label: 'Saber'},
+    {key: 'archer', label: 'Archer'},
+    {key: 'lancer', label: 'Lancer'},
+    {key: 'rider', label: 'Rider'},
+    {key: 'caster', label: 'Caster'},
+    {key: 'assassin', label: 'Assassin'},
+    {key: 'berserker', label: 'Berserker'},
+    {key: 'extra', label: 'Extra'}
+];
+
+function matchesConstraintClassFilter(svt, key) {
+    const className = String(svt.className || '');
+    if (key === 'extra') return !CONSTRAINT_SEVEN_CLASSES.has(className);
+    return className === key;
+}
+
+// chip / 头像角标用图案区分必选与排除：锁 = 必选，禁用 = 排除
+const CONSTRAINT_ICON_REQUIRED = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect x="3.5" y="7" width="9" height="7" rx="1.5" fill="currentColor"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
+const CONSTRAINT_ICON_EXCLUDED = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="3.9" y1="12.1" x2="12.1" y2="3.9" stroke="currentColor" stroke-width="1.6"/></svg>';
 const CONSTRAINT_FACE_FALLBACK = 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cmVjdCB3aWR0aD0iMTAwJSIgaGVpZ2h0PSIxMDAlIiBmaWxsPSIjZGRkIi8+PC9zdmc+';
 const constraintPickerState = {classes: new Set(), rarities: new Set()};
 
@@ -1463,7 +1475,7 @@ function setConstraintServantChipState(chip, state) {
     chip.classList.toggle('is-required', state === 'required');
     chip.classList.toggle('is-excluded', state === 'excluded');
     const mark = chip.querySelector('.constraint-chip-mark');
-    if (mark) mark.textContent = state === 'required' ? '必' : '排';
+    if (mark) mark.innerHTML = state === 'required' ? CONSTRAINT_ICON_REQUIRED : CONSTRAINT_ICON_EXCLUDED;
     const name = chip.querySelector('.constraint-chip-name')?.textContent || '';
     chip.title = `${state === 'required' ? '必选' : '排除'}：${name}`;
 }
@@ -1538,30 +1550,25 @@ function renderConstraintPicker() {
     const query = String(input?.value || '').trim().toLowerCase();
     const states = new Map(getConstraintServantChips().map(chip => [chip.dataset.svtId, chip.dataset.state]));
 
-    const classesPresent = [...new Set(basePool.map(svt => svt.className).filter(Boolean))]
-        .sort((a, b) => {
-            const ai = CONSTRAINT_CLASS_ORDER.indexOf(a);
-            const bi = CONSTRAINT_CLASS_ORDER.indexOf(b);
-            return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
-        });
     const raritiesPresent = [...new Set(basePool.map(svt => String(svt.rarity ?? 0)))]
         .sort((a, b) => Number(b) - Number(a));
 
     if (classRow) {
         classRow.innerHTML = [
             `<button type="button" class="constraint-filter-btn${constraintPickerState.classes.size === 0 ? ' active' : ''}" data-class-filter="all">全部职阶</button>`,
-            ...classesPresent.map(cls => `<button type="button" class="constraint-filter-btn${constraintPickerState.classes.has(cls) ? ' active' : ''}" data-class-filter="${cls}">${CONSTRAINT_CLASS_LABELS[cls] || cls}</button>`)
+            ...CONSTRAINT_CLASS_FILTERS.map(filter => `<button type="button" class="constraint-filter-btn${constraintPickerState.classes.has(filter.key) ? ' active' : ''}" data-class-filter="${filter.key}">${filter.label}</button>`)
         ].join('');
     }
     if (rarityRow) {
         rarityRow.innerHTML = [
             `<button type="button" class="constraint-filter-btn${constraintPickerState.rarities.size === 0 ? ' active' : ''}" data-rarity-filter="all">全部星级</button>`,
-            ...raritiesPresent.map(rarity => `<button type="button" class="constraint-filter-btn${constraintPickerState.rarities.has(rarity) ? ' active' : ''}" data-rarity-filter="${rarity}">${'★'.repeat(Number(rarity)) || '0★'}</button>`)
+            ...raritiesPresent.map(rarity => `<button type="button" class="constraint-filter-btn${constraintPickerState.rarities.has(rarity) ? ' active' : ''}" data-rarity-filter="${rarity}">${rarity}★</button>`)
         ].join('');
     }
 
     const filtered = basePool
-        .filter(svt => constraintPickerState.classes.size === 0 || constraintPickerState.classes.has(svt.className))
+        .filter(svt => constraintPickerState.classes.size === 0
+            || CONSTRAINT_CLASS_FILTERS.some(filter => constraintPickerState.classes.has(filter.key) && matchesConstraintClassFilter(svt, filter.key)))
         .filter(svt => constraintPickerState.rarities.size === 0 || constraintPickerState.rarities.has(String(svt.rarity ?? 0)))
         .filter(svt => {
             if (!query) return true;
@@ -1577,7 +1584,7 @@ function renderConstraintPicker() {
         : filtered.map(svt => {
             const state = states.get(String(svt.id));
             const stateClass = state === 'required' ? ' is-required' : (state === 'excluded' ? ' is-excluded' : '');
-            const mark = state === 'required' ? '必' : (state === 'excluded' ? '排' : '');
+            const mark = state === 'required' ? CONSTRAINT_ICON_REQUIRED : (state === 'excluded' ? CONSTRAINT_ICON_EXCLUDED : '');
             return `<div class="picker-servant${stateClass}" data-svt-id="${svt.id}" title="${svt.name || ''}">
                 <img src="${getConstraintFaceUrl(svt)}" data-fallback="${CONSTRAINT_FACE_FALLBACK}" alt="${svt.name || ''}" loading="lazy" onerror="this.onerror=null;this.src=this.dataset.fallback;">
                 <div class="picker-servant-name">${svt.name || svt.id}</div>
