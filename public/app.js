@@ -1887,12 +1887,27 @@ function initUserDataTools() {
         importButton.textContent = '导入中...';
         try {
             const content = await file.text();
-            await captureApi('/api/user/import', {
+            const postImport = (confirm) => fetch('/api/user/import', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({content, filename: file.name})
+                body: JSON.stringify({content, filename: file.name, confirm})
             });
-            alert('用户数据导入成功，页面将刷新以加载新数据');
+            let response = await postImport(false);
+            let data = await response.json().catch(() => ({}));
+            if (response.status === 409 && data.requiresConfirmation) {
+                const confirmed = window.confirm(
+                    `文件内数据时间：${data.incomingTimeText}\n` +
+                    `本地数据时间：${data.localTimeText}\n\n` +
+                    '该文件比本地数据更早，确定要用它覆盖本地数据吗？'
+                );
+                if (!confirmed) return;
+                response = await postImport(true);
+                data = await response.json().catch(() => ({}));
+            }
+            if (!response.ok) {
+                throw new Error(data.error || `请求失败（${response.status}）`);
+            }
+            alert(`用户数据导入成功（数据时间：${data.dataTimeText || '未知'}），页面将刷新以加载新数据`);
             location.reload();
         } catch (err) {
             alert(`导入失败：${err.message}`);

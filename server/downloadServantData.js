@@ -7,6 +7,7 @@ const zlib = require('zlib');
 const {pipeline, Transform} = require('stream');
 const {StringDecoder} = require('string_decoder');
 const config = require('../config');
+const {extractTopLoginTime, formatTopLoginTime} = require('./toploginTime');
 
 const dataDirPath = path.join(__dirname, config.paths.dataDir);
 // 数据文件的服务端缓存标识（last-modified 等），用于条件请求，避免每次启动都全量重下
@@ -990,71 +991,50 @@ async function copyLatestToploginData() {
 
         // 目标路径
         const targetPath = path.join(__dirname, config.paths.dataDir, 'toplogin.json');
-        const metaPath = path.join(__dirname, config.paths.dataDir, 'toplogin.meta.json');
-
-        // 抓包/手动导入的数据可能比共享目录更新：有来源记录且不比共享文件旧时不要覆盖
-        let localMeta = null;
-        try {
-            localMeta = JSON.parse(await fsp.readFile(metaPath, 'utf8'));
-        } catch (err) {
-            localMeta = null;
-        }
-        const shareTime = (latestFile.timestamp || latestFile.mtime).getTime();
-        if (localMeta && Number.isFinite(localMeta.sourceTime) && localMeta.sourceTime >= shareTime) {
-            console.log(`本地用户数据（${localMeta.source || '未知'}，${new Date(localMeta.sourceTime).toLocaleString()}）不比共享目录最新文件旧，跳过覆盖`);
-            return;
-        }
 
         const usedTime = latestFile.timestamp ? `文件名时间戳：${latestFile.timestamp}` : `最后修改时间：${latestFile.mtime}`;
         console.log(`找到最新的toplogin 文件：${latestFile.name}, ${usedTime}`);
 
         // 读取文件内容并检查格式
         const content = await fsp.readFile(latestFile.path, 'utf8');
+        let textToWrite = content;
 
         // 检查是否为 Base64 编码
         if (isBase64Content(content)) {
             console.log(`检测到文件内容为 Base64 编码，正在进行解码...`);
-            
-            // 处理可能存在的 URL 编码（如 %3D 转为 =）
+            // 处理可能存在的 URL 编码（如 %2B / %2F / %3D）
             let cleanBase64 = content.trim();
-            if (cleanBase64.includes('%')) {
-                try {
-                    cleanBase64 = decodeURIComponent(cleanBase64);
-                    console.log('检测到 URL 编码，已完成 URL 解码');
-                } catch (e) {
-                    console.warn('URL 解码失败，尝试直接作为 Base64 处理:', e.message);
-                }
+            if (/%[0-9A-Fa-f]{2}/.test(cleanBase64)) {
+                cleanBase64 = cleanBase64.replace(/%([0-9A-Fa-f]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+                console.log('检测到 URL 编码，已完成 URL 解码');
             }
-
-            // Base64 解码
-            const decodedContent = Buffer.from(cleanBase64, 'base64').toString('utf8');
-
-            // 验证明解码后的内容是否为有效的 JSON
+            textToWrite = Buffer.from(cleanBase64, 'base64').toString('utf8');
             try {
-                JSON.parse(decodedContent);
+                JSON.parse(textToWrite);
                 console.log('解码后的内容为有效的 JSON 格式');
-                // 写入解码后的内容到目标文件
-                await fsp.writeFile(targetPath, decodedContent);
-                console.log('toplogin.json文件已解码并复制完成');
             } catch (jsonError) {
                 console.error('解码后的内容不是有效的 JSON 格式:', jsonError.message);
-                // 如果不是有效 JSON，仍然保存解码后的内容
-                await fsp.writeFile(targetPath, decodedContent);
-                console.log('toplogin.json文件已解码并复制完成（内容非 JSON 格式）');
             }
         } else {
-            console.log('文件内容为普通文本格式，直接复制');
-            // 直接复制文件内容
-            await fsp.copyFile(latestFile.path, targetPath);
-            console.log('toplogin.json文件复制完成');
+            console.log('文件内容为普通文本格式');
         }
 
-        await fsp.writeFile(metaPath, JSON.stringify({
-            source: 'share',
-            sourceTime: shareTime,
-            updatedAt: Date.now(),
-            file: latestFile.name
-        }, null, 2), 'utf8');
+        // 统一用数据内部的 cache.serverTime 比较新旧；缺失时才退回文件时间
+        const shareTime = extractTopLoginTime(textToWrite) || (latestFile.timestamp || latestFile.mtime).getTime();
+        let localTime = null;
+        try {
+            const localText = await fsp.readFile(targetPath, 'utf8');
+            localTime = extractTopLoginTime(localText) || (await fsp.stat(targetPath)).mtime.getTime();
+        } catch (err) {
+            localTime = null;
+        }
+        if (localTime && localTime >= shareTime) {
+            console.log(`本地用户数据（${formatTopLoginTime(localTime)}）不比共享目录最新文件（${formatTopLoginTime(shareTime)}）旧，跳过覆盖`);
+            return;
+        }
+
+        await fsp.writeFile(targetPath, textToWrite, 'utf8');
+        console.log(`toplogin.json 已更新为 ${formatTopLoginTime(shareTime)}${localTime ? `（原 ${formatTopLoginTime(localTime)}）` : ''}`);
     } catch (error) {
         console.error('复制 toplogin.json文件时出错:', error.message);
     }

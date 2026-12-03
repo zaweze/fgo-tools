@@ -7,6 +7,7 @@ const https = require('https');
 const zlib = require('zlib');
 const config = require('../../config');
 const capture = require('../capture');
+const {extractTopLoginTime, formatTopLoginTime} = require('../toploginTime');
 
 const router = express.Router();
 
@@ -865,34 +866,36 @@ router.post('/user/import', express.json({limit: '50mb'}), async (req, res) => {
             return res.status(400).json({error: '用户数据格式不正确'});
         }
         const topPath = path.join(__dirname, '../../data/toplogin.json');
+        const incomingTime = extractTopLoginTime(jsonText);
+        let localTime = null;
+        try {
+            const localText = await fsp.readFile(topPath, 'utf8');
+            localTime = extractTopLoginTime(localText) || (await fsp.stat(topPath)).mtime.getTime();
+        } catch (err) {
+            localTime = null;
+        }
+        const confirmed = !!(req.body && req.body.confirm);
+        if (incomingTime && localTime && incomingTime < localTime && !confirmed) {
+            return res.status(409).json({
+                requiresConfirmation: true,
+                error: `文件内数据时间（${formatTopLoginTime(incomingTime)}）早于本地数据（${formatTopLoginTime(localTime)}）`,
+                incomingTime,
+                localTime,
+                incomingTimeText: formatTopLoginTime(incomingTime),
+                localTimeText: formatTopLoginTime(localTime)
+            });
+        }
         const tmpPath = `${topPath}.import.tmp`;
         await fsp.writeFile(tmpPath, jsonText, 'utf8');
         await fsp.rename(tmpPath, topPath);
-        // 记录数据来源时间：文件名里带 YYYYMMDD 的按该日期算，否则按导入时间
-        const filename = String((req.body && req.body.filename) || '');
-        let sourceTime = Date.now();
-        const dateMatch = /(\d{8})/.exec(filename);
-        if (dateMatch) {
-            const year = Number(dateMatch[1].slice(0, 4));
-            const month = Number(dateMatch[1].slice(4, 6));
-            const day = Number(dateMatch[1].slice(6, 8));
-            const parsedTime = new Date(year, month - 1, day).getTime();
-            if (Number.isFinite(parsedTime)) sourceTime = parsedTime;
-        }
-        const metaPath = path.join(__dirname, '../../data/toplogin.meta.json');
-        try {
-            await fsp.writeFile(metaPath, JSON.stringify({
-                source: 'import',
-                sourceTime,
-                updatedAt: Date.now(),
-                filename
-            }, null, 2), 'utf8');
-        } catch (metaError) {
-            console.warn('写入用户数据来源信息失败:', metaError.message);
-        }
         invalidateUserDataCaches();
-        console.log(`API: 已导入用户数据（${jsonText.length} 字节）`);
-        res.json({success: true, size: jsonText.length});
+        console.log(`API: 已导入用户数据（${jsonText.length} 字节，数据时间 ${formatTopLoginTime(incomingTime)}）`);
+        res.json({
+            success: true,
+            size: jsonText.length,
+            dataTime: incomingTime,
+            dataTimeText: formatTopLoginTime(incomingTime)
+        });
     } catch (error) {
         console.error('导入用户数据失败:', error);
         res.status(500).json({error: '导入用户数据失败：' + error.message});
