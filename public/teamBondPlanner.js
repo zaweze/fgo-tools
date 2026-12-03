@@ -1486,12 +1486,13 @@ function ensureConstraintPicker() {
     });
 }
 
+// 职阶/星级都是单选：再点一次当前项则回到「全部」
 function toggleConstraintFilter(dimension, value) {
     const target = constraintPickerState[dimension];
     if (!target) return;
-    if (value === 'all') target.clear();
-    else if (target.has(value)) target.delete(value);
-    else target.add(value);
+    const wasActive = target.has(value);
+    target.clear();
+    if (value !== 'all' && !wasActive) target.add(value);
     renderConstraintPicker();
 }
 
@@ -1631,12 +1632,13 @@ function ensureConstraintFormPicker() {
     });
 }
 
+// 职阶/星级都是单选：再点一次当前项则回到「全部」
 function toggleConstraintFormFilter(dimension, value) {
     const target = constraintFormPickerState[dimension];
     if (!target) return;
-    if (value === 'all') target.clear();
-    else if (target.has(value)) target.delete(value);
-    else target.add(value);
+    const wasActive = target.has(value);
+    target.clear();
+    if (value !== 'all' && !wasActive) target.add(value);
     renderConstraintFormPicker();
 }
 
