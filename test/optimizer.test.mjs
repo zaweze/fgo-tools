@@ -224,10 +224,12 @@ test('英灵肖像：固定 +50 羁绊点直接加点数，不随 baseBond 缩�
     const withoutCE = runOptimize({servants: [servant]});
     assert.ok(withCE.topResults[0].totalScore > withoutCE.topResults[0].totalScore);
 
-    // 单从者最优位次是前排 + 助战在前排的 4%，倍率 1.24
-    assert.equal(withCE.topResults[0].totalScore, computeServantPoints({baseBond: 1000, direct: 50}) * 1.24);
+    // 单从者最优位次是前排 + 助战在前排的 4%，倍率 1.24；
+    // +50 在位次倍率之后才加，所以是 1000 × 1.24 + 50，而不是 (1000 + 50) × 1.24
+    assert.equal(withCE.topResults[0].totalScore, computeServantPoints({baseBond: 1000, direct: 50, rowMultiplier: 1.24}));
+    assert.notEqual(withCE.topResults[0].totalScore, (1000 + 50) * 1.24);
 
     // 固定值与基础羁绊无关：baseBond 翻倍时多出来的只有基础值部分
     const doubled = runOptimize({servants: [servant], cePool: [portrait], supportCEPool: [], baseBond: 2000});
-    assert.equal(doubled.topResults[0].totalScore, computeServantPoints({baseBond: 2000, direct: 50}) * 1.24);
+    assert.equal(doubled.topResults[0].totalScore, computeServantPoints({baseBond: 2000, direct: 50, rowMultiplier: 1.24}));
 });

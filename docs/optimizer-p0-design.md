@@ -136,11 +136,12 @@ direct_s  = Σ 礼装固定值                                         # 单位�
 base      = baseBond                                            # 关卡基础羁绊，整数
 P15       = 队内已满 15 绊人数（仅提供加成，自身不计收益）
 
-points_s = base + floor(base × percent_s / 100) + direct_s + floor(base × 25 × P15 / 100)
-total    = Σ points_s × rowMult(该从者所在位置)
+points_base_s = base + floor(base × percent_s / 100) + floor(base × 25 × P15 / 100)
+points_s      = points_base_s × rowMult(该从者所在位置) + direct_s
+total         = Σ points_s
 ```
 
-- 与参考项目口径一致（`base + int(base×percent/100) + direct + E×int(base×25%×P/100)`）；15 绊项单独取整，不并入 `percent_s`。
+- 固定值 `direct_s`（英灵肖像 +50）在**位次倍率之后**结算，不会被前排 `1.2` / 助战 `+0.04` 放大（游戏实测口径）；15 绊项仍属于百分比乘区，先并入 `points_base_s` 再乘倍率，且单独取整，不并入 `percent_s`。
 - `rowMult`：沿用现有模型，前排 `1.2`、后排 `1.0`，助战在前排时全队 `+0.04`。作为**注入参数** `rowBonus` 传入，默认值取 `constants.js` 现有常量，便于 P3-12 改成关卡预设。
 - 助战与 15 绊 provider 不产生 `points`。
 
@@ -162,7 +163,8 @@ total    = Σ points_s × rowMult(该从者所在位置)
 
 ### 4.4 显示换算
 
-- 面板仍以"加成倍率 %"为主：`percentShown = (total / base / ΣrowMult - 1) × 100`（或直接展示 `total` 点数与等效百分比）。
+- 面板仍以"加成倍率 %"为主：`percentShown = (Σ points_base × rowMult / base / ΣrowMult - 1) × 100`（或直接展示 `total` 点数与等效百分比）。
+- 固定值礼装（英灵肖像）不进百分比倍率：面板在倍率旁单独显示固定点数、总倍率栏追加 `+N点`，避免误以为没算。
 - 新增一行"预计羁绊点数：N"（需 `baseBond`）。
 
 ## 5. 效果矩阵预计算（P2-9）
@@ -269,7 +271,7 @@ for P in 0..maxProviderSlots:
     dpBucket[usedProviders] = 最大收益   # usedProviders 0..P
     对每个 Cost 桶做一次小 DP（桶数 ≤6，P ≤5）
     候选要求 Σused = P
-    total = Σ 收益者 points × 对应位次倍率 + 0（provider 无收益）
+    total = Σ 收益者 (points_base × 对应位次倍率 + direct)（provider 无收益）
     其中 points 已含 floor(base×25P/100)
 ```
 
@@ -346,7 +348,7 @@ for partyState in providerSubsets:                 # 1..16
   - 玛修：形态 800190 带 `attributeHuman`、Cost 16；800130 无该属性覆盖。
   - ascension key `"4"` 被忽略；重复形态被 dedupe。
 - `test/teamBondScore.test.mjs`
-  - `points = base + floor(base×p/100) + direct + floor(base×25P/100)` 的边界（p=0、P=0、direct=0、取整）。
+  - `points_base = base + floor(base×p/100) + floor(base×25P/100)`、`points = points_base × rowMult + direct` 的边界（p=0、P=0、direct=0、取整）。
   - `rowMult` 应用与助战前排 +0.04。
   - 活动三类换算（1300 → 30 百分点；RateCount 200 → 20）。
 - `test/optimizerCore.test.mjs`

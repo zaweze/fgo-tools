@@ -425,13 +425,11 @@ function updateTeamDisplay(team) {
 
                 html += `<div class="bonus-total">加成倍率：${finalPercent}%</div>`;
 
-                // 固定值礼装（英灵肖像）不进入百分比乘区，单独把「每名收益者加多少点」写出来，
+                // 固定值礼装（英灵肖像）不进入百分比乘区，也不被位次倍率放大，单独写出来，
                 // 否则只看上面的百分比倍率会以为 +50 没被算进去
                 const directPoints = Number(detail.directPoints) || 0;
-                const rowMultiplier = Number(detail.frontRowBonus) || 0;
                 if (directPoints > 0 && detail.points > 0) {
-                    const fixedGain = Math.round(directPoints * rowMultiplier);
-                    html += `<div class="bonus-fixed">固定加成：+${directPoints}点 × ${Number(rowMultiplier.toFixed(2))} = +${fixedGain}点</div>`;
+                    html += `<div class="bonus-fixed">固定加成：+${directPoints}点（不受位次倍率放大）</div>`;
                 }
 
                 html += `<div class="bonus-formula">= ${formulaStr}</div>`;
@@ -520,11 +518,11 @@ function updateTeamStats(team) {
     const userOptions = readUserOptions();
     const bondResult = calculateTeamBondGain(team, userOptions);
 
-    // 固定值礼装（英灵肖像）只加点数、不加百分比：它在倍率里天然看不出来，
-    // 这里按「每名收益者 × 位次倍率」折算成实际点数，单独标在倍率旁边并写进总点数说明
+    // 固定值礼装（英灵肖像）只加点数、不加百分比、也不乘位次倍率：它在倍率里天然看不出来，
+    // 这里按「每名收益者 +50」汇总，单独标在倍率旁边并写进总点数说明
     const fixedTotal = (bondResult.details || []).reduce((sum, detail) => {
         if (!detail || detail.isSupport || !(detail.points > 0)) return sum;
-        return sum + (Number(detail.directPoints) || 0) * (Number(detail.frontRowBonus) || 0);
+        return sum + (Number(detail.directPoints) || 0);
     }, 0);
     const roundedFixed = Math.round(fixedTotal);
 
@@ -534,7 +532,7 @@ function updateTeamStats(team) {
             ? `${bondResult.summary.bondGainPercentage} <span class="stat-fixed">+${roundedFixed}点</span>`
             : bondResult.summary.bondGainPercentage;
         bondGainElement.title = roundedFixed > 0
-            ? `仅统计百分比礼装加成；英灵肖像等固定值礼装按点数折算为 +${roundedFixed} 点，已计入预计羁绊点数`
+            ? `仅统计百分比礼装加成；英灵肖像等固定值礼装每名收益者 +50 点，合计 +${roundedFixed} 点（不受位次倍率放大），已计入预计羁绊点数`
             : '';
     }
     const pointsElement = document.getElementById('team-total-points');

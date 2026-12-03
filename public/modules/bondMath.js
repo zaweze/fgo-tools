@@ -734,12 +734,14 @@ export function calculateTeamBondGain(team, userOptions = null) {
 
         const earnsBond = isUpgradable && !isSvt15;
         const percentPoints = (totalCeBonus + eventBonusPercent / 100) * 100;
+        // 固定值（英灵肖像 +50）在位次倍率之后结算，不会被前排/助战倍率放大
         const points = earnsBond
             ? computeServantPoints({
                 baseBond,
                 percent: percentPoints,
                 direct: directTotal,
-                radiationCount: bond15Count
+                radiationCount: bond15Count,
+                rowMultiplier: finalMultiplier
             })
             : 0;
 
@@ -748,7 +750,7 @@ export function calculateTeamBondGain(team, userOptions = null) {
         if (!earnsBond) finalBondGain = 0;
 
         adjustedTotalBondGain += finalBondGain;
-        totalPoints += earnsBond ? points * finalMultiplier : 0;
+        totalPoints += earnsBond ? points : 0;
 
         const note = !earnsBond
             ? '牵绊已达上限，无经验收益'
@@ -771,7 +773,7 @@ export function calculateTeamBondGain(team, userOptions = null) {
             percentPoints,
             directPoints: directTotal,
             directBonusList,
-            points: earnsBond ? points * finalMultiplier : 0,
+            points: earnsBond ? points : 0,
             bond15Bonus: svtBond15Bonus,
             eventBonus: eventBonusPercent / 100,
             finalBondGain

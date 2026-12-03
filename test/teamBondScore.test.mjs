@@ -10,6 +10,15 @@ test('computeServantPoints：基础 + 百分比 + 固定值', () => {
     assert.equal(computeServantPoints({baseBond: 1000, percent: 20, direct: 50}), 1250);
 });
 
+test('computeServantPoints：固定值在位次倍率之后结算，不被放大', () => {
+    // (1000 + 200) × 1.24 + 50 = 1538，而不是 (1000 + 200 + 50) × 1.24 = 1550
+    assert.equal(computeServantPoints({baseBond: 1000, percent: 20, direct: 50, rowMultiplier: 1.24}), 1538);
+    // 15 绊辐射仍属于百分比乘区，先加进去再乘位次倍率
+    assert.equal(computeServantPoints({baseBond: 1000, percent: 20, radiationCount: 1, rowMultiplier: 1.2}), 1740);
+    // 缺省位次倍率为 1
+    assert.equal(computeServantPoints({baseBond: 1000, direct: 50, rowMultiplier: undefined}), 1050);
+});
+
 test('computeServantPoints：15 绊辐射单独取整', () => {
     // 2 个 provider：floor(1000 × 25 × 2 / 100) = 500
     assert.equal(computeServantPoints({baseBond: 1000, percent: 20, radiationCount: 2}), 1700);

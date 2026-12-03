@@ -11,7 +11,6 @@ import { matchesBondCETrait, getCEBonusValue, getUniversalCEBonusValue, getTrait
 import { getExclusiveGroup } from './modules/servantExclusion.js';
 import { getServantForms } from './modules/servantForms.js';
 import { isServantUpgradable } from './modules/bondMath.js';
-import { computeServantPoints } from './modules/teamBondScore.js';
 
 const OPTIMIZE_LIMIT = 5;
 const MAX_PARTY_STATES = 16;
@@ -295,12 +294,14 @@ function evaluateSkeleton({
         if (!reserve(entry)) return null;
     }
 
+    // 固定值礼装（英灵肖像 +50）在位次倍率之后才加，因此这里不并入 pointsOf：
+    // 排序/形态比较只看百分比部分，direct 在汇总时按「收益者人数」直接加到总分上
     const pointsOf = (entry) => entryBasePoints(
         entry,
         rateVector,
         universalPercent,
         (eventSelfBonus.get(String(entry.svt.id)) || 0) + partyPercent
-    ) + direct;
+    );
 
     // 形态是否影响结果：同一从者的其他形态若有不同 Cost 或不同点数，说明"选哪个形态"有意义
     const formMattersOf = (entry, basePoints) => {
@@ -407,7 +408,8 @@ function evaluateSkeleton({
         let total = 0;
         const sorted = [...earnerPoints].sort((a, b) => b - a);
         for (let i = 0; i < sorted.length; i++) {
-            total += sorted[i] * (multipliers[i] !== undefined ? multipliers[i] : 1);
+            // 位次倍率只作用于百分比部分；direct 是每名收益者的固定加点，放在倍率之后
+            total += sorted[i] * (multipliers[i] !== undefined ? multipliers[i] : 1) + direct;
         }
 
         if (!best || total > best.total) {
