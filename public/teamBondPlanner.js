@@ -4,6 +4,7 @@
 import { UNIVERSAL_BOND_CES, BOND_CE_TRAIT_MAP, MIN_COST_LIMIT } from './modules/constants.js';
 import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, isServantUpgradable, getTeamMemberCost } from './modules/bondMath.js';
 import { getBondMarkTarget } from './modules/utils.js';
+import { getExclusiveGroup } from './modules/servantExclusion.js';
 import { getCEBonusValue, getUniversalCEBonusValue, getTraitCEBonusRate, getCEDirectValue, sortCEsByBonusValue } from './modules/bondBonusRules.js';
 import { markServantBond, unmarkServantBond, confirmThenRun } from './modules/friendshipApi.js';
 
@@ -12,6 +13,26 @@ function formatCEBonus(ce, isSupport = false) {
     const direct = getCEDirectValue(ce);
     if (direct > 0) return `+${direct}`;
     return `${(getCEBonusValue(ce, isSupport) * 100).toFixed(0)}%`;
+}
+
+// 随机选人时遵守同人物互斥（岸波白野 男/女 不能同时进己方队伍）
+function pickServantsRespectingExclusion(pool, count, preselected = []) {
+    const usedGroups = new Set();
+    for (const svt of preselected) {
+        const group = getExclusiveGroup(svt && svt.id);
+        if (group) usedGroups.add(group.name);
+    }
+    const picked = [];
+    for (const svt of pool) {
+        if (picked.length >= count) break;
+        const group = getExclusiveGroup(svt.id);
+        if (group) {
+            if (usedGroups.has(group.name)) continue;
+            usedGroups.add(group.name);
+        }
+        picked.push(svt);
+    }
+    return picked;
 }
 // 移除对 './app.js' 的直接导入以防止模块被浏览器二次实例化导致两套隔离状态副本的 Bug
 // 使用 Proxy 动态代理到共享的全局 window.allServants
@@ -572,7 +593,11 @@ function generateOptimizedRandomTeam() {
         // 己方还需要选取的普通从者数量（总己方人数是 1 个冠位 + 若干个普通）
         // 己方至少要有这个冠位，如果还需要更多则选，最多 4 个普通从者 (加上 1 个冠位刚好 5 个)
         const normalServantsNeeded = Math.min(filteredNormalServants.length, Math.max(0, ownFrontRowPositionsCount + randomBackRowCount - 1));
-        const ownNormalServants = [...filteredNormalServants].sort(() => Math.random() - 0.5).slice(0, normalServantsNeeded);
+        const ownNormalServants = pickServantsRespectingExclusion(
+            [...filteredNormalServants].sort(() => Math.random() - 0.5),
+            normalServantsNeeded,
+            [ownGrandSvt]
+        );
 
         // 己方所有从者（包含 1 个冠位和 N 个普通）
         const ownServants = [ownGrandSvt, ...ownNormalServants];
@@ -777,7 +802,7 @@ function generateOptimizedRandomTeam() {
     const totalOwnServantsNeeded = ownFrontRowPositionsCount + randomBackRowCount;
     const filteredServants = filterServantsByUserOptions(allServants, userOptions);
     const shuffledServants = [...filteredServants].sort(() => Math.random() - 0.5);
-    const ownServants = shuffledServants.slice(0, totalOwnServantsNeeded);
+    const ownServants = pickServantsRespectingExclusion(shuffledServants, totalOwnServantsNeeded);
     const cePool = buildOwnCEPool(userOptions);
     const rawSupportCEPool = buildSupportCEPool(userOptions);
     const supportCEPool = rawSupportCEPool.length > 0 ? rawSupportCEPool : [{

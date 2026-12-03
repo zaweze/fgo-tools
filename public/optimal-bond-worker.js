@@ -8,6 +8,7 @@
 //    桶内取最高点数即为该组合下的最优；
 // 4. 15 绊 provider 用"桶内计数 DP"精确处理，全队型活动 provider 用子集枚举。
 import { matchesBondCETrait, getCEBonusValue, getUniversalCEBonusValue, getTraitCEBonusRate, getCEDirectValue } from './modules/bondBonusRules.js';
+import { getExclusiveGroup } from './modules/servantExclusion.js';
 import { getServantForms } from './modules/servantForms.js';
 import { isServantUpgradable } from './modules/bondMath.js';
 import { computeServantPoints } from './modules/teamBondScore.js';
@@ -140,6 +141,7 @@ function buildEntries(servantPool, userOptions) {
         const upgradable = isServantUpgradable(svt) || (allowUnowned && svt.status !== '2');
         const is15 = Number(svt.friendshipRank) === 15;
         const isGrand = isTruthyFlag(svt.isGrandSvt);
+        const exclusiveGroup = getExclusiveGroup(svt.id);
         for (const form of forms) {
             entries.push({
                 svt,
@@ -148,6 +150,8 @@ function buildEntries(servantPool, userOptions) {
                 upgradable,
                 is15,
                 isGrand,
+                // 同人物互斥组（岸波白野 男/女）：同一组只能进一个
+                exclusiveGroup: exclusiveGroup ? exclusiveGroup.name : null,
                 mask: 0
             });
         }
@@ -268,16 +272,20 @@ function evaluateSkeleton({
     for (const cost of costCombo) bucketCounts.set(cost, (bucketCounts.get(cost) || 0) + 1);
 
     const usedSvtIds = new Set();
+    const usedExclusiveGroups = new Set();
     const reserved = [];
     const remaining = new Map(bucketCounts);
 
     const reserve = (entry) => {
         if (!entry) return false;
         if (usedSvtIds.has(entry.svt.id)) return false;
+        // 同人物互斥（岸波白野 男/女）：同一组只能进一个
+        if (entry.exclusiveGroup && usedExclusiveGroups.has(entry.exclusiveGroup)) return false;
         const available = remaining.get(entry.cost) || 0;
         if (available <= 0) return false;
         remaining.set(entry.cost, available - 1);
         usedSvtIds.add(entry.svt.id);
+        if (entry.exclusiveGroup) usedExclusiveGroups.add(entry.exclusiveGroup);
         reserved.push(entry);
         return true;
     };
@@ -347,6 +355,7 @@ function evaluateSkeleton({
         const chosen = [];
         const providerEntries = [];
         const used = new Set(usedSvtIds);
+        const usedGroups = new Set(usedExclusiveGroups);
         let feasible = true;
 
         for (let i = 0; i < buckets.length; i++) {
@@ -357,7 +366,9 @@ function evaluateSkeleton({
             for (const candidate of bucket.candidates) {
                 if (taken >= earnerCount) break;
                 if (used.has(candidate.entry.svt.id)) continue;
+                if (candidate.entry.exclusiveGroup && usedGroups.has(candidate.entry.exclusiveGroup)) continue;
                 used.add(candidate.entry.svt.id);
+                if (candidate.entry.exclusiveGroup) usedGroups.add(candidate.entry.exclusiveGroup);
                 const points = candidate.base + radiationAdd;
                 earnerPoints.push(points);
                 chosen.push({
@@ -371,7 +382,17 @@ function evaluateSkeleton({
                 feasible = false;
                 break;
             }
-            for (let k = 0; k < providerTaken; k++) providerEntries.push(bucket.providers[k]);
+            for (let k = 0; k < providerTaken; k++) {
+                const provider = bucket.providers[k];
+                // 同人物互斥：两个 15 绊 provider 也受同一组只能进一个的限制
+                if (provider.exclusiveGroup && usedGroups.has(provider.exclusiveGroup)) {
+                    feasible = false;
+                    break;
+                }
+                if (provider.exclusiveGroup) usedGroups.add(provider.exclusiveGroup);
+                providerEntries.push(provider);
+            }
+            if (!feasible) break;
         }
         if (!feasible) continue;
 
@@ -569,6 +590,12 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
         if (entry.is15 && !entry.upgradable) chosenIds.add(String(entry.svt.id));
     }
 
+    // 同人物互斥组：替补候选里也不能出现会与已入选从者冲突的版本
+    const chosenExclusiveGroups = new Set();
+    for (const item of result.best.chosen) if (item.entry.exclusiveGroup) chosenExclusiveGroups.add(item.entry.exclusiveGroup);
+    for (const entry of result.best.providerEntries) if (entry.exclusiveGroup) chosenExclusiveGroups.add(entry.exclusiveGroup);
+    for (const entry of result.reserved) if (entry.exclusiveGroup) chosenExclusiveGroups.add(entry.exclusiveGroup);
+
     let slotIndex = 0;
 
     const place = (entry, points, formMatters = false) => {
@@ -585,6 +612,7 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
                     const candidateId = String(candidate.entry.svt.id);
                     if (candidate.base !== points - radiation) return false;
                     if (chosenIds.has(candidateId)) return false;
+                    if (candidate.entry.exclusiveGroup && chosenExclusiveGroups.has(candidate.entry.exclusiveGroup)) return false;
                     if (seenAltIds.has(candidateId)) return false;
                     seenAltIds.add(candidateId);
                     return true;

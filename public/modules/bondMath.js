@@ -2,6 +2,7 @@ import { BOND_CE_TRAIT_MAP, UNIVERSAL_BOND_CES, TEAM_SIZE, DEFAULT_BASE_BOND } f
 import { getTraitCEBonusRate, getUniversalCEBonusValue, getCEDirectValue, matchesBondCETrait } from './bondBonusRules.js';
 import { filterServantsByCriteria, isBondPendingOpen } from './utils.js';
 import { getServantForms, findServantForm } from './servantForms.js';
+import { findExclusiveConflict } from './servantExclusion.js';
 import { computeServantPoints } from './teamBondScore.js';
 
 /**
@@ -506,6 +507,12 @@ export function validateTeam(team, mode = 'normal', selectedClass = 'saber', cla
     const uniqueIds = new Set(ownServants.map(s => s.servant?.id || s.id));
     if (uniqueIds.size !== ownServants.length) {
         return { valid: false, error: '自己的从者不能重复' };
+    }
+
+    // 同人物互斥：岸波白野 男/女 不能同时上场（只限制己方，助战占位不算）
+    const exclusiveConflict = findExclusiveConflict(ownServants.map(s => s.servant?.id || s.id));
+    if (exclusiveConflict) {
+        return { valid: false, error: `${exclusiveConflict.group} 的男/女版本不能同时进己方队伍` };
     }
 
     // 戴冠战模式额外校验：己方包含且只能有 1 个所选职阶的冠位从者

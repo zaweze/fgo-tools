@@ -23,8 +23,7 @@ export const BOND_INITIAL_CAP_OVERRIDES = {
 };
 
 // 牵绊礼装特性映射表
-export const BOND_CE_TRAIT_MAP = {
-    'FSNServant': {name: 'Fate/stay night 从者', bonusRate: 0.1, cost: 9},
+export const BOND_CE_TRAIT_MAP = {    'FSNServant': {name: 'Fate/stay night 从者', bonusRate: 0.1, cost: 9},
     'havingAnimalsCharacteristics': {name: '兽科从者', bonusRate: 0.2, cost: 12},
     'livingHuman': {name: '活在当下的人类', bonusRate: 0.2, cost: 12},
     'lawfulAndGood': {name: '秩序且善', bonusRate: 0.2, cost: 12},
@@ -166,3 +165,9 @@ export const traitNameMap = {
     'wildbeast': '猛兽',
     'yuMeiren': '虞美人'
 };
+
+// 同一人物的不同版本不能同时进己方队伍（游戏限制）。目前只有岸波白野（男/女）。
+// 游戏数据里没有对应字段（两人只是共用同一套技能），所以在这里维护。
+export const SERVANT_EXCLUSIVE_GROUPS = [
+    {name: '岸波白野', ids: ['2300700', '2300800']}
+];
