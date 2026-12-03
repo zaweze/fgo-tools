@@ -2,8 +2,9 @@
 // Team Bond Planner - FGO 从者组队牵绊规划工具
 
 import { UNIVERSAL_BOND_CES, BOND_CE_TRAIT_MAP, MIN_COST_LIMIT } from './modules/constants.js';
-import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, isServantUpgradable, getTeamMemberCost } from './modules/bondMath.js';
+import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, isServantUpgradable, getTeamMemberCost, isNpcOnlyServant } from './modules/bondMath.js';
 import { getBondMarkTarget } from './modules/utils.js';
+import { getServantForms } from './modules/servantForms.js';
 import { getExclusiveGroup } from './modules/servantExclusion.js';
 import { getCEBonusValue, getUniversalCEBonusValue, getTraitCEBonusRate, getCEDirectValue, sortCEsByBonusValue } from './modules/bondBonusRules.js';
 import { markServantBond, unmarkServantBond, confirmThenRun } from './modules/friendshipApi.js';
@@ -33,6 +34,44 @@ function pickServantsRespectingExclusion(pool, count, preselected = []) {
         picked.push(svt);
     }
     return picked;
+}
+
+// ==================== 随机组队的约束应用 ====================
+// 礼装池剔除「排除」项（必选/排除同时存在时以必选为准由调用方处理）
+function filterConstraintCEPool(pool, excludedList) {
+    const excludedKeys = new Set((excludedList || []).map(ceConstraintKeyOf).filter(Boolean));
+    return (pool || []).filter(ce => !excludedKeys.has(ceConstraintKeyOf(ce)));
+}
+
+// 从池子里取出必选礼装（按 key 去重；同一张礼装只取一张）
+function pickRequiredConstraintCEs(pool, requiredList) {
+    const picked = [];
+    const pickedKeys = new Set();
+    for (const required of requiredList || []) {
+        const key = ceConstraintKeyOf(required);
+        if (!key || pickedKeys.has(key)) continue;
+        const match = (pool || []).find(ce => ceConstraintKeyOf(ce) === key);
+        if (match) {
+            picked.push(match);
+            pickedKeys.add(key);
+        }
+    }
+    return {picked, pickedKeys};
+}
+
+// 指定形态：把 formKey/formName 写到队伍成员上，页面结算与 Cost 都会跟着用该形态
+function applyConstraintFormToMember(member, formOverrides) {
+    if (!member || !member.servant || !formOverrides) return member;
+    const formKey = formOverrides[String(member.servant.id)];
+    if (!formKey) return member;
+    const form = getServantForms(member.servant).find(item => item.k === formKey);
+    if (form) {
+        member.formKey = form.k;
+        member.formName = form.n;
+        // 用户指定的形态是有意义的，显示形态徽章
+        member.formMatters = true;
+    }
+    return member;
 }
 // 移除对 './app.js' 的直接导入以防止模块被浏览器二次实例化导致两套隔离状态副本的 Bug
 // 使用 Proxy 动态代理到共享的全局 window.allServants
@@ -590,11 +629,26 @@ function generateOptimizedRandomTeam() {
     const currentMode = currentTeamMode; // 'normal' 或 'grand'
     const userOptions = readUserOptions();
 
+    // 随机组队同样遵守搜索约束：排除从者、必选从者、指定形态、礼装必选/排除
+    const constraints = collectSearchConstraints();
+    const excludedConstraintIds = new Set(constraints.excludedServantIds.map(String));
+    const requiredConstraintIds = new Set(constraints.requiredServantIds.map(String));
+    const formOverrides = constraints.formOverrides || {};
+    const requiredConstraintServants = [...requiredConstraintIds]
+        .map(svtId => allServants.find(s => String(s.id) === svtId))
+        .filter(Boolean)
+        .filter(svt => !excludedConstraintIds.has(String(svt.id)));
+    if (requiredConstraintServants.length > 5) {
+        alert('必选从者超过 5 人，无法组队');
+        return null;
+    }
+
     if (currentMode === 'grand') {
         // 戴冠战逻辑
-        // 1. 过滤并随机选择 1 个所选职阶的己方冠位从者
+        // 1. 过滤并随机选择 1 个所选职阶的己方冠位从者（有必选冠位时优先必选）
         const allGrandCandidates = allServants.filter(s => matchGrandClass(s.className) && (s.isGrandSvt === true || s.isGrandSvt === 'true' || s.isGrandSvt === 1 || s.isGrandSvt === '1'));
-        const filteredGrandCandidates = filterServantsByUserOptions(allGrandCandidates, userOptions);
+        const filteredGrandCandidates = filterServantsByUserOptions(allGrandCandidates, userOptions)
+            .filter(s => !excludedConstraintIds.has(String(s.id)));
         
         if (filteredGrandCandidates.length === 0) {
             const chName = GRAND_CLASS_NAMES[currentGrandClass] || currentGrandClass;
@@ -602,12 +656,15 @@ function generateOptimizedRandomTeam() {
             return null;
         }
 
-        // 随机选择 1 个己方冠位
-        const ownGrandSvt = filteredGrandCandidates[Math.floor(Math.random() * filteredGrandCandidates.length)];
+        // 随机选择 1 个己方冠位（如果必选从者里刚好有冠位候选，则直接用）
+        const requiredGrand = filteredGrandCandidates.find(s => requiredConstraintIds.has(String(s.id)));
+        const ownGrandSvt = requiredGrand || filteredGrandCandidates[Math.floor(Math.random() * filteredGrandCandidates.length)];
 
         // 2. 筛选剩余普通从者（不包含已选的冠位从者且必须是选定职阶）
         const allNormalClassCandidates = allServants.filter(s => matchGrandClass(s.className));
-        const filteredNormalServants = filterServantsByUserOptions(allNormalClassCandidates, userOptions).filter(s => s.id !== ownGrandSvt.id);
+        const filteredNormalServants = filterServantsByUserOptions(allNormalClassCandidates, userOptions)
+            .filter(s => String(s.id) !== String(ownGrandSvt.id))
+            .filter(s => !excludedConstraintIds.has(String(s.id)));
         const isSupportInFrontRow = Math.random() < 0.5;
         const supportIndex = isSupportInFrontRow ? 2 : 3;
 
@@ -617,36 +674,62 @@ function generateOptimizedRandomTeam() {
         
         // 己方还需要选取的普通从者数量（总己方人数是 1 个冠位 + 若干个普通）
         // 己方至少要有这个冠位，如果还需要更多则选，最多 4 个普通从者 (加上 1 个冠位刚好 5 个)
-        const normalServantsNeeded = Math.min(filteredNormalServants.length, Math.max(0, ownFrontRowPositionsCount + randomBackRowCount - 1));
-        const ownNormalServants = pickServantsRespectingExclusion(
-            [...filteredNormalServants].sort(() => Math.random() - 0.5),
-            normalServantsNeeded,
-            [ownGrandSvt]
+        const requiredNormalServants = requiredConstraintServants.filter(s =>
+            matchGrandClass(s.className) && String(s.id) !== String(ownGrandSvt.id));
+        const normalServantsNeeded = Math.min(
+            Math.max(filteredNormalServants.length, requiredNormalServants.length),
+            Math.max(requiredNormalServants.length, ownFrontRowPositionsCount + randomBackRowCount - 1)
         );
+        const requiredNormalIds = new Set(requiredNormalServants.map(s => String(s.id)));
+        const ownNormalServants = [
+            ...requiredNormalServants,
+            ...pickServantsRespectingExclusion(
+                [...filteredNormalServants].filter(s => !requiredNormalIds.has(String(s.id))).sort(() => Math.random() - 0.5),
+                Math.max(0, normalServantsNeeded - requiredNormalServants.length),
+                [ownGrandSvt, ...requiredNormalServants]
+            )
+        ];
 
         // 己方所有从者（包含 1 个冠位和 N 个普通）
         const ownServants = [ownGrandSvt, ...ownNormalServants];
 
         // 3. 构建礼装池（在戴冠战下，ownBond5Max 可以在 readUserOptions 里是 5，因此 cePool 数量比平时多 1）
-        const cePool = buildOwnCEPool(userOptions);
-        const rawSupportCEPool = buildSupportCEPool(userOptions);
+        // 约束：先剔除「排除」礼装，再保证「必选」礼装一定入队
+        const cePool = filterConstraintCEPool(buildOwnCEPool(userOptions), constraints.ownCE.excluded);
+        const rawSupportCEPool = filterConstraintCEPool(buildSupportCEPool(userOptions), constraints.supportCE.excluded);
         const supportCEPool = rawSupportCEPool.length > 0 ? rawSupportCEPool : [{
             type: 'none',
             name: '无礼装',
             bonusRate: 0,
             cost: 0
         }];
-        const selectedSupportCE = [...supportCEPool].sort(() => Math.random() - 0.5)[0];
+        const requiredOwnCEs = pickRequiredConstraintCEs(cePool, constraints.ownCE.required);
+        const requiredOwnCECount = new Set((constraints.ownCE.required || []).map(ceConstraintKeyOf)).size;
+        if (requiredOwnCEs.picked.length < requiredOwnCECount) {
+            alert('必选己方礼装不在当前礼装池中，请检查礼装勾选');
+            return null;
+        }
+        const requiredSupportCEs = pickRequiredConstraintCEs(supportCEPool, constraints.supportCE.required);
+        const requiredSupportCECount = new Set((constraints.supportCE.required || []).map(ceConstraintKeyOf)).size;
+        if (requiredSupportCEs.picked.length < requiredSupportCECount) {
+            alert('必选助战礼装不在当前礼装池中，请检查礼装勾选');
+            return null;
+        }
+        const selectedSupportCE = requiredSupportCEs.picked[0] || [...supportCEPool].sort(() => Math.random() - 0.5)[0];
 
-        // 戴冠战模式下：助战冠位多出一个加成礼装位，从 supportCEPool 排除主礼装后随机选一张作为额外礼装
-        const availableSupportExtraCEs = supportCEPool.filter(ce => ce.type !== 'none' && ce.name !== selectedSupportCE.name);
-        const selectedSupportExtraCE = availableSupportExtraCEs.length > 0 
-            ? [...availableSupportExtraCEs].sort(() => Math.random() - 0.5)[0] 
-            : null;
+        // 戴冠战模式下：助战冠位多出一个加成礼装位，优先用第二张必选助战礼装，否则随机
+        const selectedSupportExtraCE = requiredSupportCEs.picked[1]
+            || [...supportCEPool]
+                .filter(ce => ce.type !== 'none' && ceConstraintKeyOf(ce) !== ceConstraintKeyOf(selectedSupportCE))
+                .sort(() => Math.random() - 0.5)[0]
+            || null;
 
         // 戴冠战最大可带 6 张礼装 (包含冠位无Cost槽位)
-        const totalCEsNeeded = Math.floor(Math.random() * (ownServants.length + 2)); // 额外增加 1
-        const selectedCEs = [...cePool].sort(() => Math.random() - 0.5).slice(0, Math.min(ownServants.length + 1, totalCEsNeeded));
+        const totalCEsNeeded = Math.max(requiredOwnCEs.picked.length, Math.floor(Math.random() * (ownServants.length + 2)));
+        const selectedCEs = [
+            ...requiredOwnCEs.picked,
+            ...[...cePool].filter(ce => !requiredOwnCEs.pickedKeys.has(ceConstraintKeyOf(ce))).sort(() => Math.random() - 0.5)
+        ].slice(0, Math.min(ownServants.length + 1, totalCEsNeeded));
 
         const team = new Array(6).fill(null);
         const supportCE = selectedSupportCE && selectedSupportCE.type !== 'none' ? (selectedSupportCE.type === 'universal' ? {
@@ -793,12 +876,12 @@ function generateOptimizedRandomTeam() {
                 };
             }
 
-            team[assigned.position] = { 
+            team[assigned.position] = applyConstraintFormToMember({ 
                 servant: assigned.servant, 
                 ce: assigned.ce || null, 
                 extraCE: assigned.extraCE || null,
                 isSupport: false 
-            };
+            }, formOverrides);
         });
 
         // 校验 Cost 并重试限制
@@ -824,21 +907,50 @@ function generateOptimizedRandomTeam() {
     const ownFrontRowPositionsCount = isSupportInFrontRow ? 2 : 3;
     const ownBackRowPositionsCount = isSupportInFrontRow ? 3 : 2;
     const randomBackRowCount = Math.floor(Math.random() * (ownBackRowPositionsCount + 1));
-    const totalOwnServantsNeeded = ownFrontRowPositionsCount + randomBackRowCount;
-    const filteredServants = filterServantsByUserOptions(allServants, userOptions);
+
+    // 约束：排除从者移出候选；必选从者先入队，再用随机从者补足人数
+    const filteredServants = filterServantsByUserOptions(allServants, userOptions)
+        .filter(s => !excludedConstraintIds.has(String(s.id)));
+    const requiredOwnServants = requiredConstraintServants.filter(s => !excludedConstraintIds.has(String(s.id)));
+    const totalOwnServantsNeeded = Math.min(5, Math.max(requiredOwnServants.length, ownFrontRowPositionsCount + randomBackRowCount));
+    const requiredOwnIds = new Set(requiredOwnServants.map(s => String(s.id)));
     const shuffledServants = [...filteredServants].sort(() => Math.random() - 0.5);
-    const ownServants = pickServantsRespectingExclusion(shuffledServants, totalOwnServantsNeeded);
-    const cePool = buildOwnCEPool(userOptions);
-    const rawSupportCEPool = buildSupportCEPool(userOptions);
+    const ownServants = [
+        ...requiredOwnServants,
+        ...pickServantsRespectingExclusion(
+            shuffledServants.filter(s => !requiredOwnIds.has(String(s.id))),
+            Math.max(0, totalOwnServantsNeeded - requiredOwnServants.length),
+            requiredOwnServants
+        )
+    ];
+
+    // 礼装约束：先剔除排除项，再保证必选项入队
+    const cePool = filterConstraintCEPool(buildOwnCEPool(userOptions), constraints.ownCE.excluded);
+    const rawSupportCEPool = filterConstraintCEPool(buildSupportCEPool(userOptions), constraints.supportCE.excluded);
     const supportCEPool = rawSupportCEPool.length > 0 ? rawSupportCEPool : [{
         type: 'none',
         name: '无礼装',
         bonusRate: 0,
         cost: 0
     }];
-    const selectedSupportCE = [...supportCEPool].sort(() => Math.random() - 0.5)[0];
-    const totalCEsNeeded = Math.floor(Math.random() * (totalOwnServantsNeeded + 1));
-    const selectedCEs = [...cePool].sort(() => Math.random() - 0.5).slice(0, totalCEsNeeded);
+    const requiredOwnCEs = pickRequiredConstraintCEs(cePool, constraints.ownCE.required);
+    const requiredOwnCECount = new Set((constraints.ownCE.required || []).map(ceConstraintKeyOf)).size;
+    if (requiredOwnCEs.picked.length < requiredOwnCECount) {
+        alert('必选己方礼装不在当前礼装池中，请检查礼装勾选');
+        return null;
+    }
+    const requiredSupportCEs = pickRequiredConstraintCEs(supportCEPool, constraints.supportCE.required);
+    const requiredSupportCECount = new Set((constraints.supportCE.required || []).map(ceConstraintKeyOf)).size;
+    if (requiredSupportCEs.picked.length < requiredSupportCECount) {
+        alert('必选助战礼装不在当前助战礼装池中，请检查礼装勾选');
+        return null;
+    }
+    const selectedSupportCE = requiredSupportCEs.picked[0] || [...supportCEPool].sort(() => Math.random() - 0.5)[0];
+    const totalCEsNeeded = Math.max(requiredOwnCEs.picked.length, Math.floor(Math.random() * (totalOwnServantsNeeded + 1)));
+    const selectedCEs = [
+        ...requiredOwnCEs.picked,
+        ...[...cePool].filter(ce => !requiredOwnCEs.pickedKeys.has(ceConstraintKeyOf(ce))).sort(() => Math.random() - 0.5)
+    ].slice(0, totalCEsNeeded);
 
     const team = new Array(6).fill(null);
     const supportCE = selectedSupportCE && selectedSupportCE.type !== 'none' ? (selectedSupportCE.type === 'universal' ? {
@@ -903,7 +1015,7 @@ function generateOptimizedRandomTeam() {
             };
             ceIndex++;
         }
-        team[assigned.position] = { servant: assigned.servant, ce: assigned.ce || null, isSupport: false };
+        team[assigned.position] = applyConstraintFormToMember({ servant: assigned.servant, ce: assigned.ce || null, isSupport: false }, formOverrides);
     });
 
     const costResult = calculateTeamCost(team);
@@ -976,6 +1088,7 @@ function calculateOptimalBond() {
     }
 
     const userOptions = readUserOptions();
+    const constraints = collectSearchConstraints();
     // 先终止可能还在跑的上一轮任务，避免两份结果互相覆盖
     stopActiveCalc();
     clearTopResults();
@@ -983,16 +1096,34 @@ function calculateOptimalBond() {
     const partyProviders = collectPartyProviders(userOptions.activeEventIds);
     let filteredServants = filterServantsByUserOptions(allServants, userOptions);
 
+    // 排除从者直接移出候选池；必选从者即使被「拥有/可升级/职阶」筛选排除也要补回来，
+    // 否则 Worker 收到一个池子里没有的必选 ID 只能判定无解。
+    const excludedConstraintIds = new Set(constraints.excludedServantIds.map(String));
+    filteredServants = filteredServants.filter(s => !excludedConstraintIds.has(String(s.id)));
+    const addRequiredServant = (svt) => {
+        if (!svt) return;
+        if (currentTeamMode === 'grand' && !matchGrandClass(svt.className)) return;
+        if (!filteredServants.some(item => String(item.id) === String(svt.id))) filteredServants.push(svt);
+    };
+
     let grandServants = [];
     if (currentTeamMode === 'grand') {
         // 戴冠战模式下，己方出战的所有从者都必须是该职阶！
         filteredServants = filteredServants.filter(s => matchGrandClass(s.className));
-        
+
+        for (const svtId of constraints.requiredServantIds) {
+            addRequiredServant(allServants.find(s => String(s.id) === String(svtId)));
+        }
+
         grandServants = filteredServants.filter(s => s.isGrandSvt === true || s.isGrandSvt === 'true' || s.isGrandSvt === 1 || s.isGrandSvt === '1');
         if (grandServants.length === 0) {
             const chName = GRAND_CLASS_NAMES[currentGrandClass] || currentGrandClass;
             alert(`⚠️ 未找到已拥有或符合筛选条件的 [${chName}] 职阶的己方冠位从者！\n根据戴冠战规则，队伍中必须包含且只能有1个所选职阶的己方冠位从者。请先调整筛选条件。`);
             return null;
+        }
+    } else {
+        for (const svtId of constraints.requiredServantIds) {
+            addRequiredServant(allServants.find(s => String(s.id) === String(svtId)));
         }
     }
 
@@ -1038,6 +1169,7 @@ function calculateOptimalBond() {
             grandServants: grandServants,
             currentEvents: window.currentEvents || [],
             partyProviders,
+            constraints,
             userOptions: userOptions
         }
     });
@@ -1065,7 +1197,7 @@ function calculateOptimalBond() {
                 renderTopResultButtons(topResults.length);
                 showTopResult(0); // 默认显示最优
             } else {
-                alert('未能计算出最优牵绊配置，请调整筛选条件后重试');
+                alert(e.data.data.constraintError || '未能计算出最优牵绊配置，请调整筛选条件后重试');
             }
             stopActiveCalc();
         } else if (e.data.status === 'error') {
@@ -1234,18 +1366,230 @@ function initGrandClassSelector() {
     });
 }
 
+// ==================== 搜索约束 UI ====================
+const CONSTRAINT_CE_OPTION_IDS = ['own-lunch', 'own-bond5', 'own-portrait', 'support-tea', 'support-lunch', 'support-portrait'];
+
+// 从者候选池：优先只列已拥有从者；图鉴 NPC 不可编入队伍，直接排除
+function getConstraintCandidates() {
+    const all = allServants.filter(svt => svt && !isNpcOnlyServant(svt));
+    const owned = all.filter(svt => svt.status === '2');
+    return owned.length > 0 ? owned : all;
+}
+
+function attachConstraintSearch(input, onPick) {
+    if (!input) return;
+    const box = document.createElement('div');
+    box.className = 'constraint-suggestions';
+    input.insertAdjacentElement('afterend', box);
+
+    const hide = () => { box.style.display = 'none'; };
+    const render = () => {
+        const query = input.value.trim().toLowerCase();
+        if (!query) { hide(); box.innerHTML = ''; return; }
+        const matches = getConstraintCandidates().filter(svt => {
+            const name = String(svt.name || '').toLowerCase();
+            const collectionNo = String(svt.collectionNo ?? '');
+            return name.includes(query) || collectionNo.includes(query) || String(svt.id).includes(query);
+        }).slice(0, 12);
+        if (matches.length === 0) { hide(); box.innerHTML = ''; return; }
+        box.innerHTML = matches.map(svt => `<button type="button" class="constraint-suggestion" data-svt-id="${svt.id}">
+            <span class="suggestion-name">${svt.name}</span>
+            <span class="suggestion-meta">No.${svt.collectionNo ?? '-'}</span>
+        </button>`).join('');
+        box.style.display = 'block';
+    };
+
+    input.addEventListener('input', render);
+    input.addEventListener('focus', render);
+    input.addEventListener('keydown', event => {
+        if (event.key === 'Escape') hide();
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            const first = box.querySelector('.constraint-suggestion');
+            if (first) first.click();
+        }
+    });
+    box.addEventListener('click', event => {
+        const button = event.target.closest('.constraint-suggestion');
+        if (!button) return;
+        const svt = allServants.find(item => String(item.id) === String(button.dataset.svtId));
+        if (svt) onPick(svt);
+        input.value = '';
+        hide();
+        input.focus();
+    });
+    input.addEventListener('blur', () => setTimeout(hide, 150));
+}
+
+function addConstraintServantChip(kind, svt) {
+    const chipsId = kind === 'required' ? 'constraint-required-chips' : 'constraint-excluded-chips';
+    const otherId = kind === 'required' ? 'constraint-excluded-chips' : 'constraint-required-chips';
+    const chips = document.getElementById(chipsId);
+    const otherChips = document.getElementById(otherId);
+    if (!chips) return;
+    const svtId = String(svt.id);
+    if (otherChips) {
+        const duplicated = [...otherChips.querySelectorAll('.constraint-chip')].find(chip => chip.dataset.svtId === svtId);
+        if (duplicated) duplicated.remove();
+    }
+    if ([...chips.querySelectorAll('.constraint-chip')].some(chip => chip.dataset.svtId === svtId)) return;
+
+    const chip = document.createElement('span');
+    chip.className = 'constraint-chip';
+    chip.dataset.svtId = svtId;
+    chip.title = svt.name || svtId;
+    chip.innerHTML = `<span class="constraint-chip-name">${svt.name || svtId}</span>
+        <button type="button" class="constraint-chip-remove" title="移除">×</button>`;
+    chips.appendChild(chip);
+}
+
+function addConstraintFormChip(svt) {
+    const chips = document.getElementById('constraint-form-chips');
+    if (!chips) return;
+    const svtId = String(svt.id);
+    const existing = [...chips.querySelectorAll('.constraint-chip')].find(chip => chip.dataset.svtId === svtId);
+    if (existing) {
+        existing.querySelector('select')?.focus();
+        return;
+    }
+    const forms = getServantForms(svt);
+    if (!forms || forms.length === 0) return;
+
+    const chip = document.createElement('span');
+    chip.className = 'constraint-chip constraint-form-chip';
+    chip.dataset.svtId = svtId;
+    chip.innerHTML = `<span class="constraint-chip-name">${svt.name || svtId}</span>
+        <select class="constraint-form-select">${forms.map(form => `<option value="${form.k}">${form.n}</option>`).join('')}</select>
+        <button type="button" class="constraint-chip-remove" title="移除">×</button>`;
+    chips.appendChild(chip);
+}
+
+function ceConstraintKeyOf(ce) {
+    if (!ce) return null;
+    if (ce.type === 'universal' && ce.universalType) return `universal:${ce.universalType}`;
+    if (ce.type === 'trait' && ce.trait) return `trait:${ce.trait}`;
+    return null;
+}
+
+function readConstraintCEState(container) {
+    const state = new Map();
+    if (!container) return state;
+    container.querySelectorAll('input[type=checkbox]:checked').forEach(input => {
+        state.set(`${input.dataset.ceKind}:${input.dataset.ceId}`, input.dataset.ceState);
+    });
+    return state;
+}
+
+function renderConstraintCEList(container, pool) {
+    if (!container) return;
+    const previous = readConstraintCEState(container);
+    const seen = new Set();
+    const rows = [];
+    for (const ce of pool) {
+        const key = ceConstraintKeyOf(ce);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        const kind = ce.type;
+        const id = ce.universalType || ce.trait;
+        const name = ce.name || (kind === 'trait' ? (BOND_CE_TRAIT_MAP[ce.trait]?.name || ce.trait) : id);
+        const state = previous.get(key);
+        rows.push(`<label class="constraint-ce-item">
+            <span class="constraint-ce-name">${name}</span>
+            <span class="constraint-ce-flag"><input type="checkbox" data-ce-kind="${kind}" data-ce-id="${id}" data-ce-state="required"${state === 'required' ? ' checked' : ''}>必选</span>
+            <span class="constraint-ce-flag"><input type="checkbox" data-ce-kind="${kind}" data-ce-id="${id}" data-ce-state="excluded"${state === 'excluded' ? ' checked' : ''}>排除</span>
+        </label>`);
+    }
+    container.innerHTML = rows.join('') || '<span class="constraint-empty">当前礼装池为空</span>';
+}
+
+function renderConstraintCEs() {
+    const userOptions = readUserOptions();
+    renderConstraintCEList(document.getElementById('constraint-own-ce-list'), buildOwnCEPool(userOptions));
+    renderConstraintCEList(document.getElementById('constraint-support-ce-list'), buildSupportCEPool(userOptions));
+}
+
+function initConstraintUI() {
+    const requiredChips = document.getElementById('constraint-required-chips');
+    if (!requiredChips || requiredChips.dataset.constraintInit === '1') return;
+    requiredChips.dataset.constraintInit = '1';
+
+    attachConstraintSearch(document.getElementById('constraint-required-input'), svt => addConstraintServantChip('required', svt));
+    attachConstraintSearch(document.getElementById('constraint-excluded-input'), svt => addConstraintServantChip('excluded', svt));
+    attachConstraintSearch(document.getElementById('constraint-form-input'), addConstraintFormChip);
+
+    const panel = document.getElementById('team-bond-panel');
+    if (!panel) return;
+
+    panel.addEventListener('click', event => {
+        const remove = event.target.closest('.constraint-chip-remove');
+        if (remove) remove.closest('.constraint-chip')?.remove();
+    });
+
+    panel.addEventListener('change', event => {
+        const input = event.target;
+        if (!(input instanceof HTMLInputElement) || input.type !== 'checkbox') return;
+        if (input.closest('#constraint-section')) {
+            // 同一张礼装不能既必选又排除
+            if (input.checked) {
+                const row = input.closest('.constraint-ce-item');
+                if (row) row.querySelectorAll('input[type=checkbox]').forEach(other => { if (other !== input) other.checked = false; });
+            }
+            return;
+        }
+        // 礼装池本身变了（取消勾选通用/特性礼装）时，重建约束列表并保留仍可用的选择
+        const isCEPoolOption = CONSTRAINT_CE_OPTION_IDS.includes(input.id) || !!input.closest('#trait-ce-options');
+        if (isCEPoolOption) renderConstraintCEs();
+    });
+
+    renderConstraintCEs();
+}
+
+function collectSearchConstraints() {
+    const readChips = (containerId) => [...(document.getElementById(containerId)?.querySelectorAll('.constraint-chip') || [])]
+        .map(chip => String(chip.dataset.svtId));
+
+    const formOverrides = {};
+    document.querySelectorAll('#constraint-form-chips .constraint-chip').forEach(chip => {
+        const select = chip.querySelector('select');
+        if (select && select.value) formOverrides[String(chip.dataset.svtId)] = select.value;
+    });
+
+    const readCE = (containerId) => {
+        const container = document.getElementById(containerId);
+        const result = {required: [], excluded: []};
+        if (!container) return result;
+        container.querySelectorAll('input[type=checkbox]:checked').forEach(input => {
+            const kind = input.dataset.ceKind;
+            const id = input.dataset.ceId;
+            const ce = kind === 'universal' ? {type: 'universal', universalType: id} : {type: 'trait', trait: id};
+            (input.dataset.ceState === 'required' ? result.required : result.excluded).push(ce);
+        });
+        return result;
+    };
+
+    return {
+        requiredServantIds: readChips('constraint-required-chips'),
+        excludedServantIds: readChips('constraint-excluded-chips'),
+        formOverrides,
+        ownCE: readCE('constraint-own-ce-list'),
+        supportCE: readCE('constraint-support-ce-list')
+    };
+}
+
 if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => {
         initTraitCEOptions();
         initModeToggle();
         initGrandClassSelector();
         initPlannerMarkBtnEvents();
+        initConstraintUI();
     });
 } else {
     initTraitCEOptions();
     initModeToggle();
     initGrandClassSelector();
     initPlannerMarkBtnEvents();
+    initConstraintUI();
 }
 
 /**

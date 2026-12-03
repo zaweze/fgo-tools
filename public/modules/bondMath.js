@@ -733,7 +733,9 @@ export function calculateTeamBondGain(team, userOptions = null) {
         });
 
         const earnsBond = isUpgradable && !isSvt15;
-        const percentPoints = (totalCeBonus + eventBonusPercent / 100) * 100;
+        // 浮点百分比会有 44.99999999999999 这种误差，直接 floor 会少 1 点基础羁绊；
+        // 先按 1e-6 精度归一（仍保留 2.5% 这类小数加成）
+        const percentPoints = Math.round((totalCeBonus + eventBonusPercent / 100) * 100 * 1e6) / 1e6;
         // 固定值（英灵肖像 +50）在位次倍率之后结算，不会被前排/助战倍率放大
         const points = earnsBond
             ? computeServantPoints({

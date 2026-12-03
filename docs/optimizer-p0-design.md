@@ -167,6 +167,25 @@ total         = Σ points_s
 - 固定值礼装（英灵肖像）不进百分比倍率：面板在倍率旁单独显示固定点数、总倍率栏追加 `+N点`，避免误以为没算。
 - 新增一行"预计羁绊点数：N"（需 `baseBond`）。
 
+### 4.5 搜索约束
+
+面板可选约束通过 `payload.constraints` 传入 Worker：
+
+```js
+{
+  requiredServantIds: ['800100'],                  // 必选从者
+  excludedServantIds: ['200200'],                  // 排除从者
+  formOverrides: {'800100': 'cos:800190'},         // 指定形态（form.k）
+  ownCE:     {required: [{type:'universal', universalType:'chaldea_lunchtime'}], excluded: []},
+  supportCE: {required: [], excluded: [{type:'universal', universalType:'chaldea_teatime'}]}
+}
+```
+
+- 排除从者：`buildEntries` 直接不生成候选；指定形态：只保留该 `form.k`。
+- 必选从者：评估每个 Cost 骨架时先占位（选当前礼装组合下点数最高的可用形态），`remaining` 里没有对应 Cost 槽位则该骨架无解。必选从者即使满绊/待开放也必须占位（不产生收益），面板结算与 Worker 口径一致。
+- 必选/排除礼装：排除项先出池；必选通用礼装排在桶首，保证「取前 u 张」的前缀一定包含它；组合生成后再按 key 过滤。助战必选时关闭「午餐被午茶支配」剪枝。
+- 约束无法满足时返回 `constraintError`，面板弹出具体原因。
+
 ## 5. 效果矩阵预计算（P2-9）
 
 ### 5.1 结构

@@ -20,7 +20,7 @@ function makeServant({id, name, cost = 12, rank = 0, traits = [], className = 's
     };
 }
 
-function runOptimize({servants, cePool = [], supportCEPool = [], costLimit = 56, baseBond = 1000, partyProviders = [], currentEvents = [], activeEventIds = []}) {
+function runOptimize({servants, cePool = [], supportCEPool = [], costLimit = 56, baseBond = 1000, partyProviders = [], currentEvents = [], activeEventIds = [], constraints = null}) {
     return optimize({
         costLimit,
         cePool,
@@ -31,6 +31,7 @@ function runOptimize({servants, cePool = [], supportCEPool = [], costLimit = 56,
         currentEvents,
         baseBond,
         partyProviders,
+        constraints: constraints || {},
         userOptions: {activeEventIds, servantOwned: true, servantUpgradable: true}
     });
 }
@@ -232,4 +233,130 @@ test('英灵肖像：固定 +50 羁绊点直接加点数，不随 baseBond 缩�
     // 固定值与基础羁绊无关：baseBond 翻倍时多出来的只有基础值部分
     const doubled = runOptimize({servants: [servant], cePool: [portrait], supportCEPool: [], baseBond: 2000});
     assert.equal(doubled.topResults[0].totalScore, computeServantPoints({baseBond: 2000, direct: 50, rowMultiplier: 1.24}));
+});
+
+// ==================== 搜索约束 ====================
+function ownTeam(result) {
+    return (result.topResults[0].team || []).filter(member => member && !member.isSupport);
+}
+
+test('必选从者一定进队，排除从者一定不进队', () => {
+    const servants = Array.from({length: 6}, (_, i) => makeServant({id: i + 1, name: '从者' + (i + 1), cost: 8}));
+    const result = runOptimize({
+        servants,
+        costLimit: 60,
+        constraints: {requiredServantIds: ['6'], excludedServantIds: ['1']}
+    });
+    assert.ok(result.topResults.length > 0);
+    for (const row of result.topResults) {
+        const ids = row.team.filter(m => m && !m.isSupport).map(m => String(m.servant.id));
+        assert.ok(ids.includes('6'), '必选从者必须在队里');
+        assert.ok(!ids.includes('1'), '排除从者不能进队');
+    }
+});
+
+test('必选从者无法满足时返回约束原因', () => {
+    const servants = [
+        makeServant({id: 1, name: '大Cost', cost: 16}),
+        makeServant({id: 2, name: '普通', cost: 8})
+    ];
+    const result = runOptimize({
+        servants,
+        costLimit: 10,
+        constraints: {requiredServantIds: ['1']}
+    });
+    assert.equal(result.topResults.length, 0);
+    assert.ok(result.constraintError, '应给出约束无法满足的原因');
+});
+
+test('指定形态：必选从者只使用指定形态', () => {
+    const servant = makeServant({
+        id: 1,
+        name: '双形态',
+        cost: 12,
+        forms: [
+            {k: 'asc0', n: '第一阶段', c: 12, t: ['alignmentLawful']},
+            {k: 'asc3', n: '第三阶段', c: 12, t: ['alignmentChaotic']}
+        ]
+    });
+    const result = runOptimize({
+        servants: [servant, makeServant({id: 2, name: '陪跑', cost: 12})],
+        costLimit: 60,
+        constraints: {requiredServantIds: ['1'], formOverrides: {'1': 'asc3'}}
+    });
+    const member = ownTeam(result).find(m => String(m.servant.id) === '1');
+    assert.ok(member, '必选从者应在队里');
+    assert.equal(member.formKey, 'asc3');
+    assert.equal(member.formMatters, false, '指定形态后不需要形态徽章');
+});
+
+test('己方礼装必选/排除生效', () => {
+    const servants = Array.from({length: 4}, (_, i) => makeServant({id: i + 1, name: '从者' + (i + 1), cost: 8}));
+    const lunch = {type: 'universal', universalType: 'chaldea_lunchtime', name: '午餐', bonusRate: 0.1, cost: 12};
+    const trait = {type: 'trait', trait: 'chaoticAndSevenKnights', name: '混沌且七骑士', cost: 12};
+    const result = runOptimize({
+        servants,
+        costLimit: 60,
+        cePool: [lunch, trait],
+        constraints: {
+            ownCE: {
+                required: [{type: 'universal', universalType: 'chaldea_lunchtime'}],
+                excluded: [{type: 'trait', trait: 'chaoticAndSevenKnights'}]
+            }
+        }
+    });
+    assert.ok(result.topResults.length > 0);
+    for (const row of result.topResults) {
+        const ces = row.team.filter(m => m && !m.isSupport && m.ce).map(m => m.ce);
+        assert.ok(ces.some(ce => ce.universalType === 'chaldea_lunchtime'), '必选礼装应出现');
+        assert.ok(!ces.some(ce => ce.trait === 'chaoticAndSevenKnights'), '排除礼装不应出现');
+    }
+});
+
+test('必选通用礼装只占需要的张数，不会挤掉更优的通用礼装', () => {
+    const servants = Array.from({length: 4}, (_, i) => makeServant({id: i + 1, name: '从者' + (i + 1), cost: 8}));
+    const lunch = {type: 'universal', universalType: 'chaldea_lunchtime', name: '午餐', bonusRate: 0.1, cost: 12};
+    const bond5 = {type: 'universal', universalType: 'bond_5_ce', name: '5%', bonusRate: 0.05, cost: 12};
+    const result = runOptimize({
+        servants,
+        costLimit: 60,
+        cePool: [lunch, bond5, {...bond5}],
+        constraints: {ownCE: {required: [{type: 'universal', universalType: 'bond_5_ce'}]}}
+    });
+    assert.ok(result.topResults.length > 0);
+    const ces = result.topResults[0].team.filter(m => m && !m.isSupport && m.ce).map(m => m.ce);
+    assert.ok(ces.some(ce => ce.universalType === 'bond_5_ce'), '必选礼装应出现');
+    assert.ok(ces.some(ce => ce.universalType === 'chaldea_lunchtime'), '必选 5% 时午餐仍应被选中');
+});
+
+test('助战礼装必选时绕过「午餐被午茶支配」剪枝', () => {
+    const servant = makeServant({id: 1, name: '单人', cost: 12});
+    const tea = {type: 'universal', universalType: 'chaldea_teatime', name: '午茶', ownBonusRate: 0.05, supportBonusRate: 0.15, cost: 12};
+    const lunch = {type: 'universal', universalType: 'chaldea_lunchtime', name: '午餐', bonusRate: 0.1, cost: 12};
+    const result = runOptimize({
+        servants: [servant],
+        costLimit: 60,
+        supportCEPool: [tea, lunch],
+        constraints: {supportCE: {required: [{type: 'universal', universalType: 'chaldea_lunchtime'}]}}
+    });
+    assert.ok(result.topResults.length > 0);
+    const support = result.topResults[0].team.find(m => m && m.isSupport);
+    assert.equal(support.ce.universalType, 'chaldea_lunchtime');
+});
+
+test('助战礼装排除后不会出现在方案里', () => {
+    const servant = makeServant({id: 1, name: '单人', cost: 12});
+    const tea = {type: 'universal', universalType: 'chaldea_teatime', name: '午茶', ownBonusRate: 0.05, supportBonusRate: 0.15, cost: 12};
+    const lunch = {type: 'universal', universalType: 'chaldea_lunchtime', name: '午餐', bonusRate: 0.1, cost: 12};
+    const result = runOptimize({
+        servants: [servant],
+        costLimit: 60,
+        supportCEPool: [tea, lunch],
+        constraints: {supportCE: {excluded: [{type: 'universal', universalType: 'chaldea_teatime'}]}}
+    });
+    assert.ok(result.topResults.length > 0);
+    for (const row of result.topResults) {
+        const support = row.team.find(m => m && m.isSupport);
+        assert.ok(!support.ce || support.ce.universalType !== 'chaldea_teatime', '排除的助战礼装不应出现');
+    }
 });

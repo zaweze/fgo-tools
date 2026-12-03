@@ -44,6 +44,68 @@ function ceIdentityKey(ce) {
     return (ce.type || '?') + ':' + (ce.trait || ce.universalType || ce.name || '?') + ':' + (ce.cost || 0);
 }
 
+// 礼装约束用的稳定键：同类型礼装（如 4 张 5% 礼装）视为同一个 key
+function ceConstraintKey(ce) {
+    if (!ce) return null;
+    if (ce.type === 'universal' && ce.universalType) return `universal:${ce.universalType}`;
+    if (ce.type === 'trait' && ce.trait) return `trait:${ce.trait}`;
+    return null;
+}
+
+// 必选礼装 -> key 出现次数要求（同一张礼装要求多张时累加）
+function buildRequiredCECounts(list) {
+    const counts = new Map();
+    for (const ce of list || []) {
+        const key = ceConstraintKey(ce);
+        if (!key) continue;
+        counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    return counts;
+}
+
+function comboMeetsRequiredCEs(combo, requiredCounts) {
+    if (!requiredCounts || requiredCounts.size === 0) return true;
+    for (const [key, need] of requiredCounts) {
+        let have = 0;
+        for (const ce of combo) {
+            if (ceConstraintKey(ce) === key) have++;
+        }
+        if (have < need) return false;
+    }
+    return true;
+}
+
+// 礼装池里每种 key 的可用张数（用于检查「必选数量是否超过持有量」）
+function countCEPoolByKey(pool) {
+    const counts = new Map();
+    for (const ce of pool || []) {
+        const key = ceConstraintKey(ce);
+        if (!key) continue;
+        counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    return counts;
+}
+
+// 把必选礼装按「需要的张数」提到同 Cost 桶的最前面，多余的同款副本保持原位；
+// 剩余礼装仍按加成降序，前缀支配不会因此把更优的通用礼装挤掉
+function moveRequiredCEsToFront(universal, requiredCounts) {
+    if (!requiredCounts || requiredCounts.size === 0) return universal;
+    const needed = new Map(requiredCounts);
+    const front = [];
+    const rest = [];
+    for (const ce of universal) {
+        const key = ceConstraintKey(ce);
+        const left = needed.get(key) || 0;
+        if (left > 0) {
+            front.push(ce);
+            needed.set(key, left - 1);
+        } else {
+            rest.push(ce);
+        }
+    }
+    return [...front, ...rest];
+}
+
 function groupCEPoolByCost(ces) {
     const buckets = {};
     for (const ce of ces) {
@@ -55,7 +117,8 @@ function groupCEPoolByCost(ces) {
 }
 
 // 同一 Cost 下通用礼装只取加成最高的前 u 张（前缀支配）
-function expandOwnCECombos(config, ceBuckets) {
+// 必选通用礼装会被排到桶首，保证前缀一定包含它们；最后再按 requiredCounts 过滤组合
+function expandOwnCECombos(config, ceBuckets, requiredCounts) {
     let combos = [[]];
     for (const cost in config.ceCostDist) {
         const countNeeded = config.ceCostDist[cost];
@@ -77,6 +140,9 @@ function expandOwnCECombos(config, ceBuckets) {
         }
         combos = nextGeneration;
         if (combos.length === 0) break;
+    }
+    if (requiredCounts && requiredCounts.size > 0) {
+        combos = combos.filter(combo => comboMeetsRequiredCEs(combo, requiredCounts));
     }
     return combos;
 }
@@ -102,8 +168,10 @@ function getKIndexCombinations(n, k) {
 }
 
 // 助战礼装组合：槽位无序；两槽时午餐被午茶支配
-function expandSupportCECombos(pool, slotCount) {
-    const hasTeatime = pool.some(ce => ce.universalType === 'chaldea_teatime');
+// requiredCounts 非空时关闭支配剪枝（否则必选的午餐可能被当成被支配卡直接删掉）
+function expandSupportCECombos(pool, slotCount, options = {}) {
+    const respectDominance = options.respectDominance !== false;
+    const hasTeatime = respectDominance && pool.some(ce => ce.universalType === 'chaldea_teatime');
     const isDominatedLunch = ce => hasTeatime && ce.universalType === 'chaldea_lunchtime';
 
     if (slotCount <= 1) {
@@ -131,17 +199,32 @@ function isTruthyFlag(value) {
 
 /**
  * 构建形态级候选（每个从者 × 每个形态一条）
+ * constraints: {requiredServantIds, excludedServantIds, formOverrides}
+ *   - 排除从者直接不进候选；
+ *   - 必选从者打上 required 标记，评估时优先占位（保证一定在队伍里）；
+ *   - formOverrides[id] 指定形态时只保留该形态。
  */
-function buildEntries(servantPool, userOptions) {
+function buildEntries(servantPool, userOptions, constraints = {}) {
     const allowUnowned = userOptions && userOptions.servantOwned === false;
+    const excluded = constraints.excludedServantIds instanceof Set
+        ? constraints.excludedServantIds
+        : new Set((constraints.excludedServantIds || []).map(String));
+    const required = constraints.requiredServantIds instanceof Set
+        ? constraints.requiredServantIds
+        : new Set((constraints.requiredServantIds || []).map(String));
+    const formOverrides = constraints.formOverrides || {};
     const entries = [];
     for (const svt of servantPool) {
+        const svtId = String(svt.id);
+        if (excluded.has(svtId)) continue;
+        const overrideForm = formOverrides[svtId];
         const forms = getServantForms(svt);
         const upgradable = isServantUpgradable(svt) || (allowUnowned && svt.status !== '2');
         const is15 = Number(svt.friendshipRank) === 15;
         const isGrand = isTruthyFlag(svt.isGrandSvt);
         const exclusiveGroup = getExclusiveGroup(svt.id);
         for (const form of forms) {
+            if (overrideForm && form.k !== overrideForm) continue;
             entries.push({
                 svt,
                 form,
@@ -149,6 +232,7 @@ function buildEntries(servantPool, userOptions) {
                 upgradable,
                 is15,
                 isGrand,
+                required: required.has(svtId),
                 // 同人物互斥组（岸波白野 男/女）：同一组只能进一个
                 exclusiveGroup: exclusiveGroup ? exclusiveGroup.name : null,
                 mask: 0
@@ -243,6 +327,8 @@ function entryBasePoints(entry, rateVector, universalPercent, eventSelfPercent) 
         mask >>= 1;
         index++;
     }
+    // 与页面侧同一口径：先把浮点百分比归一到 1e-6，避免 44.999999… 被 floor 成 449
+    percent = Math.round(percent * 1e6) / 1e6;
     return CONTEXT.baseBond + Math.floor(CONTEXT.baseBond * percent / 100);
 }
 
@@ -258,6 +344,7 @@ function evaluateSkeleton({
     groups,
     mode,
     grandEntry,
+    requiredEntries,
     partyEntries,
     partyPercent,
     excludedSvtIds,
@@ -290,9 +377,6 @@ function evaluateSkeleton({
     };
 
     if (grandEntry && !reserve(grandEntry)) return null;
-    for (const entry of partyEntries || []) {
-        if (!reserve(entry)) return null;
-    }
 
     // 固定值礼装（英灵肖像 +50）在位次倍率之后才加，因此这里不并入 pointsOf：
     // 排序/形态比较只看百分比部分，direct 在汇总时按「收益者人数」直接加到总分上
@@ -302,6 +386,30 @@ function evaluateSkeleton({
         universalPercent,
         (eventSelfBonus.get(String(entry.svt.id)) || 0) + partyPercent
     );
+
+    // 必选从者：先占掉一个 Cost 相等的骨架槽位，再填其余槽位。
+    // 形态按当前礼装组合选「点数最高的可用形态」；指定形态时 entries 里只剩那一个形态。
+    if (requiredEntries && requiredEntries.size > 0) {
+        for (const candidates of requiredEntries.values()) {
+            if (!candidates || candidates.length === 0) return null;
+            if (candidates.some(entry => usedSvtIds.has(entry.svt.id))) continue;
+            let pick = null;
+            for (const entry of candidates) {
+                if ((remaining.get(entry.cost) || 0) <= 0) continue;
+                const score = pointsOf(entry);
+                if (!pick || score > pick.score || (score === pick.score && entry.cost < pick.entry.cost)) {
+                    pick = {entry, score};
+                }
+            }
+            if (!pick || !reserve(pick.entry)) return null;
+        }
+    }
+
+    for (const entry of partyEntries || []) {
+        // 必选从者可能同时就是活动 provider：此时已经占位，不用重复预定
+        if (entry && usedSvtIds.has(entry.svt.id)) continue;
+        if (!reserve(entry)) return null;
+    }
 
     // 形态是否影响结果：同一从者的其他形态若有不同 Cost 或不同点数，说明"选哪个形态"有意义
     const formMattersOf = (entry, basePoints) => {
@@ -398,7 +506,8 @@ function evaluateSkeleton({
         if (!feasible) continue;
 
         for (const entry of reserved) {
-            if (entry.is15 && !entry.upgradable) continue;
+            // 必选/活动 provider 可能是满绊或「待开放」状态：不可升级就没有收益，但仍要占队位
+            if (!entry.upgradable) continue;
             const base = pointsOf(entry);
             const points = base + radiationAdd;
             earnerPoints.push(points);
@@ -584,13 +693,11 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
     const radiation = Math.floor(CONTEXT.baseBond * 25 * (result.best.P || 0) / 100);
     const bucketByCost = new Map((result.buckets || []).map(bucket => [bucket.cost, bucket]));
 
-    // 已入选的从者（含冠位/15 绊 provider），同加成可选里必须排除它们
+    // 已入选的从者（含冠位/必选/15 绊 provider），同加成可选里必须排除它们
     const chosenIds = new Set();
     for (const item of result.best.chosen) chosenIds.add(String(item.entry.svt.id));
     for (const entry of result.best.providerEntries) chosenIds.add(String(entry.svt.id));
-    for (const entry of result.reserved) {
-        if (entry.is15 && !entry.upgradable) chosenIds.add(String(entry.svt.id));
-    }
+    for (const entry of result.reserved) chosenIds.add(String(entry.svt.id));
 
     // 同人物互斥组：替补候选里也不能出现会与已入选从者冲突的版本
     const chosenExclusiveGroups = new Set();
@@ -599,14 +706,18 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
     for (const entry of result.reserved) if (entry.exclusiveGroup) chosenExclusiveGroups.add(entry.exclusiveGroup);
 
     let slotIndex = 0;
+    const placedEntries = new Set();
 
     const place = (entry, points, formMatters = false) => {
+        if (!entry || placedEntries.has(entry)) return;
+        placedEntries.add(entry);
         const slot = availableSlots[slotIndex];
         if (slot === undefined) return;
         slotIndex++;
 
         // 同加成可选：同 Cost 桶内、扣除 15 绊辐射后点数相同的其他从者
-        const bucket = bucketByCost.get(entry.cost);
+        // 必选从者是硬约束，不能换成同加成的其他人，所以不给替代名单
+        const bucket = entry.required ? null : bucketByCost.get(entry.cost);
         const seenAltIds = new Set();
         const alternatives = bucket
             ? bucket.candidates
@@ -637,9 +748,8 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
 
     for (const item of result.best.chosen) place(item.entry, item.points, item.formMatters);
     for (const entry of result.best.providerEntries) place(entry, -Infinity);
-    for (const entry of result.reserved) {
-        if (entry.is15 && !entry.upgradable) place(entry, -Infinity);
-    }
+    // 没有收益但仍要占位的从者（必选但已满绊/待开放、冠位/活动 provider 等）
+    for (const entry of result.reserved) place(entry, -Infinity);
 
     // 礼装按顺序发放（只影响展示，不影响分数）
     const ownSlots = availableSlots.filter(slot => team[slot]);
@@ -719,21 +829,91 @@ function optimize(payload, onProgress) {
     const activeIds = new Set(Array.from(userOptions.activeEventIds || []).map(String));
     CONTEXT = {baseBond};
 
+    // ==================== 搜索约束 ====================
+    const constraints = payload.constraints || {};
+    const requiredSvtIds = new Set((constraints.requiredServantIds || []).map(String));
+    const excludedSvtIds = new Set((constraints.excludedServantIds || []).map(String));
+    const formOverrides = constraints.formOverrides || {};
+    const ownCEConstraint = constraints.ownCE || {};
+    const supportCEConstraint = constraints.supportCE || {};
+
+    const requiredOwnCECounts = buildRequiredCECounts(ownCEConstraint.required);
+    const excludedOwnCEKeys = new Set((ownCEConstraint.excluded || []).map(ceConstraintKey).filter(Boolean));
+    for (const key of requiredOwnCECounts.keys()) excludedOwnCEKeys.delete(key);
+    const requiredSupportCECounts = buildRequiredCECounts(supportCEConstraint.required);
+    const excludedSupportCEKeys = new Set((supportCEConstraint.excluded || []).map(ceConstraintKey).filter(Boolean));
+    for (const key of requiredSupportCECounts.keys()) excludedSupportCEKeys.delete(key);
+
+    const reject = (reason) => ({topResults: [], evaluationCount: 0, dupSkipped: 0, constraintError: reason});
+    const ownCESlotLimit = mode === 'grand' ? 6 : 5;
+    if (requiredSvtIds.size > 5) return reject('必选从者超过 5 人，无法组队');
+
+    // 礼装池先剔除「排除」项；必选/排除同时勾选时以必选为准（页面侧也会互斥）
+    const rawOwnCEPool = (cePool || []).filter(ce => !excludedOwnCEKeys.has(ceConstraintKey(ce)));
+    const rawSupportPool = supportCEPool && supportCEPool.length > 0 ? supportCEPool : [{
+        type: 'none', name: '无礼装', bonusRate: 0, cost: 0
+    }];
+    const finalSupportCEPool = rawSupportPool.filter(ce => ce.type === 'none' || !excludedSupportCEKeys.has(ceConstraintKey(ce)));
+
+    // 必选礼装必须真的在池子里、且数量够（否则约束永远无法满足，直接给出原因）
+    const ownPoolCounts = countCEPoolByKey(rawOwnCEPool);
+    let requiredOwnTotal = 0;
+    for (const [key, need] of requiredOwnCECounts) {
+        requiredOwnTotal += need;
+        if ((ownPoolCounts.get(key) || 0) < need) {
+            return reject(`必选己方礼装不在当前礼装池中：${key}`);
+        }
+    }
+    if (requiredOwnTotal > ownCESlotLimit) return reject('必选己方礼装数量超过礼装位上限');
+
+    const supportSlots = mode === 'grand' ? 2 : 1;
+    const supportPoolCounts = countCEPoolByKey(finalSupportCEPool);
+    let requiredSupportTotal = 0;
+    for (const [key, need] of requiredSupportCECounts) {
+        requiredSupportTotal += need;
+        if ((supportPoolCounts.get(key) || 0) < need) {
+            return reject(`必选助战礼装不在当前礼装池中：${key}`);
+        }
+    }
+    if (requiredSupportTotal > supportSlots) return reject('必选助战礼装数量超过助战礼装位');
+
     // 英灵肖像（固定 +50）对每个从者是同一个常数，不改变骨架内的选人排序：
     // 不放进礼装组合枚举（否则每种组合都要多翻一倍），而是在每个「还塞得下」的配置上
     // 单独加一条 +50 分支，并把这张礼装补进队伍方案里，保证页面结算与 Worker 一致。
-    const portraitCE = (cePool || []).find(ce => ce && ce.universalType === 'hero_portrait') || null;
+    // 但被用户「必选」时必须留在枚举里参与组合过滤，不能走这条分支。
+    const portraitCE = rawOwnCEPool.find(ce => ce && ce.universalType === 'hero_portrait') || null;
+    const portraitRequired = !!portraitCE && requiredOwnCECounts.has(ceConstraintKey(portraitCE));
     const portraitCost = portraitCE ? (portraitCE.cost || 5) : 0;
-    const ownCEPool = portraitCE ? cePool.filter(ce => ce !== portraitCE) : (cePool || []);
+    const portraitBranchEnabled = !!portraitCE && !portraitRequired;
+    const ownCEPool = portraitBranchEnabled ? rawOwnCEPool.filter(ce => ce !== portraitCE) : rawOwnCEPool;
 
-    const finalSupportCEPool = supportCEPool && supportCEPool.length > 0 ? supportCEPool : [{
-        type: 'none', name: '无礼装', bonusRate: 0, cost: 0
-    }];
-    const supportCombos = expandSupportCECombos(finalSupportCEPool, mode === 'grand' ? 2 : 1);
+    const supportCombosRaw = expandSupportCECombos(finalSupportCEPool, supportSlots, {
+        respectDominance: requiredSupportCECounts.size === 0
+    });
+    const supportCombos = requiredSupportCECounts.size > 0
+        ? supportCombosRaw.filter(combo => comboMeetsRequiredCEs(combo, requiredSupportCECounts))
+        : supportCombosRaw;
+    if (supportCombos.length === 0) return reject('助战礼装约束下没有可用组合');
 
-    const entries = buildEntries(servantPool || [], userOptions);
-    const {traitIndex, rates} = buildTraitIndex(cePool || [], finalSupportCEPool);
+    const entries = buildEntries(servantPool || [], userOptions, {
+        requiredServantIds: requiredSvtIds,
+        excludedServantIds: excludedSvtIds,
+        formOverrides
+    });
+    const {traitIndex, rates} = buildTraitIndex(rawOwnCEPool, finalSupportCEPool);
     applyEntryMasks(entries, traitIndex, rates);
+
+    // 必选从者 -> 它的所有可用形态；指定形态后这里只剩一个
+    const requiredBySvt = new Map();
+    for (const entry of entries) {
+        if (!entry.required) continue;
+        const key = String(entry.svt.id);
+        if (!requiredBySvt.has(key)) requiredBySvt.set(key, []);
+        requiredBySvt.get(key).push(entry);
+    }
+    for (const id of requiredSvtIds) {
+        if (!requiredBySvt.has(id)) return reject(`必选从者不在当前可选的从者池中（ID ${id}）`);
+    }
 
     const formsBySvt = new Map();
     for (const entry of entries) {
@@ -753,7 +933,8 @@ function optimize(payload, onProgress) {
         groups.set(cost, list.slice(0, STATIC_CANDIDATES_PER_COST));
     }
 
-    // 礼装按「等价加成」排序：固定值礼装按 baseBond 折算成等效百分比，避免被前缀支配误剪
+    // 礼装按「等价加成」排序：固定值礼装按 baseBond 折算成等效百分比，避免被前缀支配误剪；
+    // 必选通用礼装排在桶首，保证「取前 u 张」的前缀一定包含它（其余仍按加成降序）
     const ceBuckets = groupCEPoolByCost(
         [...ownCEPool].map(ce => ({
             ...ce,
@@ -761,6 +942,13 @@ function optimize(payload, onProgress) {
         }))
             .sort((a, b) => b.currentBonus - a.currentBonus)
     );
+    // 必选通用礼装：只把「需要的张数」挪到 Cost 桶的最前面（多出来的同款副本留在原位），
+    // 这样前缀支配仍然按剩余礼装的加成降序，不会出现「必选 1 张 5% 却把午餐挤出前缀」的问题
+    if (requiredOwnCECounts.size > 0) {
+        for (const cost in ceBuckets) {
+            ceBuckets[cost].universal = moveRequiredCEsToFront(ceBuckets[cost].universal, requiredOwnCECounts);
+        }
+    }
     const rateVectorBuffer = new Float64Array(rates.length);
 
     const ladder = buildCostLadder(entries);
@@ -782,14 +970,15 @@ function optimize(payload, onProgress) {
         const configs = generateAbstractCostConfigs(costLimit, ownCEPool, mode, ladder, 5, grandCost);
 
         for (const config of configs) {
-            // 空闲礼装位 + 剩余 Cost 够：英灵肖像一定值得挂（+50 × 收益人数），直接加一条分支
+            // 空闲礼装位 + 剩余 Cost 够：英灵肖像一定值得挂（+50 × 收益人数），直接加一条分支；
+            // 被「必选」时肖像已在礼装枚举里，不再走分支
             const maxOwnCECount = mode === 'grand' ? config.servantCount + 1 : config.servantCount;
-            const canAddPortrait = !!portraitCE
+            const canAddPortrait = portraitBranchEnabled
                 && config.ceCount < maxOwnCECount
                 && config.totalCost + portraitCost <= costLimit;
             const portraitDirect = canAddPortrait ? (portraitCE.directBonus || 0) : 0;
 
-            const ownCombos = expandOwnCECombos(config, ceBuckets);
+            const ownCombos = expandOwnCECombos(config, ceBuckets, requiredOwnCECounts);
             for (const ownCEs of ownCombos) {
                 const ownCEsForPlan = canAddPortrait ? [...ownCEs, portraitCE] : ownCEs;
                 for (const supportCEs of supportCombos) {
@@ -825,6 +1014,7 @@ function optimize(payload, onProgress) {
                                 groups,
                                 mode,
                                 grandEntry,
+                                requiredEntries: requiredBySvt,
                                 partyEntries: partyState.entries,
                                 partyPercent: partyState.percent,
                                 excludedSvtIds: partyState.excluded,
@@ -860,6 +1050,18 @@ function optimize(payload, onProgress) {
         runForGrand(null);
     }
 
+    const hasConstraint = requiredSvtIds.size > 0
+        || requiredOwnCECounts.size > 0
+        || requiredSupportCECounts.size > 0
+        || Object.keys(formOverrides).length > 0;
+    if (topResults.length === 0 && hasConstraint) {
+        return {
+            topResults,
+            evaluationCount,
+            dupSkipped,
+            constraintError: '当前约束下没有可行方案（检查必选从者/礼装的 Cost、礼装位与职阶限制）'
+        };
+    }
     return {topResults, evaluationCount, dupSkipped};
 }
 

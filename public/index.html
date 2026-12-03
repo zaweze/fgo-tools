@@ -354,6 +354,41 @@
                     </div>
                 </div>
  
+                <div class="config-section" id="constraint-section">
+                    <div class="config-label">搜索约束（可选）</div>
+                    <div class="config-options constraint-options">
+                        <div class="constraint-line">
+                            <span class="constraint-label">必选从者：</span>
+                            <div class="constraint-control">
+                                <input type="text" id="constraint-required-input" class="constraint-input" placeholder="输入从者名或 ID，从下拉中选择" autocomplete="off">
+                                <div class="constraint-chips" id="constraint-required-chips"></div>
+                            </div>
+                        </div>
+                        <div class="constraint-line">
+                            <span class="constraint-label">排除从者：</span>
+                            <div class="constraint-control">
+                                <input type="text" id="constraint-excluded-input" class="constraint-input" placeholder="输入从者名或 ID，从下拉中选择" autocomplete="off">
+                                <div class="constraint-chips" id="constraint-excluded-chips"></div>
+                            </div>
+                        </div>
+                        <div class="constraint-line">
+                            <span class="constraint-label">指定形态：</span>
+                            <div class="constraint-control">
+                                <input type="text" id="constraint-form-input" class="constraint-input" placeholder="输入从者名或 ID，从下拉中选择" autocomplete="off">
+                                <div class="constraint-chips" id="constraint-form-chips"></div>
+                            </div>
+                        </div>
+                        <div class="constraint-line constraint-ce-line">
+                            <span class="constraint-label">礼装（己方）：</span>
+                            <div class="constraint-ce-list" id="constraint-own-ce-list"></div>
+                        </div>
+                        <div class="constraint-line constraint-ce-line">
+                            <span class="constraint-label">礼装（助战）：</span>
+                            <div class="constraint-ce-list" id="constraint-support-ce-list"></div>
+                        </div>
+                    </div>
+                </div>
+
                  <div class="config-section">
                      <div class="config-label">活动加成选择</div>
                      <div class="config-options" style="display: flex; flex-direction: column; gap: 8px;">
