@@ -1203,54 +1203,6 @@ h1 {
     box-shadow: 0 0 0 2px rgba(0, 123, 255, 0.15);
 }
 
-.constraint-suggestions {
-    position: absolute;
-    top: 30px;
-    left: 0;
-    z-index: 20;
-    min-width: 260px;
-    max-height: 240px;
-    overflow-y: auto;
-    background: #fff;
-    border: 1px solid #ced4da;
-    border-radius: 4px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-    display: none;
-}
-
-.constraint-suggestion {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    width: 100%;
-    padding: 5px 8px;
-    border: 0;
-    background: none;
-    cursor: pointer;
-    font-size: 12px;
-    text-align: left;
-}
-
-.constraint-suggestion:hover {
-    background: #e7f1ff;
-}
-
-.constraint-suggestion .suggestion-meta {
-    color: #868e96;
-    font-size: 11px;
-    white-space: nowrap;
-}
-
-.constraint-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-}
-
-.constraint-chips:empty {
-    display: none;
-}
-
 .constraint-chip {
     display: inline-flex;
     align-items: center;
@@ -1527,6 +1479,60 @@ h1 {
     color: #fff;
 }
 
+/* 指定形态：卡片悬浮时按形态竖排选择 */
+.picker-form-actions {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+    padding: 2px;
+    background: rgba(255, 255, 255, 0.95);
+    border-top: 1px solid #e9ecef;
+    max-height: 100%;
+    overflow-y: auto;
+}
+
+.picker-servant:hover .picker-form-actions {
+    display: flex;
+}
+
+.picker-form-actions button {
+    padding: 1px 3px;
+    border: 1px solid #ced4da;
+    border-radius: 3px;
+    background: #fff;
+    color: #495057;
+    font-size: 9px;
+    line-height: 1.4;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.picker-form-actions button:hover {
+    background: #007bff;
+    border-color: #007bff;
+    color: #fff;
+}
+
+.picker-form-mark {
+    width: auto;
+    max-width: 92%;
+    padding: 0 3px;
+    background: #ffc107;
+    color: #664d03;
+    font-size: 9px;
+    font-weight: normal;
+    line-height: 1.4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .picker-empty {
     grid-column: 1 / -1;
     padding: 20px;
@@ -1536,6 +1542,7 @@ h1 {
 }
 
 .constraint-form-select {
+    max-width: 96px;
     font-size: 11px;
     padding: 1px 2px;
     border: 1px solid #ced4da;

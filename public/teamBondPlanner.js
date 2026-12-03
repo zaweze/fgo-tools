@@ -1412,51 +1412,6 @@ function getConstraintFaceUrl(svt) {
     return `/images/servants/f_${svt.id}.png`;
 }
 
-function attachConstraintSearch(input, onPick) {
-    if (!input) return;
-    const box = document.createElement('div');
-    box.className = 'constraint-suggestions';
-    input.insertAdjacentElement('afterend', box);
-
-    const hide = () => { box.style.display = 'none'; };
-    const render = () => {
-        const query = input.value.trim().toLowerCase();
-        if (!query) { hide(); box.innerHTML = ''; return; }
-        const matches = getConstraintCandidates().filter(svt => {
-            const name = String(svt.name || '').toLowerCase();
-            const collectionNo = String(svt.collectionNo ?? '');
-            return name.includes(query) || collectionNo.includes(query) || String(svt.id).includes(query);
-        }).slice(0, 12);
-        if (matches.length === 0) { hide(); box.innerHTML = ''; return; }
-        box.innerHTML = matches.map(svt => `<button type="button" class="constraint-suggestion" data-svt-id="${svt.id}">
-            <span class="suggestion-name">${svt.name}</span>
-            <span class="suggestion-meta">No.${svt.collectionNo ?? '-'}</span>
-        </button>`).join('');
-        box.style.display = 'block';
-    };
-
-    input.addEventListener('input', render);
-    input.addEventListener('focus', render);
-    input.addEventListener('keydown', event => {
-        if (event.key === 'Escape') hide();
-        if (event.key === 'Enter') {
-            event.preventDefault();
-            const first = box.querySelector('.constraint-suggestion');
-            if (first) first.click();
-        }
-    });
-    box.addEventListener('click', event => {
-        const button = event.target.closest('.constraint-suggestion');
-        if (!button) return;
-        const svt = allServants.find(item => String(item.id) === String(button.dataset.svtId));
-        if (svt) onPick(svt);
-        input.value = '';
-        hide();
-        input.focus();
-    });
-    input.addEventListener('blur', () => setTimeout(hide, 150));
-}
-
 // 从者约束 chip：必选在前、排除在后；同一从者只能在一个状态里
 function sortConstraintServantChips() {
     const box = document.getElementById('constraint-servant-box');
@@ -1599,6 +1554,7 @@ function renderConstraintPicker() {
 
 function openConstraintPicker() {
     ensureConstraintPicker();
+    closeConstraintFormPicker();
     renderConstraintPicker();
     document.getElementById('constraint-servant-picker')?.classList.add('open');
 }
@@ -1607,25 +1563,148 @@ function closeConstraintPicker() {
     document.getElementById('constraint-servant-picker')?.classList.remove('open');
 }
 
-function addConstraintFormChip(svt) {
-    const chips = document.getElementById('constraint-form-chips');
-    if (!chips) return;
+// ==================== 指定形态：chip 输入框 + 头像下拉 ====================
+const constraintFormPickerState = {classes: new Set(), rarities: new Set()};
+
+// 只有存在多个形态（再临/灵衣）的从者才需要指定形态
+function getConstraintFormCandidates() {
+    return getConstraintCandidates().filter(svt => getServantForms(svt).length > 1);
+}
+
+function getConstraintFormChips() {
+    return [...(document.getElementById('constraint-form-box')?.querySelectorAll('.constraint-form-chip') || [])];
+}
+
+function addConstraintFormChip(svt, formKey) {
+    const box = document.getElementById('constraint-form-box');
+    const input = document.getElementById('constraint-form-input');
+    if (!box || !input || !svt) return;
+    const forms = getServantForms(svt);
+    if (!forms || forms.length <= 1) return;
+    const key = formKey || forms[0].k;
+    if (!forms.some(form => form.k === key)) return;
+
     const svtId = String(svt.id);
-    const existing = [...chips.querySelectorAll('.constraint-chip')].find(chip => chip.dataset.svtId === svtId);
+    const existing = getConstraintFormChips().find(chip => chip.dataset.svtId === svtId);
     if (existing) {
-        existing.querySelector('select')?.focus();
+        existing.dataset.formKey = key;
+        const select = existing.querySelector('select');
+        if (select) select.value = key;
+        renderConstraintFormPicker();
         return;
     }
-    const forms = getServantForms(svt);
-    if (!forms || forms.length === 0) return;
 
+    const options = forms.map(form => `<option value="${form.k}"${form.k === key ? ' selected' : ''}>${form.n}</option>`).join('');
     const chip = document.createElement('span');
     chip.className = 'constraint-chip constraint-form-chip';
     chip.dataset.svtId = svtId;
+    chip.dataset.formKey = key;
     chip.innerHTML = `<span class="constraint-chip-name">${svt.name || svtId}</span>
-        <select class="constraint-form-select">${forms.map(form => `<option value="${form.k}">${form.n}</option>`).join('')}</select>
+        <select class="constraint-form-select">${options}</select>
         <button type="button" class="constraint-chip-remove" title="移除">×</button>`;
-    chips.appendChild(chip);
+    box.insertBefore(chip, input);
+    renderConstraintFormPicker();
+}
+
+function ensureConstraintFormPicker() {
+    const picker = document.getElementById('constraint-form-picker');
+    if (!picker || picker.dataset.bound === '1') return;
+    picker.dataset.bound = '1';
+    picker.addEventListener('click', event => {
+        event.stopPropagation();
+        const classButton = event.target.closest('[data-form-class-filter]');
+        if (classButton) {
+            toggleConstraintFormFilter('classes', classButton.dataset.formClassFilter);
+            return;
+        }
+        const rarityButton = event.target.closest('[data-form-rarity-filter]');
+        if (rarityButton) {
+            toggleConstraintFormFilter('rarities', rarityButton.dataset.formRarityFilter);
+            return;
+        }
+        const formButton = event.target.closest('button[data-form-key]');
+        if (formButton) {
+            const card = formButton.closest('.picker-servant');
+            const svt = allServants.find(item => String(item.id) === String(card?.dataset.svtId));
+            if (svt) addConstraintFormChip(svt, formButton.dataset.formKey);
+        }
+    });
+}
+
+function toggleConstraintFormFilter(dimension, value) {
+    const target = constraintFormPickerState[dimension];
+    if (!target) return;
+    if (value === 'all') target.clear();
+    else if (target.has(value)) target.delete(value);
+    else target.add(value);
+    renderConstraintFormPicker();
+}
+
+function renderConstraintFormPicker() {
+    const grid = document.getElementById('constraint-form-picker-grid');
+    if (!grid) return;
+    const basePool = getConstraintFormCandidates();
+    const state = constraintFormPickerState;
+    const classRow = document.getElementById('constraint-form-filter-class');
+    const rarityRow = document.getElementById('constraint-form-filter-rarity');
+    const input = document.getElementById('constraint-form-input');
+    const query = String(input?.value || '').trim().toLowerCase();
+    const selected = new Map(getConstraintFormChips().map(chip => [chip.dataset.svtId, chip.dataset.formKey]));
+
+    if (classRow) {
+        classRow.innerHTML = [
+            `<button type="button" class="constraint-filter-btn${state.classes.size === 0 ? ' active' : ''}" data-form-class-filter="all">全部职阶</button>`,
+            ...CONSTRAINT_CLASS_FILTERS.map(filter => `<button type="button" class="constraint-filter-btn${state.classes.has(filter.key) ? ' active' : ''}" data-form-class-filter="${filter.key}">${filter.label}</button>`)
+        ].join('');
+    }
+    const raritiesPresent = [...new Set(basePool.map(svt => String(svt.rarity ?? 0)))]
+        .sort((a, b) => Number(b) - Number(a));
+    if (rarityRow) {
+        rarityRow.innerHTML = [
+            `<button type="button" class="constraint-filter-btn${state.rarities.size === 0 ? ' active' : ''}" data-form-rarity-filter="all">全部星级</button>`,
+            ...raritiesPresent.map(rarity => `<button type="button" class="constraint-filter-btn${state.rarities.has(rarity) ? ' active' : ''}" data-form-rarity-filter="${rarity}">${rarity}★</button>`)
+        ].join('');
+    }
+
+    const filtered = basePool
+        .filter(svt => state.classes.size === 0
+            || CONSTRAINT_CLASS_FILTERS.some(filter => state.classes.has(filter.key) && matchesConstraintClassFilter(svt, filter.key)))
+        .filter(svt => state.rarities.size === 0 || state.rarities.has(String(svt.rarity ?? 0)))
+        .filter(svt => {
+            if (!query) return true;
+            return String(svt.name || '').toLowerCase().includes(query)
+                || String(svt.collectionNo ?? '').includes(query)
+                || String(svt.id).includes(query);
+        })
+        .sort((a, b) => (Number(b.rarity ?? 0) - Number(a.rarity ?? 0))
+            || (Number(a.collectionNo ?? 0) - Number(b.collectionNo ?? 0)));
+
+    grid.innerHTML = filtered.length === 0
+        ? '<div class="picker-empty">没有需要指定形态的从者</div>'
+        : filtered.map(svt => {
+            const forms = getServantForms(svt);
+            const chosenKey = selected.get(String(svt.id));
+            const chosenName = chosenKey ? (forms.find(form => form.k === chosenKey)?.n || '') : '';
+            return `<div class="picker-servant picker-form-servant${chosenKey ? ' is-required' : ''}" data-svt-id="${svt.id}" title="${svt.name || ''}">
+                <img src="${getConstraintFaceUrl(svt)}" data-fallback="${CONSTRAINT_FACE_FALLBACK}" alt="${svt.name || ''}" loading="lazy" onerror="this.onerror=null;this.src=this.dataset.fallback;">
+                <div class="picker-servant-name">${svt.name || svt.id}</div>
+                ${chosenName ? `<span class="picker-state-mark picker-form-mark">${chosenName}</span>` : ''}
+                <div class="picker-form-actions">
+                    ${forms.map(form => `<button type="button" data-form-key="${form.k}">${form.n}</button>`).join('')}
+                </div>
+            </div>`;
+        }).join('');
+}
+
+function openConstraintFormPicker() {
+    ensureConstraintFormPicker();
+    closeConstraintPicker();
+    renderConstraintFormPicker();
+    document.getElementById('constraint-form-picker')?.classList.add('open');
+}
+
+function closeConstraintFormPicker() {
+    document.getElementById('constraint-form-picker')?.classList.remove('open');
 }
 
 function ceConstraintKeyOf(ce) {
@@ -1698,8 +1777,34 @@ function initConstraintUI() {
         if (!event.target.closest('#constraint-servant-box')) closeConstraintPicker();
     });
 
-    // 指定形态仍用文本搜索（从者名/ID -> 形态下拉）
-    attachConstraintSearch(document.getElementById('constraint-form-input'), addConstraintFormChip);
+    // 指定形态：同样的 chip 输入框 + 头像下拉，候选只包含多形态从者
+    const formBox = document.getElementById('constraint-form-box');
+    const formInput = document.getElementById('constraint-form-input');
+    ensureConstraintFormPicker();
+    formBox?.addEventListener('mousedown', event => {
+        if (event.target.closest('.constraint-chip-remove')) return;
+        if (event.target.closest('.constraint-form-select')) return;
+        if (event.target.closest('.constraint-picker')) return;
+        formInput?.focus();
+        openConstraintFormPicker();
+    });
+    formInput?.addEventListener('focus', openConstraintFormPicker);
+    formInput?.addEventListener('input', openConstraintFormPicker);
+    formInput?.addEventListener('keydown', event => {
+        if (event.key === 'Escape') {
+            closeConstraintFormPicker();
+            formInput.blur();
+        }
+    });
+    formBox?.addEventListener('change', event => {
+        if (!event.target.matches('.constraint-form-select')) return;
+        const chip = event.target.closest('.constraint-form-chip');
+        if (chip) chip.dataset.formKey = event.target.value;
+        renderConstraintFormPicker();
+    });
+    document.addEventListener('mousedown', event => {
+        if (!event.target.closest('#constraint-form-box')) closeConstraintFormPicker();
+    });
 
     const panel = document.getElementById('team-bond-panel');
     if (panel) {
@@ -1708,6 +1813,7 @@ function initConstraintUI() {
             if (!remove) return;
             remove.closest('.constraint-chip')?.remove();
             renderConstraintPicker();
+            renderConstraintFormPicker();
         });
 
         panel.addEventListener('change', event => {
@@ -1734,9 +1840,10 @@ function collectSearchConstraints() {
     const chips = getConstraintServantChips();
 
     const formOverrides = {};
-    document.querySelectorAll('#constraint-form-chips .constraint-chip').forEach(chip => {
+    getConstraintFormChips().forEach(chip => {
         const select = chip.querySelector('select');
-        if (select && select.value) formOverrides[String(chip.dataset.svtId)] = select.value;
+        const formKey = select?.value || chip.dataset.formKey;
+        if (formKey) formOverrides[String(chip.dataset.svtId)] = formKey;
     });
 
     const readCE = (containerId) => {

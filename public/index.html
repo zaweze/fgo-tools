@@ -375,8 +375,16 @@
                         <div class="constraint-line">
                             <span class="constraint-label">指定形态：</span>
                             <div class="constraint-control">
-                                <input type="text" id="constraint-form-input" class="constraint-input" placeholder="输入从者名或 ID，从下拉中选择" autocomplete="off">
-                                <div class="constraint-chips" id="constraint-form-chips"></div>
+                                <div class="constraint-servant-box" id="constraint-form-box">
+                                    <input type="text" id="constraint-form-input" class="constraint-inline-input" placeholder="点击选择需要固定形态的从者，或输入名字/ID" autocomplete="off">
+                                    <div class="constraint-picker" id="constraint-form-picker">
+                                        <div class="constraint-picker-filters">
+                                            <div class="constraint-filter-row" id="constraint-form-filter-class"></div>
+                                            <div class="constraint-filter-row" id="constraint-form-filter-rarity"></div>
+                                        </div>
+                                        <div class="constraint-picker-grid" id="constraint-form-picker-grid"></div>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                         <div class="constraint-line constraint-ce-line">
