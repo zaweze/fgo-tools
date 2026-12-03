@@ -1786,6 +1786,7 @@ h1 {
     min-width: 60px;
     white-space: nowrap;
     color: #333;
+    font-size: 13px;
 }
 
 .checkbox-label {
