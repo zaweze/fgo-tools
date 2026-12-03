@@ -1283,6 +1283,233 @@ h1 {
     color: #dc3545;
 }
 
+/* 从者约束：chip 输入框（标签在框内、输入光标在 chip 之后） */
+.constraint-servant-box {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    min-height: 32px;
+    max-width: 100%;
+    padding: 3px 6px;
+    background: #fff;
+    border: 1px solid #ced4da;
+    border-radius: 4px;
+    cursor: text;
+}
+
+.constraint-servant-box:focus-within {
+    border-color: #007bff;
+    box-shadow: 0 0 0 2px rgba(0, 123, 255, 0.15);
+}
+
+.constraint-inline-input {
+    flex: 1 1 160px;
+    min-width: 140px;
+    padding: 3px 2px;
+    border: 0;
+    outline: none;
+    background: transparent;
+    font-size: 12px;
+    color: #212529;
+}
+
+.constraint-servant-chip {
+    gap: 3px;
+}
+
+.constraint-servant-chip.is-required {
+    background: #e7f1ff;
+    border-color: #b6d4fe;
+    color: #084298;
+}
+
+.constraint-servant-chip.is-excluded {
+    background: #fdecea;
+    border-color: #f5c2c7;
+    color: #842029;
+}
+
+.constraint-chip-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 3px;
+    background: rgba(0, 0, 0, 0.08);
+    font-size: 10px;
+    font-weight: bold;
+}
+
+/* 从者选择下拉：职阶/星级筛选 + 头像网格 */
+.constraint-picker {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    z-index: 30;
+    display: none;
+    flex-direction: column;
+    width: min(760px, 92vw);
+    max-height: 460px;
+    background: #fff;
+    border: 1px solid #ced4da;
+    border-radius: 6px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+    overflow: hidden;
+    cursor: default;
+}
+
+.constraint-picker.open {
+    display: flex;
+}
+
+.constraint-picker-filters {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 6px 8px;
+    border-bottom: 1px solid #e9ecef;
+    background: #fbfbfc;
+}
+
+.constraint-filter-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.constraint-filter-btn {
+    padding: 2px 7px;
+    border: 1px solid #ced4da;
+    border-radius: 3px;
+    background: #fff;
+    color: #495057;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.constraint-filter-btn:hover {
+    border-color: #adb5bd;
+}
+
+.constraint-filter-btn.active {
+    background: #007bff;
+    border-color: #007bff;
+    color: #fff;
+}
+
+.constraint-picker-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    gap: 8px;
+    padding: 8px;
+    overflow-y: auto;
+}
+
+.picker-servant {
+    position: relative;
+    padding: 4px 4px 2px;
+    border: 1px solid #e9ecef;
+    border-radius: 5px;
+    background: #fff;
+    text-align: center;
+}
+
+.picker-servant:hover {
+    border-color: #adb5bd;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+.picker-servant img {
+    display: block;
+    width: 72px;
+    height: 72px;
+    margin: 0 auto;
+    object-fit: contain;
+}
+
+.picker-servant-name {
+    display: block;
+    overflow: hidden;
+    color: #495057;
+    font-size: 11px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.picker-servant.is-required {
+    border-color: #007bff;
+}
+
+.picker-servant.is-excluded {
+    border-color: #dc3545;
+}
+
+.picker-state-mark {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    padding: 0 3px;
+    border-radius: 3px;
+    background: #007bff;
+    color: #fff;
+    font-size: 10px;
+    font-weight: bold;
+}
+
+.picker-servant.is-excluded .picker-state-mark {
+    background: #dc3545;
+}
+
+.picker-actions {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: none;
+    gap: 2px;
+    padding: 2px;
+    background: rgba(255, 255, 255, 0.94);
+    border-top: 1px solid #e9ecef;
+}
+
+.picker-servant:hover .picker-actions {
+    display: flex;
+}
+
+.picker-actions button {
+    flex: 1;
+    padding: 2px 0;
+    border: 1px solid #ced4da;
+    border-radius: 3px;
+    background: #fff;
+    color: #495057;
+    font-size: 10px;
+    cursor: pointer;
+}
+
+.picker-actions button[data-pick-action="required"]:hover {
+    background: #007bff;
+    border-color: #007bff;
+    color: #fff;
+}
+
+.picker-actions button[data-pick-action="excluded"]:hover {
+    background: #dc3545;
+    border-color: #dc3545;
+    color: #fff;
+}
+
+.picker-empty {
+    grid-column: 1 / -1;
+    padding: 20px;
+    color: #adb5bd;
+    font-size: 12px;
+    text-align: center;
+}
+
 .constraint-form-select {
     font-size: 11px;
     padding: 1px 2px;

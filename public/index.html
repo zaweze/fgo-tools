@@ -358,17 +358,18 @@
                     <div class="config-label">搜索约束（可选）</div>
                     <div class="config-options constraint-options">
                         <div class="constraint-line">
-                            <span class="constraint-label">必选从者：</span>
+                            <span class="constraint-label">从者约束：</span>
                             <div class="constraint-control">
-                                <input type="text" id="constraint-required-input" class="constraint-input" placeholder="输入从者名或 ID，从下拉中选择" autocomplete="off">
-                                <div class="constraint-chips" id="constraint-required-chips"></div>
-                            </div>
-                        </div>
-                        <div class="constraint-line">
-                            <span class="constraint-label">排除从者：</span>
-                            <div class="constraint-control">
-                                <input type="text" id="constraint-excluded-input" class="constraint-input" placeholder="输入从者名或 ID，从下拉中选择" autocomplete="off">
-                                <div class="constraint-chips" id="constraint-excluded-chips"></div>
+                                <div class="constraint-servant-box" id="constraint-servant-box">
+                                    <input type="text" id="constraint-servant-input" class="constraint-inline-input" placeholder="点击选择从者（必选/排除），或输入名字/ID" autocomplete="off">
+                                    <div class="constraint-picker" id="constraint-servant-picker">
+                                        <div class="constraint-picker-filters">
+                                            <div class="constraint-filter-row" id="constraint-filter-class"></div>
+                                            <div class="constraint-filter-row" id="constraint-filter-rarity"></div>
+                                        </div>
+                                        <div class="constraint-picker-grid" id="constraint-picker-grid"></div>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                         <div class="constraint-line">
