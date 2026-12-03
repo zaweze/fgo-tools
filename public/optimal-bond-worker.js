@@ -359,7 +359,6 @@ function evaluateSkeleton({
     costCombo,
     ownCEs,
     supportCEs,
-    supportPos,
     groups,
     mode,
     grandEntry,
@@ -456,13 +455,18 @@ function evaluateSkeleton({
         buckets.push({cost, count, candidates, providers});
     }
 
-    // 位次倍率：availableSlots 升序对应从好到差
-    const teamBonus = supportPos < 3 ? 0.04 : 0;
-    const multipliers = [];
-    for (let i = 0; i < 6 && multipliers.length < costCombo.length; i++) {
-        if (i !== supportPos) multipliers.push((i < 3 ? 1.2 : 1.0) + teamBonus);
-    }
-    multipliers.sort((a, b) => b - a);
+    // 助战位次只有 2/3 两种：位次只影响倍率分配，不影响桶内选人，
+    // 所以骨架只评估一次，分别算两个位次的总分，各自保留最优 P。
+    const multipliersFor = (supportPos) => {
+        const teamBonus = supportPos < 3 ? 0.04 : 0;
+        const multipliers = [];
+        for (let i = 0; i < 6 && multipliers.length < costCombo.length; i++) {
+            if (i !== supportPos) multipliers.push((i < 3 ? 1.2 : 1.0) + teamBonus);
+        }
+        multipliers.sort((a, b) => b - a);
+        return multipliers;
+    };
+    const multiplierSets = new Map([[2, multipliersFor(2)], [3, multipliersFor(3)]]);
 
     const reserved15Count = reserved.filter(entry => entry.is15 && !entry.upgradable).length;
     const maxProviders = Math.min(
@@ -470,7 +474,7 @@ function evaluateSkeleton({
         buckets.reduce((sum, bucket) => sum + Math.min(bucket.providers.length, bucket.count), 0)
     );
 
-    let best = null;
+    const bestByPos = new Map();
 
     // 枚举 15 绊 provider 的入队数量 P
     for (let P = 0; P <= maxProviders; P++) {
@@ -533,26 +537,32 @@ function evaluateSkeleton({
             chosen.push({entry, points, formMatters: formMattersOf(entry, base)});
         }
 
-        let total = 0;
         const sorted = [...earnerPoints].sort((a, b) => b - a);
-        for (let i = 0; i < sorted.length; i++) {
-            // 位次倍率只作用于百分比部分；direct 是每名收益者的固定加点，放在倍率之后
-            total += sorted[i] * (multipliers[i] !== undefined ? multipliers[i] : 1) + direct;
-        }
-
-        if (!best || total > best.total) {
-            chosen.sort((a, b) => b.points - a.points);
-            best = {
-                total,
-                P: totalProviders,
-                chosen,
-                providerEntries: [...providerEntries]
-            };
+        chosen.sort((a, b) => b.points - a.points);
+        for (const [pos, multipliers] of multiplierSets) {
+            let total = 0;
+            for (let i = 0; i < sorted.length; i++) {
+                // 位次倍率只作用于百分比部分；direct 是每名收益者的固定加点，放在倍率之后
+                total += sorted[i] * (multipliers[i] !== undefined ? multipliers[i] : 1) + direct;
+            }
+            const prev = bestByPos.get(pos);
+            if (!prev || total > prev.total) {
+                bestByPos.set(pos, {
+                    total,
+                    P: totalProviders,
+                    chosen,
+                    providerEntries: [...providerEntries]
+                });
+            }
         }
     }
 
-    if (!best) return null;
-    return {total: best.total, best, buckets, reserved};
+    if (bestByPos.size === 0) return null;
+    const results = new Map();
+    for (const [pos, best] of bestByPos) {
+        results.set(pos, {total: best.total, best, buckets, reserved});
+    }
+    return results;
 }
 
 // 把 P 个 15 绊 provider 分配到各桶（桶数 ≤6，P ≤5）
@@ -896,24 +906,6 @@ function optimize(payload, onProgress) {
     }
     if (requiredSupportTotal > supportSlots) return reject('必选助战礼装数量超过助战礼装位');
 
-    // 英灵肖像（固定 +50）对每个从者是同一个常数，不改变骨架内的选人排序：
-    // 不放进礼装组合枚举（否则每种组合都要多翻一倍），而是在每个「还塞得下」的配置上
-    // 单独加一条 +50 分支，并把这张礼装补进队伍方案里，保证页面结算与 Worker 一致。
-    // 但被用户「必选」时必须留在枚举里参与组合过滤，不能走这条分支。
-    const portraitCE = rawOwnCEPool.find(ce => ce && ce.universalType === 'hero_portrait') || null;
-    const portraitRequired = !!portraitCE && requiredOwnCECounts.has(ceConstraintKey(portraitCE));
-    const portraitCost = portraitCE ? (portraitCE.cost || 5) : 0;
-    const portraitBranchEnabled = !!portraitCE && !portraitRequired;
-    const ownCEPool = portraitBranchEnabled ? rawOwnCEPool.filter(ce => ce !== portraitCE) : rawOwnCEPool;
-
-    const supportCombosRaw = expandSupportCECombos(finalSupportCEPool, supportSlots, {
-        respectDominance: requiredSupportCECounts.size === 0
-    });
-    const supportCombos = requiredSupportCECounts.size > 0
-        ? supportCombosRaw.filter(combo => comboMeetsRequiredCEs(combo, requiredSupportCECounts))
-        : supportCombosRaw;
-    if (supportCombos.length === 0) return reject('助战礼装约束下没有可用组合');
-
     // 职阶约束：必选职阶 = 只允许这些；排除职阶 = 从允许集合里去掉
     const classConstraints = constraints.classConstraints || {};
     const allowedClassKeys = buildAllowedClassKeys(classConstraints);
@@ -945,6 +937,36 @@ function optimize(payload, onProgress) {
     for (const id of requiredSvtIds) {
         if (!requiredBySvt.has(id)) return reject(`必选从者不在当前可选的从者池中（ID ${id}）`);
     }
+
+    // 池内没有任何形态能吃到某张特性礼装时，它对分数的贡献恒为 0，只会白占礼装位和 Cost；
+    // 直接从候选里删掉（必选礼装保留），可以省掉大量无效的礼装组合枚举。
+    const usedTraitMask = entries.reduce((mask, entry) => mask | entry.mask, 0);
+    const isDeadTraitCE = (ce) => {
+        if (!ce || ce.type !== 'trait') return false;
+        const idx = traitIndex.get(ce.trait);
+        if (idx === undefined) return false;
+        return (usedTraitMask & (1 << idx)) === 0;
+    };
+    const ownCEPoolSource = rawOwnCEPool.filter(ce => !isDeadTraitCE(ce) || requiredOwnCECounts.has(ceConstraintKey(ce)));
+    const supportCEPoolSource = finalSupportCEPool.filter(ce => ce.type === 'none' || !isDeadTraitCE(ce) || requiredSupportCECounts.has(ceConstraintKey(ce)));
+
+    // 英灵肖像（固定 +50）对每个从者是同一个常数，不改变骨架内的选人排序：
+    // 不放进礼装组合枚举（否则每种组合都要多翻一倍），而是在每个「还塞得下」的配置上
+    // 单独加一条 +50 分支，并把这张礼装补进队伍方案里，保证页面结算与 Worker 一致。
+    // 但被用户「必选」时必须留在枚举里参与组合过滤，不能走这条分支。
+    const portraitCE = ownCEPoolSource.find(ce => ce && ce.universalType === 'hero_portrait') || null;
+    const portraitRequired = !!portraitCE && requiredOwnCECounts.has(ceConstraintKey(portraitCE));
+    const portraitCost = portraitCE ? (portraitCE.cost || 5) : 0;
+    const portraitBranchEnabled = !!portraitCE && !portraitRequired;
+    const ownCEPool = portraitBranchEnabled ? ownCEPoolSource.filter(ce => ce !== portraitCE) : ownCEPoolSource;
+
+    const supportCombosRaw = expandSupportCECombos(supportCEPoolSource, supportSlots, {
+        respectDominance: requiredSupportCECounts.size === 0
+    });
+    const supportCombos = requiredSupportCECounts.size > 0
+        ? supportCombosRaw.filter(combo => comboMeetsRequiredCEs(combo, requiredSupportCECounts))
+        : supportCombosRaw;
+    if (supportCombos.length === 0) return reject('助战礼装约束下没有可用组合');
 
     const formsBySvt = new Map();
     for (const entry of entries) {
@@ -1011,6 +1033,8 @@ function optimize(payload, onProgress) {
         : [];
 
     const partyStates = buildPartyStates(payload.partyProviders || [], entries);
+    const shard = payload.shard || null;
+    let configOrdinal = 0;
 
     const runForGrand = (grandSvt) => {
         const grandEntries = grandSvt ? entries.filter(entry => String(entry.svt.id) === String(grandSvt.id) && !entry.is15) : [];
@@ -1020,6 +1044,9 @@ function optimize(payload, onProgress) {
             .filter(isConfigFeasible);
 
         for (const config of configs) {
+            // 多 Worker 分片：按骨架序号取模，各分片负责不相交的骨架
+            const ordinal = configOrdinal++;
+            if (shard && shard.count > 1 && (ordinal % shard.count) !== shard.index) continue;
             // 空闲礼装位 + 剩余 Cost 够：英灵肖像一定值得挂（+50 × 收益人数），直接加一条分支；
             // 被「必选」时肖像已在礼装枚举里，不再走分支
             const maxOwnCECount = mode === 'grand' ? config.servantCount + 1 : config.servantCount;
@@ -1055,27 +1082,28 @@ function optimize(payload, onProgress) {
                     }
 
                     for (const partyState of partyStates) {
-                        for (const supportPos of [2, 3]) {
-                            const result = evaluateSkeleton({
-                                costCombo: config.servantCosts,
-                                ownCEs,
-                                supportCEs,
-                                supportPos,
-                                groups,
-                                mode,
-                                grandEntry,
-                                requiredEntries: requiredBySvt,
-                                partyEntries: partyState.entries,
-                                partyPercent: partyState.percent,
-                                excludedSvtIds: partyState.excluded,
-                                formsBySvt,
-                                rateVector: rateVectorBuffer,
-                                universalPercent: universal,
-                                direct,
-                                eventSelfBonus
-                            });
-                            evaluationCount++;
-                            if (result && result.total > 0) {
+                        const resultsByPos = evaluateSkeleton({
+                            costCombo: config.servantCosts,
+                            ownCEs,
+                            supportCEs,
+                            groups,
+                            mode,
+                            grandEntry,
+                            requiredEntries: requiredBySvt,
+                            partyEntries: partyState.entries,
+                            partyPercent: partyState.percent,
+                            excludedSvtIds: partyState.excluded,
+                            formsBySvt,
+                            rateVector: rateVectorBuffer,
+                            universalPercent: universal,
+                            direct,
+                            eventSelfBonus
+                        });
+                        // 一次评估同时得到助战位次 2/3 的最优结果
+                        evaluationCount++;
+                        if (resultsByPos) {
+                            for (const [supportPos, result] of resultsByPos) {
+                                if (!(result.total > 0)) continue;
                                 const team = buildTeamPlan(result, ownCEsForPlan, supportCEs, supportPos, grandEntry, mode);
                                 const inserted = insertTopResult(topResults, {
                                     totalScore: result.total,
@@ -1086,8 +1114,8 @@ function optimize(payload, onProgress) {
                                 });
                                 if (inserted === 'dup') dupSkipped++;
                             }
-                            if (onProgress && evaluationCount % 10000 === 0) onProgress(evaluationCount);
                         }
+                        if (onProgress && evaluationCount % 10000 === 0) onProgress(evaluationCount);
                     }
                 }
             }

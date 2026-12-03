@@ -1050,9 +1050,9 @@ function generateOptimizedRandomTeam() {
 }
 
 // ==================== 优化器任务生命周期 ====================
-// 同一时刻只允许一个 Worker 在跑：重复计算或切换模式时先终止旧任务，
+// 同一时刻只允许一批 Worker 在跑：重复计算或切换模式时先终止旧任务，
 // 避免旧结果在切换后被写回面板，也避免按钮一直卡在禁用态
-let activeWorker = null;
+let activeWorkers = [];
 let calcTimer = null;
 let calculateButtonState = null;
 
@@ -1061,10 +1061,10 @@ function stopActiveCalc() {
         clearTimeout(calcTimer);
         calcTimer = null;
     }
-    if (activeWorker) {
-        activeWorker.terminate();
-        activeWorker = null;
+    for (const worker of activeWorkers) {
+        try { worker.terminate(); } catch (err) { /* 已结束 */ }
     }
+    activeWorkers = [];
     if (calculateButtonState) {
         const {button, text} = calculateButtonState;
         button.disabled = false;
@@ -1171,83 +1171,118 @@ function calculateOptimalBond() {
     }
     calculateButtonState = btnCalculate ? {button: btnCalculate, text: originalText} : null;
 
-    let worker;
+    // 多 Worker 分片：按 Cost 骨架序号取模拆分，各分片独立求前五，最后合并
+    const shardCount = Math.max(1, Math.min(4, navigator.hardwareConcurrency || 4));
+    const shardResults = new Array(shardCount).fill(null);
+    const shardProgress = new Array(shardCount).fill(0);
+    let finishedShards = 0;
+    let calcFinalized = false;
+    const calcStartedAt = performance.now();
+
+    const finalizeCalc = () => {
+        if (calcFinalized) return;
+        calcFinalized = true;
+        let evaluationCount = 0;
+        let dupSkipped = 0;
+        let constraintError = null;
+        const bySignature = new Map();
+        for (const data of shardResults) {
+            if (!data) continue;
+            evaluationCount += data.evaluationCount || 0;
+            dupSkipped += data.dupSkipped || 0;
+            if (data.constraintError) constraintError = data.constraintError;
+            for (const item of data.topResults || []) {
+                const signature = item.sig || `${item.totalScore}`;
+                const previous = bySignature.get(signature);
+                if (!previous || item.totalScore > previous.totalScore) bySignature.set(signature, item);
+            }
+        }
+        const topResults = [...bySignature.values()]
+            .sort((a, b) => b.totalScore - a.totalScore)
+            .slice(0, 5);
+        const elapsedMs = Math.round(performance.now() - calcStartedAt);
+        window.__lastCalcMs = elapsedMs;
+        console.log(`[Team Planner] 计算完成：保留 ${topResults.length} 个不同方案，去重丢弃 ${dupSkipped} 次等价枚举，共评估 ${evaluationCount} 次，${shardCount} 个 Worker，用时 ${elapsedMs}ms`);
+        if (topResults.length > 0) {
+            // 一致性检查：优化器分数与页面结算函数必须给出同一个数，否则说明两处公式已经漂移
+            const mismatches = topResults.map((result, index) => ({
+                index: index,
+                workerScore: result.totalScore,
+                pageScore: calculateTeamBondGain(result.team, userOptions).totalPoints
+            })).filter(item => Math.abs(item.workerScore - item.pageScore) > 1e-6);
+
+            window.__scoreMismatch = mismatches.length > 0 ? mismatches : null;
+            if (mismatches.length > 0) {
+                console.warn('[Team Planner] 优化器与页面结算口径不一致:', mismatches);
+            }
+
+            window.__topResults = topResults;
+            renderTopResultButtons(topResults.length);
+            showTopResult(0); // 默认显示最优
+        } else {
+            alert(constraintError || '未能计算出最优牵绊配置，请调整筛选条件后重试');
+        }
+        stopActiveCalc();
+    };
+
+    const failCalc = (message) => {
+        if (calcFinalized) return;
+        calcFinalized = true;
+        alert(message);
+        stopActiveCalc();
+    };
+
+    const basePayload = {
+        costLimit: costLimit,
+        supportCEPool: [...supportCEPool], // 发送全量助战礼装池
+        servantPool: filteredServants,     // 从者带上 forms，由 Worker 按形态建候选
+        cePool: cePool,
+        baseBond: userOptions.baseBond,
+        mode: currentTeamMode,
+        selectedClass: currentGrandClass,
+        grandServants: grandServants,
+        currentEvents: window.currentEvents || [],
+        partyProviders,
+        constraints,
+        userOptions
+    };
+
     try {
-        worker = new Worker('/optimal-bond-worker.js', { type: 'module' });
+        for (let i = 0; i < shardCount; i++) {
+            const worker = new Worker('/optimal-bond-worker.js', { type: 'module' });
+            activeWorkers.push(worker);
+            worker.onmessage = (e) => {
+                const data = e.data || {};
+                if (data.status === 'done') {
+                    shardResults[i] = data.data;
+                    finishedShards++;
+                    if (finishedShards === shardCount) finalizeCalc();
+                } else if (data.status === 'error') {
+                    failCalc('高性能计算过程中发生错误: ' + data.error);
+                } else if (data.status === 'progress') {
+                    shardProgress[i] = data.data.count || 0;
+                    if (btnCalculate) {
+                        const total = shardProgress.reduce((sum, count) => sum + count, 0);
+                        btnCalculate.innerHTML = `⚙️ 计算中 (${total})...`;
+                    }
+                }
+            };
+            worker.onerror = () => failCalc('计算模块加载失败，请刷新页面后重试');
+            worker.postMessage({
+                action: 'calculate',
+                payload: {...basePayload, shard: {index: i, count: shardCount}}
+            });
+        }
     } catch (err) {
         console.error('创建优化器 Worker 失败:', err);
-        alert('计算模块加载失败，请刷新页面后重试');
-        stopActiveCalc();
+        failCalc('计算模块加载失败，请刷新页面后重试');
         return null;
     }
 
-    activeWorker = worker;
-    const calcStartedAt = performance.now();
     calcTimer = setTimeout(() => {
         alert('计算超时（60 秒），已终止本次计算，请缩小筛选范围后重试');
         stopActiveCalc();
     }, 60000);
-
-    worker.postMessage({
-        action: 'calculate',
-        payload: {
-            costLimit: costLimit,
-            supportCEPool: [...supportCEPool], // 发送全量助战礼装池
-            servantPool: filteredServants,     // 从者带上 forms，由 Worker 按形态建候选
-            cePool: cePool,
-            baseBond: userOptions.baseBond,
-            mode: currentTeamMode,
-            selectedClass: currentGrandClass,
-            grandServants: grandServants,
-            currentEvents: window.currentEvents || [],
-            partyProviders,
-            constraints,
-            userOptions: userOptions
-        }
-    });
-
-    worker.onmessage = function (e) {
-        if (e.data.status === 'done') {
-            const { topResults, evaluationCount, dupSkipped } = e.data.data;
-            const elapsedMs = Math.round(performance.now() - calcStartedAt);
-            window.__lastCalcMs = elapsedMs;
-            console.log(`[Team Planner] 计算完成：保留 ${(topResults || []).length} 个不同方案，去重丢弃 ${dupSkipped || 0} 次等价枚举，共评估 ${evaluationCount || 0} 次，用时 ${elapsedMs}ms`);
-            if (topResults && topResults.length > 0) {
-                // 一致性检查：优化器分数与页面结算函数必须给出同一个数，否则说明两处公式已经漂移
-                const mismatches = topResults.map((result, index) => ({
-                    index: index,
-                    workerScore: result.totalScore,
-                    pageScore: calculateTeamBondGain(result.team, userOptions).totalPoints
-                })).filter(item => Math.abs(item.workerScore - item.pageScore) > 1e-6);
-
-                window.__scoreMismatch = mismatches.length > 0 ? mismatches : null;
-                if (mismatches.length > 0) {
-                    console.warn('[Team Planner] 优化器与页面结算口径不一致:', mismatches);
-                }
-
-                window.__topResults = topResults;
-                renderTopResultButtons(topResults.length);
-                showTopResult(0); // 默认显示最优
-            } else {
-                alert(e.data.data.constraintError || '未能计算出最优牵绊配置，请调整筛选条件后重试');
-            }
-            stopActiveCalc();
-        } else if (e.data.status === 'error') {
-            console.error('Worker 计算出错:', e.data.error, e.data.stack);
-            alert('高性能计算过程中发生错误: ' + e.data.error);
-            stopActiveCalc();
-        } else if (e.data.status === 'progress') {
-            if (btnCalculate) {
-                btnCalculate.innerHTML = `⚙️ 计算中 (${e.data.data.count})...`;
-            }
-        }
-    };
-
-    worker.onerror = function (err) {
-        console.error('Worker 严重加载错误:', err);
-        alert('计算模块加载失败，请刷新页面后重试');
-        stopActiveCalc();
-    };
 }
 
 /**
