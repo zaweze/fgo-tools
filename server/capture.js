@@ -276,28 +276,58 @@ function isTopLoginRequest(url) {
 function decodeTopLoginBody(buffer, headers = {}) {
     let body = buffer;
     const encoding = String(headers['content-encoding'] || '').toLowerCase();
+    const gzipMagic = body.length > 2 && body[0] === 0x1f && body[1] === 0x8b;
+    const zlibMagic = body.length > 2 && body[0] === 0x78 && (body[1] === 0x01 || body[1] === 0x9c || body[1] === 0xda);
     try {
-        if (encoding.includes('gzip')) body = zlib.gunzipSync(body);
-        else if (encoding.includes('deflate')) body = zlib.inflateSync(body);
+        if (gzipMagic || encoding.includes('gzip')) body = zlib.gunzipSync(body);
+        else if (zlibMagic || encoding.includes('deflate')) body = zlib.inflateSync(body);
+        else if (encoding.includes('br')) body = zlib.brotliDecompressSync(body);
     } catch (err) {
         log(`响应解压失败：${err.message}`);
     }
-    let text = body.toString('utf8').trim();
-    if (text.startsWith('{')) return text;
-    // 部分导出会把 JSON 再包一层 Base64
+    // 用 fatal 解码：如果响应里混入了二进制/截断字节，直接报错而不是写入一堆 U+FFFD
+    let text;
     try {
-        const decoded = Buffer.from(text, 'base64').toString('utf8').trim();
-        if (decoded.startsWith('{')) return decoded;
+        text = new TextDecoder('utf-8', {fatal: true}).decode(body).trim();
     } catch (err) {
-        // 忽略
+        throw new Error('响应不是有效的 UTF-8（可能被截断或混入了其他连接的数据）');
+    }
+    if (text.startsWith('{')) return text;
+    // 游戏返回的可能是 base64(JSON)，而且部分版本会再套一层 URL 编码（%2B / %2F / %3D）
+    let base64Text = text;
+    if (/%[0-9A-Fa-f]{2}/.test(base64Text)) {
+        base64Text = base64Text.replace(/%([0-9A-Fa-f]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    }
+    try {
+        const decoded = Buffer.from(base64Text, 'base64').toString('utf8').trim();
+        if (decoded.startsWith('{')) {
+            JSON.parse(decoded);
+            return decoded;
+        }
+    } catch (err) {
+        // 不是 base64(JSON)，按原文本返回
     }
     return text;
 }
 
 async function saveTopLogin(bodyText) {
-    const tempPath = `${TOPLOGIN_PATH}.capture.tmp`;
+    // 用唯一临时文件，避免两次 top login 并发时写同一个文件互相覆盖
+    const tempPath = `${TOPLOGIN_PATH}.${process.pid}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.capture.tmp`;
     await fsp.writeFile(tempPath, bodyText, 'utf8');
-    await fsp.rename(tempPath, TOPLOGIN_PATH);
+    for (let attempt = 0; attempt < 6; attempt++) {
+        try {
+            await fsp.rename(tempPath, TOPLOGIN_PATH);
+            return;
+        } catch (err) {
+            if (attempt === 5) {
+                // Windows 上目标文件可能正被服务器读取，rename 会 EPERM；退化为直接覆盖
+                await fsp.writeFile(TOPLOGIN_PATH, bodyText, 'utf8');
+                try { await fsp.unlink(tempPath); } catch (cleanupError) { /* 忽略 */ }
+                return;
+            }
+            await new Promise(resolve => setTimeout(resolve, 200));
+        }
+    }
 }
 
 async function startCapture(serial, onCaptured) {
@@ -334,8 +364,16 @@ async function startCapture(serial, onCaptured) {
         ctx.onResponseEnd(async (ctx2, cb) => {
             try {
                 const headers = (ctx2.serverToProxyResponse && ctx2.serverToProxyResponse.headers) || {};
-                const text = decodeTopLoginBody(Buffer.concat(chunks), headers);
+                const raw = Buffer.concat(chunks);
+                log(`响应：${raw.length} 字节，chunks=${chunks.length}，encoding=${headers['content-encoding'] || '-'}，content-length=${headers['content-length'] || '-'}，transfer=${headers['transfer-encoding'] || '-'}`);
+                try {
+                    await fsp.writeFile(path.join(CAPTURE_DIR, 'last-toplogin.bin'), raw);
+                } catch (err) {
+                    // 诊断文件写入失败不影响主流程
+                }
+                const text = decodeTopLoginBody(raw, headers);
                 if (!text.startsWith('{')) throw new Error('响应不是 JSON');
+                log(`响应解析完成：${text.length} 字符`);
                 await saveTopLogin(text);
                 state.captured = true;
                 state.capturedHost = host;
@@ -414,6 +452,7 @@ module.exports = {
     getStatus,
     ensureCa,
     androidCertHash,
+    decodeTopLoginBody,
     CA_CERT_PATH,
     PROXY_PORT
 };
