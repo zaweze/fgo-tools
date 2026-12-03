@@ -2668,6 +2668,23 @@ h1 {
     margin-bottom: 10px;
 }
 
+.capture-cert-status {
+    margin-left: 10px;
+    padding: 1px 7px;
+    border-radius: 10px;
+    font-size: 12px;
+}
+
+.capture-cert-status.ok {
+    background: #d4edda;
+    color: #155724;
+}
+
+.capture-cert-status.warn {
+    background: #fff3cd;
+    color: #856404;
+}
+
 .capture-actions {
     display: flex;
     flex-wrap: wrap;

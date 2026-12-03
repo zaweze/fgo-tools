@@ -93,9 +93,14 @@ async function detectDevices() {
             }
             return {serial, state: deviceState, model: detail.model || '', product: detail.product || ''};
         });
+    const onlineDevices = devices.filter(device => device.state === 'device');
+    // 连接上后立即检查系统里是否已有我们生成的根证书
+    await Promise.all(onlineDevices.map(async device => {
+        device.cert = await checkCertificateInstalled(device.serial);
+    }));
     return {
         adbPath: ADB_PATH,
-        devices: devices.filter(device => device.state === 'device'),
+        devices: onlineDevices,
         all: devices
     };
 }
@@ -124,6 +129,37 @@ function androidCertHash(certPem) {
         | (digest.charCodeAt(2) << 16)
         | (digest.charCodeAt(3) << 24)) >>> 0;
     return value.toString(16).padStart(8, '0');
+}
+
+let cachedCaHash = null;
+
+async function getCaHash() {
+    await ensureCa();
+    if (!cachedCaHash) {
+        const pem = await fsp.readFile(CA_CERT_PATH, 'utf8');
+        cachedCaHash = androidCertHash(pem);
+    }
+    return cachedCaHash;
+}
+
+// 检查设备系统信任区里是否已经有我们生成的根证书（system + Android 14 APEX 两处）
+async function checkCertificateInstalled(serial) {
+    try {
+        const hash = await getCaHash();
+        const fileName = `${hash}.0`;
+        const paths = [
+            `/system/etc/security/cacerts/${fileName}`,
+            `/apex/com.android.conscrypt/cacerts/${fileName}`
+        ];
+        const {stdout} = await adb(['-s', serial, 'shell', `ls ${paths.join(' ')} 2>/dev/null; true`]);
+        const installedPath = stdout
+            .split(/\r?\n/)
+            .map(line => line.trim())
+            .find(line => line.endsWith(fileName)) || '';
+        return {installed: !!installedPath, hash: fileName, path: installedPath};
+    } catch (error) {
+        return {installed: false, hash: '', error: error.message};
+    }
 }
 
 function closeProxy(proxy) {
@@ -200,7 +236,8 @@ async function installCertificate(serial) {
     }
     log('系统证书安装完成');
     log('若游戏仍未信任代理证书，请重启设备后再试');
-    return {hash: remoteName, serial: device.serial, output};
+    const cert = await checkCertificateInstalled(device.serial);
+    return {hash: remoteName, serial: device.serial, output, cert};
 }
 
 function isTopLoginRequest(url) {

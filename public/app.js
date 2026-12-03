@@ -1801,6 +1801,51 @@ function pollCaptureStatus() {
     }, 1500);
 }
 
+function setCaptureCertStatus(cert) {
+    const el = document.getElementById('capture-cert-status');
+    if (!el) return;
+    el.className = 'capture-cert-status';
+    el.textContent = '';
+    if (!cert) return;
+    if (cert.installed) {
+        el.textContent = '证书：已安装';
+        el.classList.add('ok');
+    } else {
+        el.textContent = cert.error ? '证书：检测失败' : '证书：未安装';
+        el.classList.add('warn');
+    }
+}
+
+async function detectCaptureDevice() {
+    setCaptureBusy(true);
+    captureLog('正在检测设备...');
+    try {
+        const data = await captureApi('/api/capture/device');
+        const devices = data.devices || [];
+        if (devices.length === 0) {
+            captureSerial = null;
+            document.getElementById('capture-device-info').textContent = '未检测到已授权设备';
+            setCaptureCertStatus(null);
+            captureLog('未检测到设备，请检查 USB 调试与授权弹窗');
+            return;
+        }
+        const device = devices[0];
+        captureSerial = device.serial;
+        document.getElementById('capture-device-info').textContent =
+            `${device.serial}${device.model ? ` / ${device.model}` : ''}`;
+        setCaptureCertStatus(device.cert);
+        const certText = device.cert && device.cert.installed
+            ? `证书已安装（${device.cert.path || device.cert.hash}）`
+            : (device.cert && device.cert.error ? `证书检测失败：${device.cert.error}` : '证书未安装');
+        captureLog(`检测到 ${devices.length} 台设备，使用 ${captureSerial}；${certText}`);
+    } catch (err) {
+        captureLog(`检测失败：${err.message}`);
+        setCaptureCertStatus(null);
+    } finally {
+        setCaptureBusy(false);
+    }
+}
+
 async function openCaptureModal() {
     const modal = document.getElementById('capture-modal');
     if (!modal) return;
@@ -1810,7 +1855,9 @@ async function openCaptureModal() {
     captureSerial = null;
     document.getElementById('capture-device-info').textContent = '未检测';
     document.getElementById('capture-stop-btn').style.display = 'none';
-    captureLog('点击「检测设备」开始');
+    setCaptureCertStatus(null);
+    captureLog('打开弹窗，自动检测设备...');
+    detectCaptureDevice();
 }
 
 async function closeCaptureModal() {
@@ -1864,28 +1911,7 @@ function initUserDataTools() {
         document.getElementById('capture-modal-close').addEventListener('click', closeCaptureModal);
     }
 
-    document.getElementById('capture-detect-btn')?.addEventListener('click', async () => {
-        setCaptureBusy(true);
-        captureLog('正在检测设备...');
-        try {
-            const data = await captureApi('/api/capture/device');
-            const devices = data.devices || [];
-            if (devices.length === 0) {
-                captureSerial = null;
-                document.getElementById('capture-device-info').textContent = '未检测到已授权设备';
-                captureLog('未检测到设备，请检查 USB 调试与授权弹窗');
-                return;
-            }
-            captureSerial = devices[0].serial;
-            document.getElementById('capture-device-info').textContent =
-                `${devices[0].serial}${devices[0].model ? ` / ${devices[0].model}` : ''}`;
-            captureLog(`检测到 ${devices.length} 台设备，使用 ${captureSerial}`);
-        } catch (err) {
-            captureLog(`检测失败：${err.message}`);
-        } finally {
-            setCaptureBusy(false);
-        }
-    });
+    document.getElementById('capture-detect-btn')?.addEventListener('click', detectCaptureDevice);
 
     document.getElementById('capture-cert-btn')?.addEventListener('click', async () => {
         if (!captureSerial) {
@@ -1901,6 +1927,7 @@ function initUserDataTools() {
                 body: JSON.stringify({serial: captureSerial})
             });
             captureLog(`证书安装完成：${data.hash}`);
+            setCaptureCertStatus(data.cert || {installed: true, hash: data.hash});
         } catch (err) {
             captureLog(`安装证书失败：${err.message}`);
         } finally {
