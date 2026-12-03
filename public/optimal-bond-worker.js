@@ -988,6 +988,24 @@ function optimize(payload, onProgress) {
     let evaluationCount = 0;
     let dupSkipped = 0;
 
+    // 每个 Cost 档实际有多少个「不同从者」可填：某些骨架会要求同一 Cost 的槽位
+    // 比池子里该 Cost 的从者还多（如单职阶时 3 Cost 只有 2 人却要 5 个），
+    // 这种骨架在 evaluateSkeleton 里必然落空，提前剪掉可以省下整组礼装枚举。
+    const servantIdsByCost = new Map();
+    for (const entry of entries) {
+        if (!servantIdsByCost.has(entry.cost)) servantIdsByCost.set(entry.cost, new Set());
+        servantIdsByCost.get(entry.cost).add(String(entry.svt.id));
+    }
+    const isConfigFeasible = (config) => {
+        const counts = new Map();
+        for (const cost of config.servantCosts) counts.set(cost, (counts.get(cost) || 0) + 1);
+        for (const [cost, need] of counts) {
+            const available = servantIdsByCost.get(cost)?.size || 0;
+            if (need > available) return false;
+        }
+        return true;
+    };
+
     const grandCandidates = mode === 'grand'
         ? (grandServants || []).filter(svt => svt)
         : [];
@@ -998,7 +1016,8 @@ function optimize(payload, onProgress) {
         const grandEntries = grandSvt ? entries.filter(entry => String(entry.svt.id) === String(grandSvt.id) && !entry.is15) : [];
         const grandEntry = grandEntries.length > 0 ? grandEntries[0] : null;
         const grandCost = grandSvt ? (grandEntry ? grandEntry.cost : (Number(grandSvt.cost) || 0)) : 0;
-        const configs = generateAbstractCostConfigs(costLimit, ownCEPool, mode, ladder, 5, grandCost);
+        const configs = generateAbstractCostConfigs(costLimit, ownCEPool, mode, ladder, 5, grandCost)
+            .filter(isConfigFeasible);
 
         for (const config of configs) {
             // 空闲礼装位 + 剩余 Cost 够：英灵肖像一定值得挂（+50 × 收益人数），直接加一条分支；
