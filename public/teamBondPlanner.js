@@ -424,15 +424,14 @@ function updateTeamDisplay(team) {
                 const finalPercent = (finalMultiplier * 100).toFixed(1);
 
                 html += `<div class="bonus-total">加成倍率：${finalPercent}%</div>`;
+                html += `<div class="bonus-formula">= ${formulaStr}</div>`;
 
-                // 固定值礼装（英灵肖像）不进入百分比乘区，也不被位次倍率放大，单独写出来，
-                // 否则只看上面的百分比倍率会以为 +50 没被算进去
+                // 固定值礼装（英灵肖像）不进入百分比乘区，也不被位次倍率放大：
+                // 放在计算式之后，先看百分比构成、再看末尾的固定加点
                 const directPoints = Number(detail.directPoints) || 0;
                 if (directPoints > 0 && detail.points > 0) {
                     html += `<div class="bonus-fixed">固定加成：+${directPoints}点（不受位次倍率放大）</div>`;
                 }
-
-                html += `<div class="bonus-formula">= ${formulaStr}</div>`;
 
                 bonusDetails.innerHTML = html;
             } else {
