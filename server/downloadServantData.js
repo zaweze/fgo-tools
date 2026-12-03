@@ -990,6 +990,20 @@ async function copyLatestToploginData() {
 
         // 目标路径
         const targetPath = path.join(__dirname, config.paths.dataDir, 'toplogin.json');
+        const metaPath = path.join(__dirname, config.paths.dataDir, 'toplogin.meta.json');
+
+        // 抓包/手动导入的数据可能比共享目录更新：有来源记录且不比共享文件旧时不要覆盖
+        let localMeta = null;
+        try {
+            localMeta = JSON.parse(await fsp.readFile(metaPath, 'utf8'));
+        } catch (err) {
+            localMeta = null;
+        }
+        const shareTime = (latestFile.timestamp || latestFile.mtime).getTime();
+        if (localMeta && Number.isFinite(localMeta.sourceTime) && localMeta.sourceTime >= shareTime) {
+            console.log(`本地用户数据（${localMeta.source || '未知'}，${new Date(localMeta.sourceTime).toLocaleString()}）不比共享目录最新文件旧，跳过覆盖`);
+            return;
+        }
 
         const usedTime = latestFile.timestamp ? `文件名时间戳：${latestFile.timestamp}` : `最后修改时间：${latestFile.mtime}`;
         console.log(`找到最新的toplogin 文件：${latestFile.name}, ${usedTime}`);
@@ -1034,6 +1048,13 @@ async function copyLatestToploginData() {
             await fsp.copyFile(latestFile.path, targetPath);
             console.log('toplogin.json文件复制完成');
         }
+
+        await fsp.writeFile(metaPath, JSON.stringify({
+            source: 'share',
+            sourceTime: shareTime,
+            updatedAt: Date.now(),
+            file: latestFile.name
+        }, null, 2), 'utf8');
     } catch (error) {
         console.error('复制 toplogin.json文件时出错:', error.message);
     }

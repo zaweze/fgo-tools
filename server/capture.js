@@ -16,6 +16,7 @@ const CAPTURE_DIR = path.join(DATA_DIR, 'capture');
 const CA_DIR = path.join(CAPTURE_DIR, 'ca');
 const CA_CERT_PATH = path.join(CA_DIR, 'certs', 'ca.pem');
 const TOPLOGIN_PATH = path.join(DATA_DIR, 'toplogin.json');
+const TOPLOGIN_META_PATH = path.join(DATA_DIR, 'toplogin.meta.json');
 
 const state = {
     running: false,
@@ -310,6 +311,15 @@ function decodeTopLoginBody(buffer, headers = {}) {
     return text;
 }
 
+async function writeToploginMeta(source, sourceTime, extra = {}) {
+    const meta = {source, sourceTime, updatedAt: Date.now(), ...extra};
+    try {
+        await fsp.writeFile(TOPLOGIN_META_PATH, JSON.stringify(meta, null, 2), 'utf8');
+    } catch (err) {
+        log(`写入用户数据来源信息失败：${err.message}`);
+    }
+}
+
 async function saveTopLogin(bodyText) {
     // 用唯一临时文件，避免两次 top login 并发时写同一个文件互相覆盖
     const tempPath = `${TOPLOGIN_PATH}.${process.pid}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.capture.tmp`;
@@ -317,12 +327,14 @@ async function saveTopLogin(bodyText) {
     for (let attempt = 0; attempt < 6; attempt++) {
         try {
             await fsp.rename(tempPath, TOPLOGIN_PATH);
+            await writeToploginMeta('capture', Date.now());
             return;
         } catch (err) {
             if (attempt === 5) {
                 // Windows 上目标文件可能正被服务器读取，rename 会 EPERM；退化为直接覆盖
                 await fsp.writeFile(TOPLOGIN_PATH, bodyText, 'utf8');
                 try { await fsp.unlink(tempPath); } catch (cleanupError) { /* 忽略 */ }
+                await writeToploginMeta('capture', Date.now());
                 return;
             }
             await new Promise(resolve => setTimeout(resolve, 200));

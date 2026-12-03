@@ -868,6 +868,28 @@ router.post('/user/import', express.json({limit: '50mb'}), async (req, res) => {
         const tmpPath = `${topPath}.import.tmp`;
         await fsp.writeFile(tmpPath, jsonText, 'utf8');
         await fsp.rename(tmpPath, topPath);
+        // 记录数据来源时间：文件名里带 YYYYMMDD 的按该日期算，否则按导入时间
+        const filename = String((req.body && req.body.filename) || '');
+        let sourceTime = Date.now();
+        const dateMatch = /(\d{8})/.exec(filename);
+        if (dateMatch) {
+            const year = Number(dateMatch[1].slice(0, 4));
+            const month = Number(dateMatch[1].slice(4, 6));
+            const day = Number(dateMatch[1].slice(6, 8));
+            const parsedTime = new Date(year, month - 1, day).getTime();
+            if (Number.isFinite(parsedTime)) sourceTime = parsedTime;
+        }
+        const metaPath = path.join(__dirname, '../../data/toplogin.meta.json');
+        try {
+            await fsp.writeFile(metaPath, JSON.stringify({
+                source: 'import',
+                sourceTime,
+                updatedAt: Date.now(),
+                filename
+            }, null, 2), 'utf8');
+        } catch (metaError) {
+            console.warn('写入用户数据来源信息失败:', metaError.message);
+        }
         invalidateUserDataCaches();
         console.log(`API: 已导入用户数据（${jsonText.length} 字节）`);
         res.json({success: true, size: jsonText.length});
