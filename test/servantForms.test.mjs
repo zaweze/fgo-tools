@@ -107,6 +107,34 @@ test('buildServantForms：已过期的 traitAdd 不计入', () => {
     assert.ok(!forms[0].t.includes('eventOnlyTrait'));
 });
 
+test('buildServantForms：按 3 套战斗形象命名（第N阶段），4 次再临的相邻状态合并', () => {
+    const forms = buildServantForms(basic(), full({
+        ascensionAdd: {individuality: {ascension: {
+            '1': [{name: 'traitB'}],
+            '2': [{name: 'traitB'}],
+            '3': [{name: 'traitC'}],
+            '4': [{name: 'traitC'}]
+        }}}
+    }));
+    assert.deepEqual(forms.map(form => [form.k, form.n]), [
+        ['asc0', '第一阶段'],
+        ['asc1', '第二阶段'],
+        ['asc3', '第三阶段']
+    ]);
+    assert.ok(forms[1].t.includes('traitB'));
+    assert.ok(forms[2].t.includes('traitC'));
+});
+
+test('buildServantForms：特性只在最后一套形象变化时，前两套形象合并', () => {
+    const forms = buildServantForms(basic(), full({
+        ascensionAdd: {individuality: {ascension: {'3': [{name: 'alignmentEvil'}], '4': [{name: 'alignmentEvil'}]}}}
+    }));
+    assert.deepEqual(forms.map(form => [form.k, form.n]), [
+        ['asc0', '第一阶段'],
+        ['asc3', '第三阶段']
+    ]);
+});
+
 test('buildServantForms：形态立绘路径按形态键生成，缺失资源时省略', () => {
     const forms = buildServantForms(
         basic({id: 800100, costume: {}}),
@@ -126,13 +154,13 @@ test('buildServantForms：形态立绘路径按形态键生成，缺失资源时
     const byKey = new Map(forms.map(form => [form.k, form]));
     assert.equal(byKey.get('asc0').img, '/images/servants/nf_800100_asc0.png');
     assert.equal(byKey.get('asc1').img, '/images/servants/nf_800100_asc1.png');
-    // asc2 对应 ascension["3"]，测试数据里没有 → 不生成 img
-    assert.equal(byKey.get('asc2').img, undefined);
+    // 第二套形象代表状态 1（ascension["2"]），第三套代表状态 3（ascension["4"]）
     assert.equal(byKey.get('asc3').img, '/images/servants/nf_800100_asc3.png');
+    assert.equal(byKey.get('asc2'), undefined);
 });
 
 test('getServantForms：有 forms 时直接返回，没有时兜底为单形态', () => {
-    const withForms = { forms: [{ k: 'asc0', n: '灵基再临1', c: 12, t: ['a'] }] };
+    const withForms = { forms: [{ k: 'asc0', n: '第一阶段', c: 12, t: ['a'] }] };
     assert.equal(getServantForms(withForms), withForms.forms);
 
     const fallback = getServantForms({ cost: 7, _cachedTraits: ['a', 'b'] });

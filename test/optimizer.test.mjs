@@ -16,7 +16,7 @@ function makeServant({id, name, cost = 12, rank = 0, traits = [], className = 's
         friendshipRank: rank,
         friendship: 0,
         bondGrowth: Array.from({length: 15}, (_, i) => (i + 1) * 1000),
-        forms: forms || [{k: 'asc0', n: '灵基再临1', c: cost, t: traits}]
+        forms: forms || [{k: 'asc0', n: '第一阶段', c: cost, t: traits}]
     };
 }
 
@@ -138,8 +138,8 @@ test('同加成可选：不含已入选从者、不含自己、不重复', () =>
             name: '双形态',
             cost: 3,
             forms: [
-                {k: 'asc0', n: '灵基再临1', c: 3, t: []},
-                {k: 'asc3', n: '灵基再临4', c: 3, t: []}
+                {k: 'asc0', n: '第一阶段', c: 3, t: []},
+                {k: 'asc3', n: '第三阶段', c: 3, t: []}
             ]
         }),
         ...Array.from({length: 6}, (_, i) => makeServant({id: i + 2, name: '从者' + (i + 2), cost: 3, traits: []}))
@@ -166,8 +166,8 @@ test('按形态匹配特性：只选有该特性的形态', () => {
         id: 1,
         name: '双形态',
         forms: [
-            {k: 'asc0', n: '灵基再临1', c: 12, t: ['alignmentLawful']},
-            {k: 'asc3', n: '灵基再临4', c: 12, t: ['alignmentChaotic', 'standardClassServant']}
+            {k: 'asc0', n: '第一阶段', c: 12, t: ['alignmentLawful']},
+            {k: 'asc3', n: '第三阶段', c: 12, t: ['alignmentChaotic', 'standardClassServant']}
         ]
     });
     const result = runOptimize({
@@ -185,8 +185,8 @@ test('形态不影响结果时 formMatters 为 false', () => {
         id: 1,
         name: '双形态同收益',
         forms: [
-            {k: 'asc0', n: '灵基再临1', c: 12, t: ['alignmentLawful']},
-            {k: 'asc3', n: '灵基再临4', c: 12, t: ['alignmentLawful', 'alignmentGood']}
+            {k: 'asc0', n: '第一阶段', c: 12, t: ['alignmentLawful']},
+            {k: 'asc3', n: '第三阶段', c: 12, t: ['alignmentLawful', 'alignmentGood']}
         ]
     });
     const result = runOptimize({servants: [servant]});

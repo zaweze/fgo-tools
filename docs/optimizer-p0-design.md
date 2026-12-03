@@ -52,31 +52,42 @@
 
 ```jsonc
 {
-  "id": 800100,
-  "cost": 0,
+  "id": 306000,
+  "cost": 12,
   "forms": [
-    { "k": "asc0",       "n": "灵基再临1", "c": 0,  "t": ["genderFemale", "classShielder", "..."] },
-    { "k": "cos:800190", "n": "奥特瑙斯",   "c": 16, "t": ["genderFemale", "classShielder", "attributeHuman", "..."] }
+    { "k": "asc0",       "n": "第一阶段", "c": 12, "t": ["genderFemale", "classLancer", "..."] },
+    { "k": "asc3",       "n": "第三阶段", "c": 12, "t": ["genderFemale", "classLancer", "alignmentEvil", "..."] },
+    { "k": "cos:301330", "n": "穿刺兔女郎", "c": 12, "t": ["genderFemale", "classLancer", "..."] }
   ]
 }
 ```
 
-- `k` 形态键（`asc0..asc3`、`cos:<collectionId>`），`n` 展示名，`c` Cost，`t` 该形态的**完整**特性名数组。
+- `k` 形态键（`asc<代表状态>`、`cos:<collectionId>`），`n` 展示名（`第一阶段/第二阶段/第三阶段` 或灵衣名），`c` Cost，`t` 该形态的**完整**特性名数组。
 - 同一形态的 `t` 已包含基础特性与常驻 `traitAdd`，可直接用于礼装匹配。
 - 没有新形态的从者只有一条 `asc0`，`forms` 开销可忽略。
 
-### 3.2 生成规则（服务端，`generateConsolidatedData` 内）
+### 3.2 战斗形象分组（为什么只有三段）
+
+游戏里灵基再临可以升 4 次（5★ 等级上限 50→60→70→80→90），但**真正换战斗形象只有 3 套**：状态 `0`、`1&2`、`3&4`。礼装特性跟着战斗形象走，所以按三套形象建形态、而不是按再临次数：
+
+- 数据里 `ascensionAdd.individuality.ascension` 的 `key4` 恒等于 `key3`（309/309），`key1` 与 `key2` 的有效特性也恒相同（0 例外）；
+- 名称直接用「第一阶段 / 第二阶段 / 第三阶段」，避免「再临4 其实是第三套形象」的歧义；
+- 每套形象以组内第一个有数据的再临状态为代表；当前数据里同组内部特性完全一致，所以代表状态与组内其他状态等价；
+- 三套形象若特性/Cost 完全相同（如只有最后一段变化），后面的会被去重掉，只留前面那条。
+
+### 3.3 生成规则（服务端，`generateConsolidatedData` 内）
 
 ```text
 base   = basic.traits.names
 always = full.traitAdd 中 eventId===0 且未过期项的 trait 名
 attrMap = {sky:attributeSky, earth:attributeEarth, human:attributeHuman, star:attributeStar, beast:attributeBeast}
 
-for key in ["0","1","2","3"]:                     # 4 与 3 重复，忽略
-    traits = union(base, always, ascension[key].names)
-    cost   = overwriteCost.ascension[key] ?? full.cost
-    traits = applyAttrOverride(traits, attribute.ascension[key])
-    push {k:"asc"+key, n:"灵基再临"+(key+1), c:cost, t:traits}
+for (states, name) in [([0],"第一阶段"), ([1,2],"第二阶段"), ([3,4],"第三阶段")]:
+    rep    = 组内第一个在 ascension/attribute/overwriteCost 里有数据的 key，否则取组内第一个 key
+    traits = union(base, always, ascension[rep].names)
+    cost   = overwriteCost.ascension[rep] ?? full.cost
+    traits = applyAttrOverride(traits, attribute.ascension[rep])
+    push {k:"asc"+rep, n:name, c:cost, t:traits}
 
 for costumeKey in individuality.costume:
     traits = union(base, always, costume[costumeKey].names)
@@ -95,7 +106,7 @@ dedupe by (cost, sorted traits)，保留先出现的（再临优先于灵衣）
 - `ascension` 的 key `"4"` 在实测中与 `"3"` 相同，忽略后再 dedupe 即可。
 - 过期判断在服务端做（`traitAdd.endedAt < now` 丢弃），数据每 12 小时刷新，时效足够。
 
-### 3.3 实测规模（当前 CN 数据）
+### 3.4 实测规模（当前 CN 数据）
 
 | 指标 | 数值 |
 |---|---|
@@ -106,7 +117,7 @@ dedupe by (cost, sorted traits)，保留先出现的（再临优先于灵衣）
 
 结论：体积可接受，Cost 档与现有阶梯一致；动态生成阶梯仍然要做（防未来新增）。
 
-### 3.4 兼容与回退
+### 3.5 兼容与回退
 
 - 前端统一走 `getServantForms(servant)`：有 `forms` 用 `forms`，否则回退为单形态 `{k:"default", c:servant.cost, t:servant._cachedTraits}`。
 - 数据未更新时（旧 consolidated）优化器仍可运行，只是退化为当前行为；启动日志提示"forms 缺失，按单形态计算"。

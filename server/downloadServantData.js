@@ -435,6 +435,13 @@ const FORM_ATTRIBUTE_MAP = {
 };
 const ATTRIBUTE_TRAIT_NAMES = new Set(Object.values(FORM_ATTRIBUTE_MAP));
 
+// 战斗形象分组：灵基再临的 5 个状态里，真正换战斗形象的只有 3 次（0 / 1&2 / 3&4）
+const BATTLE_FORMS = [
+    {states: [0], name: '第一阶段'},
+    {states: [1, 2], name: '第二阶段'},
+    {states: [3, 4], name: '第三阶段'}
+];
+
 function toTraitNames(list) {
     const names = [];
     for (const item of list || []) {
@@ -491,13 +498,21 @@ function buildServantForms(basicServant, fullServant, nowSeconds = Math.floor(Da
 
     const forms = [];
 
-    // 再临 1-4：数据里 key 为 "0".."3"（"4" 与 "3" 重复，忽略）
-    for (const key of ['0', '1', '2', '3']) {
-        const extraTraits = toTraitNames(ascensionTraits[key]);
-        const traits = applyAttributeOverride([...new Set([...baseSet, ...extraTraits])], ascensionAttr[key]);
-        const cost = ascensionCost[key] !== undefined ? Number(ascensionCost[key]) : baseCost;
-        const form = { k: `asc${key}`, n: `灵基再临${Number(key) + 1}`, c: cost, t: traits };
-        const imageUrl = narrowAscension[String(Number(key) + 1)];
+    // 灵基再临可以升 4 次，但实际战斗形象只有 3 套：状态 0 / 1&2 / 3&4
+    // （数据里 key4 恒等于 key3，key1 与 key2 的特性也恒相同）。特性跟着战斗形象走，
+    // 所以这里按三套形象建形态，名字直接叫「第一阶段 / 第二阶段 / 第三阶段」。
+    for (const battleForm of BATTLE_FORMS) {
+        const states = battleForm.states;
+        // 该套形象下第一个有数据的再临状态作代表；整组都没有数据就取组内第一个状态
+        const representative = states
+            .map(String)
+            .find(key => ascensionTraits[key] !== undefined || ascensionAttr[key] !== undefined || ascensionCost[key] !== undefined)
+            || String(states[0]);
+        const extraTraits = toTraitNames(ascensionTraits[representative]);
+        const traits = applyAttributeOverride([...new Set([...baseSet, ...extraTraits])], ascensionAttr[representative]);
+        const cost = ascensionCost[representative] !== undefined ? Number(ascensionCost[representative]) : baseCost;
+        const form = {k: `asc${representative}`, n: battleForm.name, c: cost, t: traits};
+        const imageUrl = narrowAscension[String(Math.min(Number(representative) + 1, 4))];
         if (hasNarrowFigure(imageUrl)) form.img = buildFormImage(form.k);
         forms.push(form);
     }
@@ -528,12 +543,13 @@ function buildServantForms(basicServant, fullServant, nowSeconds = Math.floor(Da
     });
 }
 
-// 形态键 → nice 数据里的窄幅立绘 URL（asc0..3 对应 ascension 1..4，cos:<集合id> 对应 costume）
+// 形态键 → nice 数据里的窄幅立绘 URL（asc0..3 对应 ascension 1..4；asc4 也取第 4 张，
+// 因为状态 3 与 4 共用最后一套形象）
 function resolveFormImageUrl(fullServant, formKey) {
     const narrowFigure = fullServant && fullServant.extraAssets && fullServant.extraAssets.narrowFigure;
     if (!narrowFigure) return null;
     if (formKey.startsWith('asc')) {
-        const stage = Number(formKey.slice(3)) + 1;
+        const stage = Math.min(Number(formKey.slice(3)) + 1, 4);
         return (narrowFigure.ascension || {})[String(stage)] || null;
     }
     if (formKey.startsWith('cos:')) {
@@ -1078,4 +1094,4 @@ function startFullDataUpdater() {
     fullDataTimer = setInterval(() => updateFullDataOnce(), intervalMinutes * 60 * 1000);
 }
 
-module.exports = {downloadAllData, startFullDataUpdater, buildServantForms};
+module.exports = {downloadAllData, startFullDataUpdater, buildServantForms, generateConsolidatedData};
