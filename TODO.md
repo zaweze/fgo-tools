@@ -1,7 +1,6 @@
 # FGO 牵绊计算器 TODO List
 
 > 关联文档：[优化器 P0 设计](docs/optimizer-p0-design.md)（P0 + P2-9 已实施）
-> 最后整理：清理了已完成项、合并了重复项，并补入与 pikaball/fgo-calc 对比后剩余的可改进点。
 
 ## 🔥 待办
 
