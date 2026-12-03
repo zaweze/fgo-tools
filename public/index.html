@@ -606,7 +606,20 @@
             <button id="capture-start-btn" class="capture-btn primary">开始抓包</button>
             <button id="capture-stop-btn" class="capture-btn danger" style="display:none">停止抓包</button>
         </div>
-        <div class="capture-tip">需要 adb 已连接设备、设备已 root 并授权 su。开始抓包后请在设备上打开游戏并登录，等待 <code>/ac.php?_key=toplogin</code> 请求。</div>
+        <details class="capture-notes" open>
+            <summary>设备设置与注意事项</summary>
+            <ol>
+                <li>打开「开发者选项 → USB 调试」；连接电脑后在手机上允许本机 USB 调试授权（建议勾选「一律允许」）。</li>
+                <li>设备需要已 root（Magisk / KernelSU）并能授权 <code>su</code>，安装系统证书依赖 root。</li>
+                <li>抓包期间保持 USB 连接：代理通过 <code>adb reverse</code> 走 USB，拔线会直接断开。</li>
+                <li>关闭设备上的 VPN 和其他抓包/代理工具（Clash、v2ray、HttpCanary 等），避免抢占全局代理。</li>
+                <li>安装系统证书后建议重启一次设备；Android 14 及以上的信任区在 APEX 内，若重启后仍不生效，需要用 Magisk 证书模块。</li>
+                <li>开始抓包后需要完全退出并重新打开游戏（重新登录），才会再次请求 <code>/ac.php?_key=toplogin</code>。</li>
+                <li>抓包期间设备上所有 HTTPS 流量都会经过本机代理，抓到数据后请点「停止抓包」。</li>
+                <li>如果页面异常退出导致代理没清掉，可手动执行：<code>adb shell settings put global http_proxy :0</code></li>
+                <li>根证书私钥保存在项目 <code>data/capture/</code> 下，仅用于本机调试，不要提交或外传；不再使用时删除 <code>/system/etc/security/cacerts/&lt;hash&gt;.0</code> 即可移除信任。</li>
+            </ol>
+        </details>
         <pre id="capture-log" class="capture-log"></pre>
     </div>
 </div>
