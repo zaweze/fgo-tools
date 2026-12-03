@@ -1153,6 +1153,7 @@ function optimize(payload, onProgress) {
         const addCombo = (ces) => {
             const ceCost = ces.reduce((sum, ce) => sum + (ce.cost || 12), 0);
             if (ceCost > costLimit) return;
+            if (requiredOwnCECounts.size > 0 && !comboMeetsRequiredCEs(ces, requiredOwnCECounts)) return;
             // 与参考项目一致：还有空礼装位、且预算够再塞一张时，不枚举少带礼装的分支
             if (ces.length < ownCESlotLimit) {
                 const used = new Map();
@@ -1185,6 +1186,251 @@ function optimize(payload, onProgress) {
         };
         dfsCombos(0, 0);
 
+        // 必选从者 / 活动 provider 作为 mandatory 的 DP 路径（约束场景，结构更直接）
+        const requiredEntries = [...requiredBySvt.values()].map(list => list[0]);
+        const hasPartyProvider = partyStates.some(state => state.entries.length > 0);
+        const runDPConstrained = () => {
+            const constrainedResults = [];
+            let constrainedEvaluations = 0;
+            let constrainedDups = 0;
+            const constrainedMultipliers = (supportPos) => {
+                const teamBonus = supportPos < 3 ? 0.04 : 0;
+                const multipliers = [];
+                for (let i = 0; i < 6 && multipliers.length < 5; i++) {
+                    if (i !== supportPos) multipliers.push((i < 3 ? 1.2 : 1.0) + teamBonus);
+                }
+                return multipliers.sort((a, b) => b - a);
+            };
+
+            for (const {ces, ceCost} of comboMap.values()) {
+                const rateVector = new Float64Array(rates.length);
+                let universal = 0;
+                let direct = 0;
+                for (const ce of ces) {
+                    if (ce.type === 'trait' && ce.trait) {
+                        const idx = traitIndex.get(ce.trait);
+                        if (idx !== undefined) rateVector[idx] += rates[idx];
+                    } else if (ce.type === 'universal') {
+                        universal += getUniversalCEBonusValue(ce, false) * 100;
+                        direct += getCEDirectValue(ce);
+                    }
+                }
+
+                for (const supportCEs of supportCombos) {
+                    const rateVectorBuffer = new Float64Array(rateVector);
+                    let contextUniversal = universal;
+                    let contextDirect = direct;
+                    for (const ce of supportCEs) {
+                        if (ce.type === 'trait' && ce.trait) {
+                            const idx = traitIndex.get(ce.trait);
+                            if (idx !== undefined) rateVectorBuffer[idx] += rates[idx];
+                        } else if (ce.type === 'universal') {
+                            contextUniversal += getUniversalCEBonusValue(ce, true) * 100;
+                            contextDirect += getCEDirectValue(ce);
+                        }
+                    }
+
+                    for (const partyState of partyStates) {
+                        const partyPercent = partyState.percent || 0;
+                        const excludedIds = partyState.excluded || new Set();
+                        const mandatory = [];
+                        const mandatoryIds = new Set();
+                        const mandatoryGroups = new Set();
+                        let invalid = false;
+                        const addMandatory = (entry) => {
+                            if (!entry || invalid) return;
+                            if (mandatoryIds.has(entry.svtKey)) return;
+                            if (entry.exclusiveGroup && mandatoryGroups.has(entry.exclusiveGroup)) {
+                                invalid = true;
+                                return;
+                            }
+                            mandatory.push(entry);
+                            mandatoryIds.add(entry.svtKey);
+                            if (entry.exclusiveGroup) mandatoryGroups.add(entry.exclusiveGroup);
+                        };
+                        for (const entry of requiredEntries) addMandatory(entry);
+                        for (const entry of partyState.entries) addMandatory(entry);
+                        if (invalid) continue;
+
+                        const mandatoryCost = mandatory.reduce((sum, entry) => sum + entry.cost, 0);
+                        const mandatoryFull = mandatory.filter(entry => entry.is15 && !entry.upgradable).length;
+                        const mandatoryEarners = mandatory.filter(entry => entry.upgradable);
+
+                        const bucketsForPlan = [];
+                        for (const [cost, list] of groups) {
+                            const candidateMap = new Map();
+                            const providers = [];
+                            for (const entry of list) {
+                                if (mandatoryIds.has(entry.svtKey) || excludedIds.has(entry.svtKey)) continue;
+                                if (entry.exclusiveGroup && mandatoryGroups.has(entry.exclusiveGroup)) continue;
+                                if (entry.is15 && !entry.upgradable) {
+                                    providers.push(entry);
+                                    continue;
+                                }
+                                if (!entry.upgradable || entry.is15) continue;
+                                const extra = partyPercent + (eventSelfBonus.get(entry.svtKey) || 0);
+                                const base = entryBasePoints(entry, rateVectorBuffer, contextUniversal, extra);
+                                const key = entry.svtKey;
+                                if (!candidateMap.has(key) || base > candidateMap.get(key).base) {
+                                    candidateMap.set(key, {entry, base});
+                                }
+                            }
+                            const candidates = [...candidateMap.values()]
+                                .sort((a, b) => b.base - a.base)
+                                .slice(0, MAX_BUCKET_CANDIDATES);
+                            bucketsForPlan.push({cost, candidates, providers, items: []});
+                        }
+                        const providerIds = new Set();
+                        const uniqueProviders = [];
+                        for (const bucket of bucketsForPlan) {
+                            for (const entry of bucket.providers) {
+                                if (providerIds.has(entry.svtKey)) continue;
+                                providerIds.add(entry.svtKey);
+                                uniqueProviders.push(entry);
+                            }
+                        }
+                        uniqueProviders.sort((a, b) => a.cost - b.cost);
+
+                        const bestByPos = new Map();
+                        const baseBudget = costLimit - ceCost - mandatoryCost;
+                        for (let q = 0; q <= uniqueProviders.length && mandatory.length + q <= 5; q++) {
+                            const providers = uniqueProviders.slice(0, q);
+                            const providerCost = providers.reduce((sum, entry) => sum + entry.cost, 0);
+                            const earnerBudget = baseBudget - providerCost;
+                            const earnerSlots = 5 - mandatory.length - q;
+                            if (earnerBudget < 0 || earnerSlots < 0) break;
+                            const usedProviderIds = new Set(providers.map(entry => entry.svtKey));
+                            const totalProviders = mandatoryFull + q;
+                            const radiation = Math.floor(CONTEXT.baseBond * 25 * totalProviders / 100);
+
+                            const dp = Array.from({length: earnerSlots + 1}, () => new Float64Array(earnerBudget + 1).fill(-Infinity));
+                            dp[0][0] = 0;
+                            const choices = [];
+                            for (const bucket of bucketsForPlan) {
+                                const items = bucket.candidates.filter(item => !usedProviderIds.has(item.entry.svtKey));
+                                const next = Array.from({length: earnerSlots + 1}, () => new Float64Array(earnerBudget + 1).fill(-Infinity));
+                                const choice = Array.from({length: earnerSlots + 1}, () => new Int8Array(earnerBudget + 1).fill(-1));
+                                const prefix = [0];
+                                for (const item of items) prefix.push(prefix[prefix.length - 1] + item.base + radiation);
+                                for (let usedSlots = 0; usedSlots <= earnerSlots; usedSlots++) {
+                                    for (let cost = 0; cost <= earnerBudget; cost++) {
+                                        const value = dp[usedSlots][cost];
+                                        if (value === -Infinity) continue;
+                                        const maxTake = Math.min(items.length, earnerSlots - usedSlots);
+                                        for (let take = 0; take <= maxTake; take++) {
+                                            const newCost = cost + take * bucket.cost;
+                                            if (newCost > earnerBudget) break;
+                                            const newValue = value + prefix[take];
+                                            if (newValue > next[usedSlots + take][newCost]) {
+                                                next[usedSlots + take][newCost] = newValue;
+                                                choice[usedSlots + take][newCost] = take;
+                                            }
+                                        }
+                                    }
+                                }
+                                dp.splice(0, dp.length, ...next);
+                                choices.push({bucket, items, choice});
+                            }
+
+                            let bestCost = -1;
+                            let bestValue = -Infinity;
+                            for (let cost = 0; cost <= earnerBudget; cost++) {
+                                if (dp[earnerSlots][cost] > bestValue) {
+                                    bestValue = dp[earnerSlots][cost];
+                                    bestCost = cost;
+                                }
+                            }
+                            if (bestValue === -Infinity) continue;
+
+                            let remainingSlots = earnerSlots;
+                            let remainingCost = bestCost;
+                            const chosen = [];
+                            const seenIds = new Set();
+                            let duplicate = false;
+                            for (let b = choices.length - 1; b >= 0; b--) {
+                                const {bucket, items, choice} = choices[b];
+                                const take = choice[remainingSlots][remainingCost];
+                                if (take < 0) continue;
+                                for (let i = 0; i < take; i++) {
+                                    const item = items[i];
+                                    const id = item.entry.svtKey;
+                                    if (usedProviderIds.has(id) || seenIds.has(id)) {
+                                        duplicate = true;
+                                        break;
+                                    }
+                                    seenIds.add(id);
+                                    const base = item.base;
+                                    const points = base + radiation;
+                                    const forms = formsBySvt.get(id) || [item.entry];
+                                    const formMatters = forms.some(other => other.form.k !== item.entry.form.k
+                                        && (other.cost !== item.entry.cost
+                                            || entryBasePoints(other, rateVectorBuffer, contextUniversal,
+                                                partyPercent + (eventSelfBonus.get(id) || 0)) !== base));
+                                    chosen.push({entry: item.entry, points, formMatters});
+                                }
+                                if (duplicate) break;
+                                remainingSlots -= take;
+                                remainingCost -= take * bucket.cost;
+                            }
+                            if (duplicate || remainingSlots !== 0 || remainingCost !== 0) continue;
+
+                            const mandatoryPoints = mandatoryEarners.map(entry => {
+                                const extra = partyPercent + (eventSelfBonus.get(entry.svtKey) || 0);
+                                return entryBasePoints(entry, rateVectorBuffer, contextUniversal, extra) + radiation;
+                            });
+                            const allPoints = [...mandatoryPoints, ...chosen.map(item => item.points)].sort((a, b) => b - a);
+                            for (const supportPos of [2, 3]) {
+                                const multipliers = constrainedMultipliers(supportPos);
+                                let total = 0;
+                                for (let i = 0; i < allPoints.length; i++) {
+                                    total += allPoints[i] * multipliers[i] + contextDirect;
+                                }
+                                const prev = bestByPos.get(supportPos);
+                                if (!prev || total > prev.total) {
+                                    bestByPos.set(supportPos, {
+                                        total,
+                                        P: totalProviders,
+                                        chosen,
+                                        providers: [...providers],
+                                        mandatory: [...mandatory]
+                                    });
+                                }
+                            }
+                        }
+
+                        for (const [supportPos, best] of bestByPos) {
+                            const result = {
+                                total: best.total,
+                                best: {
+                                    total: best.total,
+                                    P: best.P,
+                                    chosen: best.chosen,
+                                    providerEntries: best.providers
+                                },
+                                buckets: bucketsForPlan,
+                                reserved: best.mandatory
+                            };
+                            const team = buildTeamPlan(result, ces, supportCEs, supportPos, null, 'normal');
+                            const inserted = insertTopResult(constrainedResults, {
+                                totalScore: best.total,
+                                team,
+                                supportCEs,
+                                supportPos
+                            });
+                            if (inserted === 'dup') constrainedDups++;
+                        }
+                        constrainedEvaluations++;
+                    }
+                }
+            }
+            return {
+                topResults: constrainedResults,
+                evaluationCount: constrainedEvaluations,
+                dupSkipped: constrainedDups,
+                cePruned: 0
+            };
+        };
+
         const topResults = [];
         let evaluationCount = 0;
         let dupSkipped = 0;
@@ -1204,6 +1450,10 @@ function optimize(payload, onProgress) {
             }
             return multipliers.sort((a, b) => b - a);
         };
+
+        if (requiredEntries.length > 0 || hasPartyProvider) {
+            return runDPConstrained();
+        }
 
         let comboOrdinal = 0;
         const dpShard = payload.shard || null;
@@ -1419,13 +1669,12 @@ function optimize(payload, onProgress) {
         return {topResults, evaluationCount, dupSkipped, cePruned: 0};
     };
 
-    if (payload.algorithm === 'dp'
-        && mode === 'normal'
-        && requiredSvtIds.size === 0
-        && requiredOwnCECounts.size === 0
-        && requiredSupportCECounts.size === 0
-        && partyStates.length === 1
-        && partyStates[0].entries.length === 0) {
+    const requiredHasMultipleForms = [...requiredBySvt.values()].some(list => list.length > 1);
+    // DP 固定按 5 个槽位建表；池里凑不满 5 个可用从者时回退枚举，避免漏掉少人队
+    const dpEligibleCount = new Set(entries
+        .filter(entry => entry.upgradable || (entry.is15 && !entry.upgradable))
+        .map(entry => entry.svtKey)).size;
+    if (payload.algorithm === 'dp' && mode === 'normal' && !requiredHasMultipleForms && dpEligibleCount >= 5) {
         return runDPOptimize();
     }
 

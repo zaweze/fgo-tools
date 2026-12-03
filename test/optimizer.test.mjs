@@ -463,3 +463,50 @@ test('DP path matches enumeration top score', () => {
     assert.ok(dp.topResults.length > 0);
     assert.equal(dp.topResults[0].totalScore, enumerated.topResults[0].totalScore);
 });
+
+test('DP path matches enumeration with required servant and party provider', () => {
+    const servants = Array.from({length: 6}, (_, i) => makeServant({id: i + 1, name: 'dp-req' + (i + 1), cost: 8}));
+    const constraints = {requiredServantIds: ['6'], excludedServantIds: ['1']};
+    const enumerated = runOptimize({servants, costLimit: 60, constraints});
+    const dp = runOptimize({servants, costLimit: 60, constraints, algorithm: 'dp'});
+    assert.ok(dp.topResults.length > 0);
+    assert.equal(dp.topResults[0].totalScore, enumerated.topResults[0].totalScore);
+    const ids = dp.topResults[0].team.filter(m => m && !m.isSupport).map(m => String(m.servant.id));
+    assert.ok(ids.includes('6'));
+    assert.ok(!ids.includes('1'));
+
+    const partyServants = [
+        makeServant({id: 11, name: 'p1', cost: 8}),
+        makeServant({id: 12, name: 'p2', cost: 8}),
+        makeServant({id: 13, name: 'p3', cost: 8}),
+        makeServant({id: 14, name: 'p4', cost: 8}),
+        makeServant({id: 15, name: 'p5', cost: 8}),
+        makeServant({id: 16, name: 'party', cost: 0})
+    ];
+    const partyEnumerated = runOptimize({servants: partyServants, partyProviders: [{svtId: 16, percent: 5}]});
+    const partyDp = runOptimize({servants: partyServants, partyProviders: [{svtId: 16, percent: 5}], algorithm: 'dp'});
+    assert.ok(partyDp.topResults.length > 0);
+    assert.equal(partyDp.topResults[0].totalScore, partyEnumerated.topResults[0].totalScore);
+    assert.ok(partyDp.topResults[0].team.some(m => m && String(m.servant.id) === '16' && !m.isSupport));
+});
+
+test('DP path honors required/excluded own CE', () => {
+    const servants = Array.from({length: 5}, (_, i) => makeServant({id: i + 1, name: 'dp-ce' + (i + 1), cost: 8}));
+    const lunch = {type: 'universal', universalType: 'chaldea_lunchtime', name: 'lunch', bonusRate: 0.1, cost: 12};
+    const bond5 = {type: 'universal', universalType: 'bond_5_ce', name: 'bond5', bonusRate: 0.05, cost: 12};
+    const trait = {type: 'trait', trait: 'chaoticAndSevenKnights', name: 'trait', cost: 12};
+    const constraints = {
+        ownCE: {
+            required: [{type: 'universal', universalType: 'chaldea_lunchtime'}],
+            excluded: [{type: 'trait', trait: 'chaoticAndSevenKnights'}]
+        }
+    };
+    const opts = {servants, costLimit: 70, cePool: [lunch, bond5, trait], constraints};
+    const enumerated = runOptimize(opts);
+    const dp = runOptimize({...opts, algorithm: 'dp'});
+    assert.ok(dp.topResults.length > 0);
+    assert.equal(dp.topResults[0].totalScore, enumerated.topResults[0].totalScore);
+    const ces = dp.topResults[0].team.filter(m => m && !m.isSupport && m.ce).map(m => m.ce);
+    assert.ok(ces.some(ce => ce.universalType === 'chaldea_lunchtime'));
+    assert.ok(!ces.some(ce => ce.trait === 'chaoticAndSevenKnights'));
+});
