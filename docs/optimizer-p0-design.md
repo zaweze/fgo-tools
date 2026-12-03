@@ -21,7 +21,7 @@
 
 1. 优化器按"形态"计算特性，不再把再临/灵衣特性取并集（消除系统性高估）。
 2. 支持固定值羁绊（如英灵肖像 +50），评分口径页面与 Worker 完全一致。
-3. 活动加成支持自身型、全队型、独立乘区三类。
+3. 活动加成支持自身型、全队型、`calcType=multiplication` 三类，全部按加算百分点进同一乘区（见 §4.3）。
 4. 单次默认配置求解耗时显著下降（目标 ≤ 1.5s，见 §9）。
 5. 优化器有可回归的测试（暴力对照 + 不变量检查 + 性能预算）。
 
@@ -131,7 +131,7 @@ dedupe by (cost, sorted traits)，保留先出现的（再临优先于灵衣）
 对队伍中每个"能吃羁绊"的己方从者：
 
 ```text
-percent_s = Σ 礼装百分比 + 活动自身型 + 活动全队型 + 活动乘区换算   # 单位：百分点
+percent_s = Σ 礼装百分比 + 活动自身型 + 活动全队型 + 活动乘区换算   # 单位：百分点；活动与礼装同一乘区，全部加算
 direct_s  = Σ 礼装固定值                                         # 单位：羁绊点
 base      = baseBond                                            # 关卡基础羁绊，整数
 P15       = 队内已满 15 绊人数（仅提供加成，自身不计收益）
@@ -156,7 +156,7 @@ total    = Σ points_s × rowMult(该从者所在位置)
 |---|---|---|
 | 自身（self） | `nice_events_full.json` 的 `campaigns[target=questFriendship/friendship]` 且 `targetIds` 命中 | 直接加进该从者的 `percent_s` |
 | 全队（party） | 从者 `extraPassive` 中 `funcType=servantFriendshipUp` 且 `funcTargetType=ptFull` | 该从者入队时，给**全体收益者**加 `RateCount/10` 百分点 |
-| 乘区（multiplier） | campaign `calcType=multiplication`（CN 实测 value=1300） | 换算成百分点：`(value/1000 - 1) × 100`（1300 → +30） |
+| 乘区（multiplier） | campaign `calcType=multiplication`（CN 实测 value=1300） | 换算成百分点后**加进** `percent_s`，与特性礼装同一乘区：`(value/1000 - 1) × 100`（1300 → +30）。已实测确认是加算：两个 ×1.2 叠加是 +40，不是 ×1.44 |
 
 实测：CN 数据 35 个活动带 party provider，每个活动恰好 1 人。因此 provider 子集枚举规模 = `2^(选中活动数)`，通常 ≤ 4。
 

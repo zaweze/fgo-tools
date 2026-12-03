@@ -676,7 +676,7 @@ export function calculateTeamBondGain(team, userOptions = null) {
         const isSvt15 = servant.friendshipRank === 15;
         const svtBond15Bonus = (isUpgradable && !isSvt15) ? bond15Count * 0.25 : 0;
 
-        // 活动加成统一换算成百分点（1300 → +30）
+        // 活动加成统一换算成百分点（1300 → +30），与特性礼装同一乘区（已实测确认是加算）
         let eventBonusPercent = 0;
         currentEvents.forEach(evt => {
             if (!activeIds.has(String(evt.id)) || !Array.isArray(evt.campaigns)) return;

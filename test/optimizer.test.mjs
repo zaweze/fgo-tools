@@ -20,7 +20,7 @@ function makeServant({id, name, cost = 12, rank = 0, traits = [], className = 's
     };
 }
 
-function runOptimize({servants, cePool = [], supportCEPool = [], costLimit = 56, baseBond = 1000, partyProviders = []}) {
+function runOptimize({servants, cePool = [], supportCEPool = [], costLimit = 56, baseBond = 1000, partyProviders = [], currentEvents = [], activeEventIds = []}) {
     return optimize({
         costLimit,
         cePool,
@@ -28,10 +28,10 @@ function runOptimize({servants, cePool = [], supportCEPool = [], costLimit = 56,
         servantPool: servants,
         mode: 'normal',
         grandServants: [],
-        currentEvents: [],
+        currentEvents,
         baseBond,
         partyProviders,
-        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+        userOptions: {activeEventIds, servantOwned: true, servantUpgradable: true}
     });
 }
 
@@ -192,4 +192,26 @@ test('形态不影响结果时 formMatters 为 false', () => {
     const result = runOptimize({servants: [servant]});
     const member = result.topResults[0].team.find(m => m && !m.isSupport);
     assert.equal(member.formMatters, false);
+});
+
+test('乘区活动按加算百分点叠加，与特性礼装同一乘区', () => {
+    const servant = makeServant({id: 1, name: '活动从者'});
+    const targetIds = [1];
+    // 两个 ×1.2 的乘区 campaign：加算应为 +40
+    const twoCampaigns = [
+        {id: 1, campaigns: [{target: 'questFriendship', calcType: 'multiplication', value: 1200, targetIds}]},
+        {id: 2, campaigns: [{target: 'questFriendship', calcType: 'multiplication', value: 1200, targetIds}]}
+    ];
+    // 单个 +40 的 campaign 是等价写法
+    const oneCombined = [
+        {id: 3, campaigns: [{target: 'questFriendship', calcType: 'multiplication', value: 1400, targetIds}]}
+    ];
+
+    const added = runOptimize({servants: [servant], currentEvents: twoCampaigns, activeEventIds: ['1', '2']});
+    const combined = runOptimize({servants: [servant], currentEvents: oneCombined, activeEventIds: ['3']});
+    assert.equal(added.topResults[0].totalScore, combined.topResults[0].totalScore);
+
+    // 若误按乘算，1.2 × 1.2 = 1.44，会比 +40% 高出 4 个百分点
+    const multiplicativePoints = computeServantPoints({baseBond: 1000, percent: 44});
+    assert.notEqual(added.topResults[0].totalScore, multiplicativePoints * 1.24);
 });

@@ -205,6 +205,8 @@ function universalPercentOf(ownCEs, supportCEs) {
 
 /**
  * 当前从者吃到的活动自身加成（百分点），预计算一次
+ * calcType=multiplication 的 1200/1300 只是数据写法，游戏里按加算百分点生效、
+ * 与特性礼装同一乘区（已实测确认：两个 ×1.2 叠加是 +40，不是 ×1.44）
  */
 function buildEventSelfBonus(events, activeIds) {
     const bonusById = new Map();
