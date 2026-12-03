@@ -278,78 +278,64 @@
                         <button class="class-selector-btn" data-class="extra2">ExtraⅡ</button>
                     </div>
                 </div>
-                <div class="config-section">
-                    <div class="config-label">通用礼装选择</div>
-                    <div class="config-options">
-                        <!-- 己方礼装 - 第一行 -->
-                        <div class="option-row">
-                            <span class="option-title">己方：</span>
-                            <label class="checkbox-label" for="own-lunch">
-                                <input type="checkbox" id="own-lunch" checked>
-                                <span>迦勒底午餐时光 (10%)</span>
-                            </label>
-                            <label class="checkbox-label">
-                                <input type="checkbox" id="own-bond5" checked>
-                                <span>牵绊 5% 通用加成礼装 (5%) (最多</span>
-                                <input type="number" id="own-bond5-max" min="1" max="4" value="4" style="width: 28px;">
-                                <span>张)</span>
-                            </label>
-                            <label class="checkbox-label">
-                                <input type="checkbox" id="own-portrait" checked>
-                                <span>英灵肖像 (+50 羁绊)</span>
-                            </label>
+                <div class="config-section" id="global-constraint-section">
+                    <div class="config-label">全局约束</div>
+                    <div class="config-options constraint-options">
+                        <div class="global-group">
+                            <div class="global-group-title">通用礼装</div>
+                            <div class="option-row">
+                                <span class="option-title">己方：</span>
+                                <label class="checkbox-label" for="own-lunch">
+                                    <input type="checkbox" id="own-lunch" checked>
+                                    <span>迦勒底午餐时光 (10%)</span>
+                                </label>
+                                <label class="checkbox-label">
+                                    <input type="checkbox" id="own-bond5" checked>
+                                    <span>牵绊 5% 通用加成礼装 (5%) (最多</span>
+                                    <input type="number" id="own-bond5-max" min="1" max="4" value="4" style="width: 28px;">
+                                    <span>张)</span>
+                                </label>
+                                <label class="checkbox-label">
+                                    <input type="checkbox" id="own-portrait" checked>
+                                    <span>英灵肖像 (+50 羁绊)</span>
+                                </label>
+                            </div>
+                            <div class="option-row">
+                                <span class="option-title">助战：</span>
+                                <label class="checkbox-label" for="support-tea">
+                                    <input type="checkbox" id="support-tea" checked>
+                                    <span>迦勒底午茶时光 (15%)</span>
+                                </label>
+                                <label class="checkbox-label" for="support-lunch">
+                                    <input type="checkbox" id="support-lunch" checked>
+                                    <span>迦勒底午餐时光 (10%)</span>
+                                </label>
+                                <label class="checkbox-label" for="support-portrait">
+                                    <input type="checkbox" id="support-portrait" checked>
+                                    <span>英灵肖像 (+50 羁绊)</span>
+                                </label>
+                            </div>
                         </div>
-                        <!-- 助战礼装 - 第二行 -->
-                        <div class="option-row">
-                            <span class="option-title">助战：</span>
-                            <label class="checkbox-label" for="support-tea">
-                                <input type="checkbox" id="support-tea" checked>
-                                <span>迦勒底午茶时光 (15%)</span>
-                            </label>
-                            <label class="checkbox-label" for="support-lunch">
-                                <input type="checkbox" id="support-lunch" checked>
-                                <span>迦勒底午餐时光 (10%)</span>
-                            </label>
-                            <label class="checkbox-label" for="support-portrait">
-                                <input type="checkbox" id="support-portrait" checked>
-                                <span>英灵肖像 (+50 羁绊)</span>
-                            </label>
+
+                        <div class="global-group">
+                            <div class="global-group-title">特性礼装（对己方和助战同时生效）</div>
+                            <div class="config-options" id="trait-ce-options">
+                                <!-- 特性礼装选项将通过 JS 动态生成 -->
+                            </div>
                         </div>
-                    </div>
-                </div>
 
-                <div class="config-section">
-                    <div class="config-label">特性礼装选择（对己方和助战同时生效）</div>
-                    <div class="config-options" id="trait-ce-options">
-                        <!-- 特性礼装选项将通过 JS 动态生成 -->
-                    </div>
-                </div>
-
-                <div class="config-section">
-                    <div class="config-label">关卡基础羁绊</div>
-                    <div class="config-options">
-                        <div class="option-row">
-                            <label class="checkbox-label">
-                                <span>基础羁绊点数</span>
-                                <input type="number" id="base-bond" min="1" step="10" value="1000" style="width: 80px;">
-                            </label>
-                            <span style="font-size: 12px; color: #868e96;">仅影响固定值羁绊礼装与取整</span>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="config-section">
-                    <div class="config-label">从者筛选条件</div>
-                    <div class="config-options">
-                        <div class="option-row">
-                            <label class="checkbox-label">
-                                <input type="checkbox" id="servant-owned" checked>
-                                <span>只选择已拥有从者</span>
-                            </label>
-                            <label class="checkbox-label">
-                                <input type="checkbox" id="servant-upgradable" checked>
-                                <span>只选择牵绊可升级从者</span>
-                            </label>
+                        <div class="global-group">
+                            <div class="global-group-title">从者筛选</div>
+                            <div class="option-row">
+                                <label class="checkbox-label">
+                                    <input type="checkbox" id="servant-owned" checked>
+                                    <span>只选择已拥有从者</span>
+                                </label>
+                                <label class="checkbox-label">
+                                    <input type="checkbox" id="servant-upgradable" checked>
+                                    <span>只选择牵绊可升级从者</span>
+                                </label>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -430,6 +416,19 @@
                          </div>
                      </div>
                  </div>
+
+                <div class="config-section">
+                    <div class="config-label">关卡基础羁绊</div>
+                    <div class="config-options">
+                        <div class="option-row">
+                            <label class="checkbox-label">
+                                <span>基础羁绊点数</span>
+                                <input type="number" id="base-bond" min="1" step="10" value="1000" style="width: 80px;">
+                            </label>
+                            <span style="font-size: 12px; color: #868e96;">仅影响固定值羁绊礼装与取整</span>
+                        </div>
+                    </div>
+                </div>
 
                 <!-- 操作按钮栏 -->
                 <div class="action-bar">

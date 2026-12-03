@@ -1162,6 +1162,22 @@ h1 {
 }
 
 /* ==================== 搜索约束 ==================== */
+.global-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 6px 8px;
+    border: 1px solid #e9ecef;
+    border-radius: 4px;
+    background: #fbfbfc;
+}
+
+.global-group-title {
+    color: #495057;
+    font-size: 12px;
+    font-weight: bold;
+}
+
 .constraint-options {
     gap: 6px;
 }
