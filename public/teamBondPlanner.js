@@ -1364,6 +1364,7 @@ function initModeToggle() {
             }
 
             console.log(`[Team Planner] 模式切换成功，当前模式为: ${currentTeamMode}`);
+            syncClassConstraintWithMode();
         });
     });
 }
@@ -1394,6 +1395,7 @@ function initGrandClassSelector() {
             btn.classList.add('active');
 
             console.log(`[Grand Planner] 戴冠战出战职阶设定更改为: ${currentGrandClass}`);
+            syncClassConstraintWithMode();
         });
     });
 }
@@ -1447,16 +1449,56 @@ function getAllowedClassKeys(classConstraints) {
     return allowed;
 }
 
+function setClassConstraintButtonState(button, state) {
+    button.dataset.state = state;
+    button.classList.toggle('is-required', state === 'required');
+    button.classList.toggle('is-excluded', state === 'excluded');
+    const icon = button.querySelector('.class-state-icon');
+    if (icon) icon.innerHTML = state === 'required' ? CONSTRAINT_ICON_REQUIRED : (state === 'excluded' ? CONSTRAINT_ICON_EXCLUDED : '');
+    button.title = state === 'required' ? '必选：只允许该职阶' : (state === 'excluded' ? '排除该职阶' : '不限制');
+}
+
 function cycleClassConstraintButton(button) {
+    if (button.disabled) return;
     const order = ['', 'required', 'excluded'];
     const current = button.dataset.state || '';
-    const next = order[(order.indexOf(current) + 1) % order.length];
-    button.dataset.state = next;
-    button.classList.toggle('is-required', next === 'required');
-    button.classList.toggle('is-excluded', next === 'excluded');
-    const icon = button.querySelector('.class-state-icon');
-    if (icon) icon.innerHTML = next === 'required' ? CONSTRAINT_ICON_REQUIRED : (next === 'excluded' ? CONSTRAINT_ICON_EXCLUDED : '');
-    button.title = next === 'required' ? '必选：只允许该职阶' : (next === 'excluded' ? '排除该职阶' : '不限制');
+    setClassConstraintButtonState(button, order[(order.indexOf(current) + 1) % order.length]);
+}
+
+// 戴冠战只能选所选职阶：进入时自动把该职阶设为必选、其余锁成排除；退出时还原手选状态
+const classConstraintBackup = new Map();
+
+function getGrandConstraintClassKey() {
+    return CONSTRAINT_SEVEN_CLASSES.has(currentGrandClass) ? currentGrandClass : 'extra';
+}
+
+function syncClassConstraintWithMode() {
+    const buttons = [...document.querySelectorAll('#constraint-class-row .constraint-class-btn')];
+    if (buttons.length === 0) return;
+    const hint = document.querySelector('#constraint-section .constraint-hint');
+
+    if (currentTeamMode === 'grand') {
+        if (classConstraintBackup.size === 0) {
+            buttons.forEach(button => classConstraintBackup.set(button.dataset.classKey, button.dataset.state || ''));
+        }
+        const forcedKey = getGrandConstraintClassKey();
+        const forcedLabel = CONSTRAINT_CLASS_FILTERS.find(filter => filter.key === forcedKey)?.label || forcedKey;
+        buttons.forEach(button => {
+            const forced = button.dataset.classKey === forcedKey;
+            setClassConstraintButtonState(button, forced ? 'required' : 'excluded');
+            button.disabled = true;
+            button.classList.add('is-locked');
+        });
+        if (hint) hint.textContent = `戴冠战：强制必选 ${forcedLabel}，其余职阶不可选`;
+    } else {
+        buttons.forEach(button => {
+            button.disabled = false;
+            button.classList.remove('is-locked');
+            setClassConstraintButtonState(button, classConstraintBackup.get(button.dataset.classKey) || '');
+        });
+        classConstraintBackup.clear();
+        if (hint) hint.textContent = '单击循环：必选（只允许该职阶）→ 排除 → 不限制';
+    }
 }
 
 // chip / 头像角标用图案区分必选与排除：锁 = 必选，禁用 = 排除
@@ -2039,6 +2081,7 @@ function initConstraintUI() {
     }
 
     renderConstraintCEs();
+    syncClassConstraintWithMode();
 }
 
 function collectSearchConstraints() {

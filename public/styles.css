@@ -1241,6 +1241,15 @@ h1 {
     color: #842029;
 }
 
+.constraint-class-btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.85;
+}
+
+.constraint-class-btn.is-locked {
+    border-style: dashed;
+}
+
 .class-state-icon {
     display: inline-flex;
     align-items: center;
