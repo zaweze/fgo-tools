@@ -334,6 +334,7 @@ function buildEntries(servantPool, userOptions, constraints = {}) {
             if (overrideForm && form.k !== overrideForm) continue;
             entries.push({
                 svt,
+                svtKey: svtId,
                 form,
                 cost: Number(form.c) || 0,
                 upgradable,
@@ -1193,6 +1194,7 @@ function optimize(payload, onProgress) {
         const dpBuf = new Int32Array(dpStateCount);
         const nextBuf = new Int32Array(dpStateCount);
         const choiceBufs = Array.from({length: groups.size}, () => new Int8Array(dpStateCount));
+        const prefixBuf = new Int32Array(MAX_BUCKET_CANDIDATES + 1);
 
         const multipliersFor = (supportPos) => {
             const teamBonus = supportPos < 3 ? 0.04 : 0;
@@ -1247,7 +1249,7 @@ function optimize(payload, onProgress) {
                         }
                         if (!entry.upgradable || entry.is15) continue;
                         const base = entryBasePoints(entry, rateVectorBuffer, contextUniversal, 0);
-                        const key = String(entry.svt.id);
+                        const key = entry.svtKey;
                         if (!candidateMap.has(key) || base > candidateMap.get(key).base) {
                             candidateMap.set(key, {entry, base});
                         }
@@ -1255,13 +1257,13 @@ function optimize(payload, onProgress) {
                     const candidates = [...candidateMap.values()]
                         .sort((a, b) => b.base - a.base)
                         .slice(0, MAX_BUCKET_CANDIDATES);
-                    bucketsForPlan.push({cost, candidates, providers});
+                    bucketsForPlan.push({cost, candidates, providers, items: []});
                 }
                 const allProviders = bucketsForPlan.flatMap(bucket => bucket.providers);
                 const providerIds = new Set();
                 const uniqueProviders = [];
                 for (const entry of allProviders) {
-                    const key = String(entry.svt.id);
+                    const key = entry.svtKey;
                     if (providerIds.has(key)) continue;
                     providerIds.add(key);
                     uniqueProviders.push(entry);
@@ -1279,7 +1281,7 @@ function optimize(payload, onProgress) {
                     const earnerBudget = remainingBudget - providerCost;
                     const earnerSlots = 5 - P;
                     if (earnerBudget < 0 || earnerSlots < 0) continue;
-                    const usedProviderIds = new Set(providers.map(entry => String(entry.svt.id)));
+                    const usedProviderIds = new Set(providers.map(entry => entry.svtKey));
                     const radiation = Math.floor(CONTEXT.baseBond * 25 * P / 100);
 
                     for (let s = 0; s <= earnerSlots; s++) {
@@ -1288,14 +1290,18 @@ function optimize(payload, onProgress) {
                     dpBuf[0] = 0;
                     let current = dpBuf;
                     let next = nextBuf;
-                    const bucketItems = [];
                     for (let b = 0; b < bucketsForPlan.length; b++) {
                         const bucket = bucketsForPlan[b];
-                        const items = bucket.candidates.filter(item => !usedProviderIds.has(String(item.entry.svt.id)));
-                        const points = items.map(item => item.base + radiation);
-                        const prefix = [0];
-                        for (const point of points) prefix.push(prefix[prefix.length - 1] + point);
-                        bucketItems.push(items);
+                        const items = bucket.items;
+                        items.length = 0;
+                        for (const candidate of bucket.candidates) {
+                            if (!usedProviderIds.has(candidate.entry.svtKey)) items.push(candidate);
+                        }
+                        prefixBuf[0] = 0;
+                        for (let i = 0; i < items.length; i++) {
+                            prefixBuf[i + 1] = prefixBuf[i] + items[i].base + radiation;
+                        }
+                        const prefix = prefixBuf;
                         for (let s = 0; s <= earnerSlots; s++) {
                             next.fill(-1, s * stride, s * stride + earnerBudget + 1);
                         }
@@ -1339,13 +1345,13 @@ function optimize(payload, onProgress) {
                     const chosen = [];
                     const seenIds = new Set();
                     let duplicate = false;
-                    for (let b = bucketItems.length - 1; b >= 0; b--) {
-                        const items = bucketItems[b];
+                    for (let b = bucketsForPlan.length - 1; b >= 0; b--) {
+                        const items = bucketsForPlan[b].items;
                         const take = choiceBufs[b][remainingSlots * stride + remainingCost];
                         if (take < 0) continue;
                         for (let i = 0; i < take; i++) {
                             const item = items[i];
-                            const id = String(item.entry.svt.id);
+                            const id = item.entry.svtKey;
                             if (usedProviderIds.has(id) || seenIds.has(id)) {
                                 duplicate = true;
                                 break;
