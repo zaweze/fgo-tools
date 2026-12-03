@@ -20,7 +20,7 @@ function makeServant({id, name, cost = 12, rank = 0, traits = [], className = 's
     };
 }
 
-function runOptimize({servants, cePool = [], supportCEPool = [], costLimit = 56, baseBond = 1000, partyProviders = [], currentEvents = [], activeEventIds = [], constraints = null}) {
+function runOptimize({servants, cePool = [], supportCEPool = [], costLimit = 56, baseBond = 1000, partyProviders = [], currentEvents = [], activeEventIds = [], constraints = null, algorithm = null}) {
     return optimize({
         costLimit,
         cePool,
@@ -32,6 +32,7 @@ function runOptimize({servants, cePool = [], supportCEPool = [], costLimit = 56,
         baseBond,
         partyProviders,
         constraints: constraints || {},
+        algorithm,
         userOptions: {activeEventIds, servantOwned: true, servantUpgradable: true}
     });
 }
@@ -445,4 +446,20 @@ test('CE dominance chain: superset coverage prunes dominated combos', () => {
 
     const required = buildCEDominance([star, lunch], entries, traitIndex, new Set(['universal:chaldea_lunchtime']), false);
     assert.ok(!comboIsDominated([lunch], required), 'required CE must not be pruned');
+});
+
+test('DP path matches enumeration top score', () => {
+    const servants = Array.from({length: 6}, (_, i) => makeServant({
+        id: 900 + i,
+        name: `dp-s${i}`,
+        cost: 12,
+        rank: 0
+    }));
+    const lunch = {type: 'universal', universalType: 'chaldea_lunchtime', name: 'lunch', bonusRate: 0.1, cost: 12};
+    const opts = {servants, cePool: [lunch], costLimit: 100};
+    const enumerated = runOptimize(opts);
+    const dp = runOptimize({...opts, algorithm: 'dp'});
+    assert.ok(enumerated.topResults.length > 0);
+    assert.ok(dp.topResults.length > 0);
+    assert.equal(dp.topResults[0].totalScore, enumerated.topResults[0].totalScore);
 });

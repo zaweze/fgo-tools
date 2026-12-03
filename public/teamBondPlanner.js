@@ -1246,7 +1246,8 @@ function calculateOptimalBond() {
         currentEvents: window.currentEvents || [],
         partyProviders,
         constraints,
-        userOptions
+        userOptions,
+        ...(new URLSearchParams(window.location.search).get('algorithm') === 'dp' ? {algorithm: 'dp'} : {})
     };
 
     try {
