@@ -1507,6 +1507,24 @@ h1 {
     color: #007bff;
 }
 
+/* 固定值礼装（英灵肖像）折算出的点数：不参与百分比乘区，单独一行说明 */
+.bonus-fixed {
+    display: block;
+    font-size: 11px;
+    font-weight: bold;
+    color: #28a745;
+    margin-top: 2px;
+    white-space: normal;
+}
+
+/* 统计栏里附在倍率后面的固定值点数（同一个 value 里的小号补充） */
+.stat-fixed {
+    font-size: 12px;
+    font-weight: bold;
+    color: #28a745;
+    white-space: nowrap;
+}
+
 .slot-cost {
     position: absolute;
     right: 6px;
