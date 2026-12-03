@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { matchesBondCETrait, getTraitCEBonusRate } from '../public/modules/bondBonusRules.js';
-import { BOND_CE_TRAIT_MAP } from '../public/modules/constants.js';
+import { matchesBondCETrait, getTraitCEBonusRate, getCEDirectValue, getCEBonusValue } from '../public/modules/bondBonusRules.js';
+import { BOND_CE_TRAIT_MAP, UNIVERSAL_BOND_CES } from '../public/modules/constants.js';
 
 test('混沌且七骑士：必须同时满足混沌与七骑士', () => {
     assert.equal(matchesBondCETrait('chaoticAndSevenKnights', ['alignmentChaotic', 'standardClassServant'], 'saber'), true);
@@ -34,4 +34,23 @@ test('既有组合规则不回归', () => {
     assert.equal(matchesBondCETrait('casterClass', [], 'caster'), true);
     assert.equal(matchesBondCETrait('casterClass', [], 'saber'), false);
     assert.equal(matchesBondCETrait('havingAnimalsCharacteristics', ['havingAnimalsCharacteristics'], 'saber'), true);
+});
+
+test('英灵肖像：固定 +50 羁绊点，Cost 5，最多 1 张，不产生百分比加成', () => {
+    const config = UNIVERSAL_BOND_CES.hero_portrait;
+    assert.equal(config.name, '英灵肖像');
+    assert.equal(config.directBonus, 50);
+    assert.equal(config.cost, 5);
+    assert.equal(config.maxCount, 1);
+
+    // 礼装对象形态（池子里的写法）
+    const ce = {type: 'universal', universalType: 'hero_portrait', directBonus: 50, cost: 5};
+    assert.equal(getCEDirectValue(ce), 50);
+    assert.equal(getCEBonusValue(ce), 0, '固定值礼装没有百分比加成');
+
+    // 只有 universalType 的写法也能取到
+    assert.equal(getCEDirectValue({type: 'universal', universalType: 'hero_portrait'}), 50);
+    // 非固定值礼装返回 0
+    assert.equal(getCEDirectValue({type: 'universal', universalType: 'chaldea_lunchtime'}), 0);
+    assert.equal(getCEDirectValue(null), 0);
 });

@@ -215,3 +215,19 @@ test('乘区活动按加算百分点叠加，与特性礼装同一乘区', () =>
     const multiplicativePoints = computeServantPoints({baseBond: 1000, percent: 44});
     assert.notEqual(added.topResults[0].totalScore, multiplicativePoints * 1.24);
 });
+
+test('英灵肖像：固定 +50 羁绊点直接加点数，不随 baseBond 缩放', () => {
+    const servant = makeServant({id: 1, name: '固定值'});
+    const portrait = {type: 'universal', universalType: 'hero_portrait', directBonus: 50, cost: 5};
+
+    const withCE = runOptimize({servants: [servant], cePool: [portrait], supportCEPool: []});
+    const withoutCE = runOptimize({servants: [servant]});
+    assert.ok(withCE.topResults[0].totalScore > withoutCE.topResults[0].totalScore);
+
+    // 单从者最优位次是前排 + 助战在前排的 4%，倍率 1.24
+    assert.equal(withCE.topResults[0].totalScore, computeServantPoints({baseBond: 1000, direct: 50}) * 1.24);
+
+    // 固定值与基础羁绊无关：baseBond 翻倍时多出来的只有基础值部分
+    const doubled = runOptimize({servants: [servant], cePool: [portrait], supportCEPool: [], baseBond: 2000});
+    assert.equal(doubled.topResults[0].totalScore, computeServantPoints({baseBond: 2000, direct: 50}) * 1.24);
+});

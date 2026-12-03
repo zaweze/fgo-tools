@@ -62,6 +62,15 @@ export const UNIVERSAL_BOND_CES = {
         cost: 12,
         maxCount: 4,  // 最多使用 4 张
         description: '所有从者无条件加成 5%'
+    },
+    // 英灵肖像：固定值羁绊礼装，直接加羁绊点数而不是百分比（4★，Cost 5，最多只能获得 1 张）
+    'hero_portrait': {
+        id: 'universal_hero_portrait',
+        name: '英灵肖像',
+        directBonus: 50,  // 固定 +50 羁绊点
+        cost: 5,
+        maxCount: 1,
+        description: '关卡通关时所有从者固定 +50 羁绊点'
     }
 };
 

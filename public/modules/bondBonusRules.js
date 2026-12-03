@@ -80,8 +80,21 @@ export function getUniversalCEBonusValue(ce, isSupport = false) {
 }
 
 /**
- * 一张礼装的加成值（与佩戴者无关）：用于「加成值高的礼装优先发给加成高的从者」这类排序，
- * 以及把整池礼装的无条件/特性加成汇总为常数
+ * 礼装的固定羁绊点数（英灵肖像 +50）：直接加在点数的 direct 项上，与 baseBond 无关，
+ * 不能和百分比加成换算成同一个数再合并
+ * @param {Object} ce - 礼装对象
+ * @returns {number} 固定加成点数
+ */
+export function getCEDirectValue(ce) {
+    if (!ce) return 0;
+    if (typeof ce.directBonus === 'number') return ce.directBonus;
+    const config = ce.universalType ? UNIVERSAL_BOND_CES[ce.universalType] : null;
+    return config && typeof config.directBonus === 'number' ? config.directBonus : 0;
+}
+
+/**
+ * 一张礼装的百分比加成值（与佩戴者无关）：用于「加成值高的礼装优先发给加成高的从者」这类排序，
+ * 以及把整池礼装的无条件/特性加成汇总为常数。固定值礼装这里返回 0，固定值请用 getCEDirectValue
  * @param {Object} ce - 礼装对象
  * @param {boolean} isSupport - 该礼装是否由助战携带（只影响午茶）
  * @returns {number}

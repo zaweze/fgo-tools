@@ -4,8 +4,15 @@
 import { UNIVERSAL_BOND_CES, BOND_CE_TRAIT_MAP, MIN_COST_LIMIT } from './modules/constants.js';
 import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, isServantUpgradable, getTeamMemberCost } from './modules/bondMath.js';
 import { getBondMarkTarget } from './modules/utils.js';
-import { getCEBonusValue, getUniversalCEBonusValue, getTraitCEBonusRate, sortCEsByBonusValue } from './modules/bondBonusRules.js';
+import { getCEBonusValue, getUniversalCEBonusValue, getTraitCEBonusRate, getCEDirectValue, sortCEsByBonusValue } from './modules/bondBonusRules.js';
 import { markServantBond, unmarkServantBond, confirmThenRun } from './modules/friendshipApi.js';
+
+// 礼装加成文本：固定值礼装（英灵肖像）显示 +50 点，百分比礼装显示 +x%
+function formatCEBonus(ce, isSupport = false) {
+    const direct = getCEDirectValue(ce);
+    if (direct > 0) return `+${direct}`;
+    return `${(getCEBonusValue(ce, isSupport) * 100).toFixed(0)}%`;
+}
 // 移除对 './app.js' 的直接导入以防止模块被浏览器二次实例化导致两套隔离状态副本的 Bug
 // 使用 Proxy 动态代理到共享的全局 window.allServants
 const allServants = new Proxy([], {
@@ -303,8 +310,8 @@ function updateTeamDisplay(team) {
             
             const extraCeRate = ceExtraElement.querySelector('.slot-bonus-rate');
             if (extraCeRate) {
-                // 加成率取自共享规则模块：午茶按携带方取 5% / 15%，不在这里按类型重查一遍表
-                extraCeRate.textContent = `${(getCEBonusValue(teamMember.extraCE, isSupport) * 100).toFixed(0)}%`;
+                // 加成率取自共享规则模块：午茶按携带方取 5% / 15%，固定值礼装显示点数
+                extraCeRate.textContent = formatCEBonus(teamMember.extraCE, isSupport);
             }
             ceExtraElement.style.display = 'block';
         } else {
@@ -356,6 +363,13 @@ function updateTeamDisplay(team) {
                     });
                 }
 
+                // 固定值礼装（英灵肖像）：直接加点数，不参与百分比乘区
+                if (detail.directBonusList && detail.directBonusList.length > 0) {
+                    detail.directBonusList.forEach(ce => {
+                        html += `<span class="bonus-detail-item ce-bonus-item">${ce.name || '英灵肖像'}: +${ce.direct}点</span>`;
+                    });
+                }
+
                 // 新增：如果吃到了队伍中 15 级工具人的辐射加成
                 if (detail.bond15Bonus && detail.bond15Bonus > 0) {
                     html += `<span class="bonus-detail-item ce-bonus-item" style="background-color: #ffc107; color: #212529; border-color: #ffc107; font-weight: bold;">满级15辐射加成: +${(detail.bond15Bonus * 100).toFixed(0)}%</span>`;
@@ -402,9 +416,9 @@ function updateTeamDisplay(team) {
         // 更新主概念礼装加成比率 (使用 :not(.slot-ce-extra) 与额外礼装位完全脱耦)
         const ceBonusRate = slotElement.querySelector('.slot-ce:not(.slot-ce-extra) .slot-bonus-rate');
         if (ceBonusRate) {
-            // 与额外礼装位共用同一份口径，助战携带的午茶在这里同样显示 +15%
+            // 与额外礼装位共用同一份口径，助战携带的午茶在这里同样显示 +15%，固定值礼装显示点数
             ceBonusRate.textContent = teamMember && teamMember.ce
-                ? `${(getCEBonusValue(teamMember.ce, isSupport) * 100).toFixed(0)}%`
+                ? formatCEBonus(teamMember.ce, isSupport)
                 : '0%';
         }
 
@@ -955,10 +969,11 @@ function calculateOptimalBond() {
     }
 
     activeWorker = worker;
+    const calcStartedAt = performance.now();
     calcTimer = setTimeout(() => {
-        alert('计算超时（30 秒），已终止本次计算，请缩小筛选范围后重试');
+        alert('计算超时（60 秒），已终止本次计算，请缩小筛选范围后重试');
         stopActiveCalc();
-    }, 30000);
+    }, 60000);
 
     worker.postMessage({
         action: 'calculate',
@@ -980,7 +995,9 @@ function calculateOptimalBond() {
     worker.onmessage = function (e) {
         if (e.data.status === 'done') {
             const { topResults, evaluationCount, dupSkipped } = e.data.data;
-            console.log(`[Team Planner] 计算完成：保留 ${(topResults || []).length} 个不同方案，去重丢弃 ${dupSkipped || 0} 次等价枚举，共评估 ${evaluationCount || 0} 次`);
+            const elapsedMs = Math.round(performance.now() - calcStartedAt);
+            window.__lastCalcMs = elapsedMs;
+            console.log(`[Team Planner] 计算完成：保留 ${(topResults || []).length} 个不同方案，去重丢弃 ${dupSkipped || 0} 次等价枚举，共评估 ${evaluationCount || 0} 次，用时 ${elapsedMs}ms`);
             if (topResults && topResults.length > 0) {
                 // 一致性检查：优化器分数与页面结算函数必须给出同一个数，否则说明两处公式已经漂移
                 const mismatches = topResults.map((result, index) => ({

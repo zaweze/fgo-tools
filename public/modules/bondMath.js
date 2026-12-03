@@ -1,5 +1,5 @@
 import { BOND_CE_TRAIT_MAP, UNIVERSAL_BOND_CES, TEAM_SIZE, DEFAULT_BASE_BOND } from './constants.js';
-import { getTraitCEBonusRate, getUniversalCEBonusValue, matchesBondCETrait } from './bondBonusRules.js';
+import { getTraitCEBonusRate, getUniversalCEBonusValue, getCEDirectValue, matchesBondCETrait } from './bondBonusRules.js';
 import { filterServantsByCriteria, isBondPendingOpen } from './utils.js';
 import { getServantForms, findServantForm } from './servantForms.js';
 import { computeServantPoints } from './teamBondScore.js';
@@ -140,6 +140,18 @@ export function buildOwnCEPool(userOptions) {
         }
     }
 
+    // 英灵肖像：固定 +50 羁绊点，最多只能获得 1 张
+    if (userOptions.ownPortrait !== false) {
+        const portraitConfig = UNIVERSAL_BOND_CES.hero_portrait;
+        cePool.push({
+            type: 'universal',
+            universalType: 'hero_portrait',
+            name: portraitConfig.name,
+            directBonus: portraitConfig.directBonus,
+            cost: portraitConfig.cost || 5
+        });
+    }
+
     // 添加牵绊特性加成礼装（仅添加用户勾选的）
     if (typeof BOND_CE_TRAIT_MAP !== 'undefined' && BOND_CE_TRAIT_MAP) {
         Object.entries(BOND_CE_TRAIT_MAP).forEach(([traitKey, config]) => {
@@ -187,6 +199,18 @@ export function buildSupportCEPool(userOptions) {
         });
     }
 
+    // 英灵肖像：助战携带时同样给全队固定 +50
+    if (userOptions.supportPortrait !== false) {
+        const portraitConfig = UNIVERSAL_BOND_CES.hero_portrait;
+        supportCEPool.push({
+            type: 'universal',
+            universalType: 'hero_portrait',
+            name: portraitConfig.name,
+            directBonus: portraitConfig.directBonus,
+            cost: portraitConfig.cost || 5
+        });
+    }
+
     // 添加 Chaldea Teatime（如果用户选择了）
     if (userOptions.supportTea !== false) {
         supportCEPool.push({
@@ -230,13 +254,16 @@ export function readUserOptions() {
         ownBond5MaxVal = 1;
     }
 
+    // 英灵肖像最多只能获得 1 张，这里不再需要数量选项
     return {
         // 礼装选项
         ownLunch: document.getElementById('own-lunch')?.checked ?? true,
         ownBond5: document.getElementById('own-bond5')?.checked ?? true,
         ownBond5Max: ownBond5MaxVal,
+        ownPortrait: document.getElementById('own-portrait')?.checked ?? true,
         supportTea: document.getElementById('support-tea')?.checked ?? true,
         supportLunch: document.getElementById('support-lunch')?.checked ?? true,
+        supportPortrait: document.getElementById('support-portrait')?.checked ?? true,
         // 关卡基础羁绊（固定值礼装与取整用）
         baseBond: Math.max(1, parseInt(document.getElementById('base-bond')?.value, 10) || DEFAULT_BASE_BOND),
         // 从者筛选选项
@@ -605,9 +632,17 @@ export function calculateTeamBondGain(team, userOptions = null) {
         }
     }
 
-    // 4. 通用礼装：无条件加成，对每个己方成员各计一次
+    // 4. 通用礼装：无条件加成，对每个己方成员各计一次；固定值礼装单独累加进 direct 项
+    let directTotal = 0;
+    const directBonusList = [];
     for (const universalCE of universalCEs) {
         const bonusRate = getUniversalCEBonusValue(universalCE, universalCE.isSupport);
+        const directBonus = getCEDirectValue(universalCE);
+        if (directBonus > 0) {
+            directTotal += directBonus;
+            directBonusList.push({name: universalCE.name, direct: directBonus});
+            continue;
+        }
         for (let i = 0; i < memberCount; i++) {
             const member = team[i];
             if (!member || !member.servant || member.isSupport) continue;
@@ -696,7 +731,7 @@ export function calculateTeamBondGain(team, userOptions = null) {
             ? computeServantPoints({
                 baseBond,
                 percent: percentPoints,
-                direct: 0,
+                direct: directTotal,
                 radiationCount: bond15Count
             })
             : 0;
@@ -727,6 +762,8 @@ export function calculateTeamBondGain(team, userOptions = null) {
             formKey: form.k,
             formName: form.n,
             percentPoints,
+            directPoints: directTotal,
+            directBonusList,
             points: earnsBond ? points * finalMultiplier : 0,
             bond15Bonus: svtBond15Bonus,
             eventBonus: eventBonusPercent / 100,

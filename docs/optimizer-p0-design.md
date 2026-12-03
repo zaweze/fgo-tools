@@ -195,7 +195,7 @@ for (form of allForms)
 
 - 构建成本 ≈ 562 × 10 次 `includes`（每次 ~17 个特性）≈ 1 万次比较，**<5ms**。
 - 通用礼装的 percent 与从者无关：`ownLunch=10、ownBond5=5×张数、ownTea=5、supportTea=15、supportLunch=10`，在组合评估时直接相加，不进矩阵。
-- 若以后加入"固定值通用礼装"，把 `direct` 拆成通用常量即可，结构不变。
+- 固定值通用礼装（英灵肖像 +50，Cost 5，最多 1 张）同样与从者无关：`direct` 作为组合级常量累加，排序时按 `direct / baseBond` 折算成等效百分比，避免被礼装前缀支配误剪。
 
 ### 5.3 使用
 

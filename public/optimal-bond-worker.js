@@ -7,7 +7,7 @@
 // 3. 固定「骨架 + 礼装组合 + 位次 + 全局计数」后，各 Cost 桶的选择互不影响，
 //    桶内取最高点数即为该组合下的最优；
 // 4. 15 绊 provider 用"桶内计数 DP"精确处理，全队型活动 provider 用子集枚举。
-import { matchesBondCETrait, getCEBonusValue, getUniversalCEBonusValue, getTraitCEBonusRate } from './modules/bondBonusRules.js';
+import { matchesBondCETrait, getCEBonusValue, getUniversalCEBonusValue, getTraitCEBonusRate, getCEDirectValue } from './modules/bondBonusRules.js';
 import { getServantForms } from './modules/servantForms.js';
 import { isServantUpgradable } from './modules/bondMath.js';
 import { computeServantPoints } from './modules/teamBondScore.js';
@@ -229,7 +229,7 @@ function buildEventSelfBonus(events, activeIds) {
 }
 
 /**
- * 单个形态在当前礼装组合下的基础点数（不含 15 绊辐射）
+ * 单个形态在当前礼装组合下的基础点数（不含 15 绊辐射与固定值礼装）
  */
 function entryBasePoints(entry, rateVector, universalPercent, eventSelfPercent) {
     let percent = universalPercent + eventSelfPercent;
@@ -261,6 +261,7 @@ function evaluateSkeleton({
     formsBySvt,
     rateVector,
     universalPercent,
+    direct = 0,
     eventSelfBonus
 }) {
     const bucketCounts = new Map();
@@ -291,7 +292,7 @@ function evaluateSkeleton({
         rateVector,
         universalPercent,
         (eventSelfBonus.get(String(entry.svt.id)) || 0) + partyPercent
-    );
+    ) + direct;
 
     // 形态是否影响结果：同一从者的其他形态若有不同 Cost 或不同点数，说明"选哪个形态"有意义
     const formMattersOf = (entry, basePoints) => {
@@ -688,6 +689,13 @@ function optimize(payload, onProgress) {
     const activeIds = new Set(Array.from(userOptions.activeEventIds || []).map(String));
     CONTEXT = {baseBond};
 
+    // 英灵肖像（固定 +50）对每个从者是同一个常数，不改变骨架内的选人排序：
+    // 不放进礼装组合枚举（否则每种组合都要多翻一倍），而是在每个「还塞得下」的配置上
+    // 单独加一条 +50 分支，并把这张礼装补进队伍方案里，保证页面结算与 Worker 一致。
+    const portraitCE = (cePool || []).find(ce => ce && ce.universalType === 'hero_portrait') || null;
+    const portraitCost = portraitCE ? (portraitCE.cost || 5) : 0;
+    const ownCEPool = portraitCE ? cePool.filter(ce => ce !== portraitCE) : (cePool || []);
+
     const finalSupportCEPool = supportCEPool && supportCEPool.length > 0 ? supportCEPool : [{
         type: 'none', name: '无礼装', bonusRate: 0, cost: 0
     }];
@@ -715,8 +723,12 @@ function optimize(payload, onProgress) {
         groups.set(cost, list.slice(0, STATIC_CANDIDATES_PER_COST));
     }
 
+    // 礼装按「等价加成」排序：固定值礼装按 baseBond 折算成等效百分比，避免被前缀支配误剪
     const ceBuckets = groupCEPoolByCost(
-        [...cePool].map(ce => ({...ce, currentBonus: getCEBonusValue(ce, false)}))
+        [...ownCEPool].map(ce => ({
+            ...ce,
+            currentBonus: getCEBonusValue(ce, false) + getCEDirectValue(ce) / Math.max(1, CONTEXT.baseBond)
+        }))
             .sort((a, b) => b.currentBonus - a.currentBonus)
     );
     const rateVectorBuffer = new Float64Array(rates.length);
@@ -737,20 +749,30 @@ function optimize(payload, onProgress) {
         const grandEntries = grandSvt ? entries.filter(entry => String(entry.svt.id) === String(grandSvt.id) && !entry.is15) : [];
         const grandEntry = grandEntries.length > 0 ? grandEntries[0] : null;
         const grandCost = grandSvt ? (grandEntry ? grandEntry.cost : (Number(grandSvt.cost) || 0)) : 0;
-        const configs = generateAbstractCostConfigs(costLimit, cePool, mode, ladder, 5, grandCost);
+        const configs = generateAbstractCostConfigs(costLimit, ownCEPool, mode, ladder, 5, grandCost);
 
         for (const config of configs) {
+            // 空闲礼装位 + 剩余 Cost 够：英灵肖像一定值得挂（+50 × 收益人数），直接加一条分支
+            const maxOwnCECount = mode === 'grand' ? config.servantCount + 1 : config.servantCount;
+            const canAddPortrait = !!portraitCE
+                && config.ceCount < maxOwnCECount
+                && config.totalCost + portraitCost <= costLimit;
+            const portraitDirect = canAddPortrait ? (portraitCE.directBonus || 0) : 0;
+
             const ownCombos = expandOwnCECombos(config, ceBuckets);
             for (const ownCEs of ownCombos) {
+                const ownCEsForPlan = canAddPortrait ? [...ownCEs, portraitCE] : ownCEs;
                 for (const supportCEs of supportCombos) {
                     rateVectorBuffer.fill(0);
                     let universal = 0;
+                    let direct = portraitDirect;
                     for (const ce of ownCEs) {
                         if (ce.type === 'trait' && ce.trait) {
                             const idx = traitIndex.get(ce.trait);
                             if (idx !== undefined) rateVectorBuffer[idx] += rates[idx];
                         } else if (ce.type === 'universal') {
                             universal += getUniversalCEBonusValue(ce, false) * 100;
+                            direct += getCEDirectValue(ce);
                         }
                     }
                     for (const ce of supportCEs) {
@@ -759,6 +781,7 @@ function optimize(payload, onProgress) {
                             if (idx !== undefined) rateVectorBuffer[idx] += rates[idx];
                         } else if (ce.type === 'universal') {
                             universal += getUniversalCEBonusValue(ce, true) * 100;
+                            direct += getCEDirectValue(ce);
                         }
                     }
 
@@ -778,11 +801,12 @@ function optimize(payload, onProgress) {
                                 formsBySvt,
                                 rateVector: rateVectorBuffer,
                                 universalPercent: universal,
+                                direct,
                                 eventSelfBonus
                             });
                             evaluationCount++;
                             if (result && result.total > 0) {
-                                const team = buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode);
+                                const team = buildTeamPlan(result, ownCEsForPlan, supportCEs, supportPos, grandEntry, mode);
                                 const inserted = insertTopResult(topResults, {
                                     totalScore: result.total,
                                     team,
