@@ -329,6 +329,58 @@ test('必选通用礼装只占需要的张数，不会挤掉更优的通用礼�
     assert.ok(ces.some(ce => ce.universalType === 'chaldea_lunchtime'), '必选 5% 时午餐仍应被选中');
 });
 
+test('职阶排除：被排除的职阶不会进队', () => {
+    const servants = [
+        ...Array.from({length: 3}, (_, i) => makeServant({id: i + 1, name: 'Saber' + (i + 1), cost: 8, className: 'saber'})),
+        ...Array.from({length: 3}, (_, i) => makeServant({id: i + 4, name: 'Archer' + (i + 1), cost: 8, className: 'archer'}))
+    ];
+    const result = runOptimize({
+        servants,
+        costLimit: 60,
+        constraints: {classConstraints: {required: [], excluded: ['saber']}}
+    });
+    assert.ok(result.topResults.length > 0);
+    for (const row of result.topResults) {
+        const classes = row.team.filter(m => m && !m.isSupport).map(m => m.servant.className);
+        assert.ok(classes.every(className => className !== 'saber'), '排除的职阶不应出现');
+    }
+});
+
+test('职阶必选：只允许所选职阶（等价于排除其余职阶）', () => {
+    const servants = [
+        ...Array.from({length: 3}, (_, i) => makeServant({id: i + 1, name: 'Saber' + (i + 1), cost: 8, className: 'saber'})),
+        ...Array.from({length: 3}, (_, i) => makeServant({id: i + 4, name: 'Caster' + (i + 1), cost: 8, className: 'caster'}))
+    ];
+    const result = runOptimize({
+        servants,
+        costLimit: 60,
+        constraints: {classConstraints: {required: ['caster'], excluded: []}}
+    });
+    assert.ok(result.topResults.length > 0);
+    for (const row of result.topResults) {
+        const classes = row.team.filter(m => m && !m.isSupport).map(m => m.servant.className);
+        assert.ok(classes.length > 0);
+        assert.ok(classes.every(className => className === 'caster'), '只应出现必选职阶');
+    }
+});
+
+test('必选从者与职阶约束冲突时返回原因', () => {
+    const servants = [
+        makeServant({id: 1, name: 'Saber', cost: 8, className: 'saber'}),
+        makeServant({id: 2, name: 'Caster', cost: 8, className: 'caster'})
+    ];
+    const result = runOptimize({
+        servants,
+        costLimit: 60,
+        constraints: {
+            requiredServantIds: ['1'],
+            classConstraints: {required: [], excluded: ['saber']}
+        }
+    });
+    assert.equal(result.topResults.length, 0);
+    assert.ok(result.constraintError && result.constraintError.includes('职阶'), '应提示职阶冲突');
+});
+
 test('助战礼装必选时绕过「午餐被午茶支配」剪枝', () => {
     const servant = makeServant({id: 1, name: '单人', cost: 12});
     const tea = {type: 'universal', universalType: 'chaldea_teatime', name: '午茶', ownBonusRate: 0.05, supportBonusRate: 0.15, cost: 12};

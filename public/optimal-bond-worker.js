@@ -197,10 +197,27 @@ function isTruthyFlag(value) {
     return value === true || value === 'true' || value === 1 || value === '1';
 }
 
+// 职阶约束：七骑按各自职阶，其余（Shielder/Ruler/…/Beast 等）归到 extra
+const SEVEN_CLASS_KEYS = new Set(['saber', 'archer', 'lancer', 'rider', 'caster', 'assassin', 'berserker']);
+const ALL_CLASS_KEYS = ['saber', 'archer', 'lancer', 'rider', 'caster', 'assassin', 'berserker', 'extra'];
+
+function classConstraintKeyOf(svt) {
+    const className = String(svt && svt.className || '');
+    return SEVEN_CLASS_KEYS.has(className) ? className : 'extra';
+}
+
+function buildAllowedClassKeys(classConstraints) {
+    const required = new Set(((classConstraints && classConstraints.required) || []).map(String));
+    const excluded = new Set(((classConstraints && classConstraints.excluded) || []).map(String));
+    const allowed = required.size > 0 ? new Set(required) : new Set(ALL_CLASS_KEYS);
+    for (const key of excluded) allowed.delete(key);
+    return allowed;
+}
+
 /**
  * 构建形态级候选（每个从者 × 每个形态一条）
- * constraints: {requiredServantIds, excludedServantIds, formOverrides}
- *   - 排除从者直接不进候选；
+ * constraints: {requiredServantIds, excludedServantIds, formOverrides, allowedClassKeys}
+ *   - 排除从者 / 职阶不在允许集合内的从者直接不进候选；
  *   - 必选从者打上 required 标记，评估时优先占位（保证一定在队伍里）；
  *   - formOverrides[id] 指定形态时只保留该形态。
  */
@@ -213,10 +230,12 @@ function buildEntries(servantPool, userOptions, constraints = {}) {
         ? constraints.requiredServantIds
         : new Set((constraints.requiredServantIds || []).map(String));
     const formOverrides = constraints.formOverrides || {};
+    const allowedClassKeys = constraints.allowedClassKeys instanceof Set ? constraints.allowedClassKeys : null;
     const entries = [];
     for (const svt of servantPool) {
         const svtId = String(svt.id);
         if (excluded.has(svtId)) continue;
+        if (allowedClassKeys && !allowedClassKeys.has(classConstraintKeyOf(svt))) continue;
         const overrideForm = formOverrides[svtId];
         const forms = getServantForms(svt);
         const upgradable = isServantUpgradable(svt) || (allowUnowned && svt.status !== '2');
@@ -895,10 +914,22 @@ function optimize(payload, onProgress) {
         : supportCombosRaw;
     if (supportCombos.length === 0) return reject('助战礼装约束下没有可用组合');
 
+    // 职阶约束：必选职阶 = 只允许这些；排除职阶 = 从允许集合里去掉
+    const classConstraints = constraints.classConstraints || {};
+    const allowedClassKeys = buildAllowedClassKeys(classConstraints);
+    if (allowedClassKeys.size === 0) return reject('职阶约束排除了所有职阶');
+    for (const id of requiredSvtIds) {
+        const svt = (servantPool || []).find(item => String(item.id) === id);
+        if (svt && !allowedClassKeys.has(classConstraintKeyOf(svt))) {
+            return reject(`必选从者 ${svt.name || id} 的职阶被职阶约束排除`);
+        }
+    }
+
     const entries = buildEntries(servantPool || [], userOptions, {
         requiredServantIds: requiredSvtIds,
         excludedServantIds: excludedSvtIds,
-        formOverrides
+        formOverrides,
+        allowedClassKeys
     });
     const {traitIndex, rates} = buildTraitIndex(rawOwnCEPool, finalSupportCEPool);
     applyEntryMasks(entries, traitIndex, rates);

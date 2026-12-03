@@ -1205,6 +1205,60 @@ h1 {
     min-width: 0;
 }
 
+/* 职阶约束：8 个按钮循环「必选 → 排除 → 不限制」 */
+.constraint-class-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.constraint-class-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border: 1px solid #ced4da;
+    border-radius: 3px;
+    background: #fff;
+    color: #495057;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.constraint-class-btn:hover {
+    border-color: #adb5bd;
+}
+
+.constraint-class-btn.is-required {
+    background: #e7f1ff;
+    border-color: #007bff;
+    color: #084298;
+}
+
+.constraint-class-btn.is-excluded {
+    background: #fdecea;
+    border-color: #dc3545;
+    color: #842029;
+}
+
+.class-state-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 12px;
+    height: 12px;
+}
+
+.class-state-icon svg {
+    width: 12px;
+    height: 12px;
+}
+
+.constraint-hint {
+    color: #868e96;
+    font-size: 11px;
+}
+
 .constraint-input {
     width: 100%;
     max-width: 320px;

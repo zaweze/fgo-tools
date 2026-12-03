@@ -643,12 +643,25 @@ function generateOptimizedRandomTeam() {
         return null;
     }
 
+    // 职阶约束：只从允许的职阶里选（必选职阶 = 只允许这些；排除职阶 = 从全部里去掉）
+    const allowedClassKeys = getAllowedClassKeys(constraints.classConstraints);
+    if (allowedClassKeys.size === 0) {
+        alert('职阶约束排除了所有职阶，无法组队');
+        return null;
+    }
+    const isClassAllowed = svt => allowedClassKeys.has(servantClassConstraintKey(svt));
+    if (requiredConstraintServants.some(svt => !isClassAllowed(svt))) {
+        alert('必选从者的职阶被职阶约束排除，请调整职阶约束或从者约束');
+        return null;
+    }
+
     if (currentMode === 'grand') {
         // 戴冠战逻辑
         // 1. 过滤并随机选择 1 个所选职阶的己方冠位从者（有必选冠位时优先必选）
         const allGrandCandidates = allServants.filter(s => matchGrandClass(s.className) && (s.isGrandSvt === true || s.isGrandSvt === 'true' || s.isGrandSvt === 1 || s.isGrandSvt === '1'));
         const filteredGrandCandidates = filterServantsByUserOptions(allGrandCandidates, userOptions)
-            .filter(s => !excludedConstraintIds.has(String(s.id)));
+            .filter(s => !excludedConstraintIds.has(String(s.id)))
+            .filter(isClassAllowed);
         
         if (filteredGrandCandidates.length === 0) {
             const chName = GRAND_CLASS_NAMES[currentGrandClass] || currentGrandClass;
@@ -664,7 +677,8 @@ function generateOptimizedRandomTeam() {
         const allNormalClassCandidates = allServants.filter(s => matchGrandClass(s.className));
         const filteredNormalServants = filterServantsByUserOptions(allNormalClassCandidates, userOptions)
             .filter(s => String(s.id) !== String(ownGrandSvt.id))
-            .filter(s => !excludedConstraintIds.has(String(s.id)));
+            .filter(s => !excludedConstraintIds.has(String(s.id)))
+            .filter(isClassAllowed);
         const isSupportInFrontRow = Math.random() < 0.5;
         const supportIndex = isSupportInFrontRow ? 2 : 3;
 
@@ -908,10 +922,11 @@ function generateOptimizedRandomTeam() {
     const ownBackRowPositionsCount = isSupportInFrontRow ? 3 : 2;
     const randomBackRowCount = Math.floor(Math.random() * (ownBackRowPositionsCount + 1));
 
-    // 约束：排除从者移出候选；必选从者先入队，再用随机从者补足人数
+    // 约束：排除从者/职阶外的从者移出候选；必选从者先入队，再用随机从者补足人数
     const filteredServants = filterServantsByUserOptions(allServants, userOptions)
-        .filter(s => !excludedConstraintIds.has(String(s.id)));
-    const requiredOwnServants = requiredConstraintServants.filter(s => !excludedConstraintIds.has(String(s.id)));
+        .filter(s => !excludedConstraintIds.has(String(s.id)))
+        .filter(isClassAllowed);
+    const requiredOwnServants = requiredConstraintServants.filter(s => !excludedConstraintIds.has(String(s.id)) && isClassAllowed(s));
     const totalOwnServantsNeeded = Math.min(5, Math.max(requiredOwnServants.length, ownFrontRowPositionsCount + randomBackRowCount));
     const requiredOwnIds = new Set(requiredOwnServants.map(s => String(s.id)));
     const shuffledServants = [...filteredServants].sort(() => Math.random() - 0.5);
@@ -1096,10 +1111,27 @@ function calculateOptimalBond() {
     const partyProviders = collectPartyProviders(userOptions.activeEventIds);
     let filteredServants = filterServantsByUserOptions(allServants, userOptions);
 
-    // 排除从者直接移出候选池；必选从者即使被「拥有/可升级/职阶」筛选排除也要补回来，
+    // 职阶约束：必选职阶 = 只允许这些；排除职阶 = 从允许集合里去掉
+    const allowedClassKeys = getAllowedClassKeys(constraints.classConstraints);
+    if (allowedClassKeys.size === 0) {
+        alert('职阶约束排除了所有职阶，无法组队');
+        return null;
+    }
+    // 必选从者与职阶约束冲突时先给出明确提示
+    for (const svtId of constraints.requiredServantIds) {
+        const svt = allServants.find(s => String(s.id) === String(svtId));
+        if (svt && !allowedClassKeys.has(servantClassConstraintKey(svt))) {
+            alert(`必选从者「${svt.name || svt.id}」的职阶被职阶约束排除，请调整职阶约束或从者约束`);
+            return null;
+        }
+    }
+
+    // 排除从者/职阶外的从者直接移出候选池；必选从者即使被「拥有/可升级」筛选排除也要补回来，
     // 否则 Worker 收到一个池子里没有的必选 ID 只能判定无解。
     const excludedConstraintIds = new Set(constraints.excludedServantIds.map(String));
-    filteredServants = filteredServants.filter(s => !excludedConstraintIds.has(String(s.id)));
+    filteredServants = filteredServants
+        .filter(s => !excludedConstraintIds.has(String(s.id)))
+        .filter(s => allowedClassKeys.has(servantClassConstraintKey(s)));
     const addRequiredServant = (svt) => {
         if (!svt) return;
         if (currentTeamMode === 'grand' && !matchGrandClass(svt.className)) return;
@@ -1396,6 +1428,35 @@ function matchesConstraintClassFilter(svt, key) {
     const className = String(svt.className || '');
     if (key === 'extra') return !CONSTRAINT_SEVEN_CLASSES.has(className);
     return className === key;
+}
+
+// 职阶约束的归一化 key：七骑按各自职阶，其余全部归到 extra
+function servantClassConstraintKey(svt) {
+    const className = String(svt && svt.className || '');
+    return CONSTRAINT_SEVEN_CLASSES.has(className) ? className : 'extra';
+}
+
+// 必选职阶 = 只允许这些；排除职阶 = 从允许集合里去掉
+function getAllowedClassKeys(classConstraints) {
+    const required = new Set(((classConstraints && classConstraints.required) || []).map(String));
+    const excluded = new Set(((classConstraints && classConstraints.excluded) || []).map(String));
+    const allowed = required.size > 0
+        ? new Set(required)
+        : new Set(CONSTRAINT_CLASS_FILTERS.map(filter => filter.key));
+    for (const key of excluded) allowed.delete(key);
+    return allowed;
+}
+
+function cycleClassConstraintButton(button) {
+    const order = ['', 'required', 'excluded'];
+    const current = button.dataset.state || '';
+    const next = order[(order.indexOf(current) + 1) % order.length];
+    button.dataset.state = next;
+    button.classList.toggle('is-required', next === 'required');
+    button.classList.toggle('is-excluded', next === 'excluded');
+    const icon = button.querySelector('.class-state-icon');
+    if (icon) icon.innerHTML = next === 'required' ? CONSTRAINT_ICON_REQUIRED : (next === 'excluded' ? CONSTRAINT_ICON_EXCLUDED : '');
+    button.title = next === 'required' ? '必选：只允许该职阶' : (next === 'excluded' ? '排除该职阶' : '不限制');
 }
 
 // chip / 头像角标用图案区分必选与排除：锁 = 必选，禁用 = 排除
@@ -1869,6 +1930,19 @@ function initConstraintUI() {
     const box = document.getElementById('constraint-servant-box');
     if (!box || box.dataset.constraintInit === '1') return;
     box.dataset.constraintInit = '1';
+
+    // 职阶约束：8 个按钮循环切换「不限制 → 必选（只允许）→ 排除」
+    const classRow = document.getElementById('constraint-class-row');
+    if (classRow) {
+        classRow.innerHTML = CONSTRAINT_CLASS_FILTERS.map(filter =>
+            `<button type="button" class="constraint-class-btn" data-class-key="${filter.key}" data-state="" title="不限制"><span class="class-filter-label">${filter.label}</span><span class="class-state-icon"></span></button>`
+        ).join('');
+        classRow.addEventListener('click', event => {
+            const button = event.target.closest('.constraint-class-btn');
+            if (button) cycleClassConstraintButton(button);
+        });
+    }
+
     const input = document.getElementById('constraint-servant-input');
     ensureConstraintPicker();
 
@@ -1969,6 +2043,7 @@ function initConstraintUI() {
 
 function collectSearchConstraints() {
     const chips = getConstraintServantChips();
+    const classButtons = [...document.querySelectorAll('#constraint-class-row .constraint-class-btn')];
 
     const formOverrides = {};
     getConstraintFormChips().forEach(chip => {
@@ -1992,6 +2067,10 @@ function collectSearchConstraints() {
     return {
         requiredServantIds: chips.filter(chip => chip.dataset.state === 'required').map(chip => String(chip.dataset.svtId)),
         excludedServantIds: chips.filter(chip => chip.dataset.state === 'excluded').map(chip => String(chip.dataset.svtId)),
+        classConstraints: {
+            required: classButtons.filter(button => button.dataset.state === 'required').map(button => button.dataset.classKey),
+            excluded: classButtons.filter(button => button.dataset.state === 'excluded').map(button => button.dataset.classKey)
+        },
         formOverrides,
         ownCE: readCE('own'),
         supportCE: readCE('support')
