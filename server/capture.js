@@ -172,6 +172,35 @@ function closeProxy(proxy) {
     return new Promise(resolve => setTimeout(resolve, 80));
 }
 
+// http-mitm-proxy 会为每个被代理的域名即时签发一张临时证书；
+// 抓包结束后只保留根证书，避免 certs/ 里堆积几十张域名证书。
+async function cleanupHostCerts() {
+    const keep = {
+        certs: new Set(['ca.pem']),
+        keys: new Set(['ca.private.key', 'ca.public.key'])
+    };
+    let removed = 0;
+    for (const folder of Object.keys(keep)) {
+        const dir = path.join(CA_DIR, folder);
+        let files = [];
+        try {
+            files = await fsp.readdir(dir);
+        } catch (err) {
+            continue;
+        }
+        for (const file of files) {
+            if (keep[folder].has(file)) continue;
+            try {
+                await fsp.unlink(path.join(dir, file));
+                removed++;
+            } catch (err) {
+                // 文件可能正被占用，下次启动再清
+            }
+        }
+    }
+    if (removed > 0) log(`已清理 ${removed} 个抓包过程中生成的临时域名证书`);
+}
+
 async function ensureCa() {
     if (fs.existsSync(CA_CERT_PATH)) return CA_CERT_PATH;
     log('正在生成根证书...');
@@ -282,6 +311,7 @@ async function startCapture(serial, onCaptured) {
     const device = requireDevice((await detectDevices()).devices, serial);
     log(`设备：${device.serial}${device.model ? `（${device.model}）` : ''}`);
     await ensureCa();
+    await cleanupHostCerts();
     const caPem = await fsp.readFile(CA_CERT_PATH, 'utf8');
     log(`根证书已就绪：${CA_CERT_PATH}（哈希 ${androidCertHash(caPem)}.0）`);
 
@@ -369,6 +399,7 @@ async function stopCapture() {
         await closeProxy(activeProxy);
         activeProxy = null;
     }
+    await cleanupHostCerts();
     activeOnCaptured = null;
     state.running = false;
     log('抓包已停止');
