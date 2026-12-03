@@ -8,7 +8,7 @@ const fs = require('fs').promises;
 
 const app = express();
 app.use(compression());
-app.use(express.json());
+app.use(express.json({limit: '50mb'}));
 const PORT = config.server.port;
 
 // 数据更新状态跟踪

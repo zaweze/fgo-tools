@@ -1739,3 +1739,210 @@ if (teamBondPanel) {
 // 暴露刷新数据方法至全局，供组队规划器同步使用
 window.refreshServantsData = refreshServantsData;
 
+// ==================== 用户数据导入 / 抓包 ====================
+let captureSerial = null;
+let captureTimer = null;
+let captureShownLog = 0;
+
+function captureLog(message) {
+    const pre = document.getElementById('capture-log');
+    if (!pre) return;
+    const time = new Date().toLocaleTimeString('zh-CN', {hour12: false});
+    pre.textContent += `[${time}] ${message}\n`;
+    pre.scrollTop = pre.scrollHeight;
+}
+
+function setCaptureBusy(busy) {
+    ['capture-detect-btn', 'capture-cert-btn', 'capture-start-btn'].forEach(id => {
+        const button = document.getElementById(id);
+        if (button) button.disabled = busy;
+    });
+}
+
+async function captureApi(url, options) {
+    const response = await fetch(url, options);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `请求失败（${response.status}）`);
+    return data;
+}
+
+function stopCapturePolling() {
+    if (captureTimer) {
+        clearInterval(captureTimer);
+        captureTimer = null;
+    }
+}
+
+function pollCaptureStatus() {
+    stopCapturePolling();
+    captureTimer = setInterval(async () => {
+        try {
+            const status = await captureApi('/api/capture/status');
+            const logLines = status.log || [];
+            for (let i = captureShownLog; i < logLines.length; i++) {
+                captureLog(logLines[i].replace(/^\[[^\]]*\]\s*/, ''));
+            }
+            captureShownLog = logLines.length;
+            if (status.lastError) {
+                captureLog(`错误：${status.lastError}`);
+            }
+            if (status.captured) {
+                stopCapturePolling();
+                captureLog('抓包完成，用户数据已保存，正在停止抓包...');
+                try { await captureApi('/api/capture/stop', {method: 'POST'}); } catch (err) { /* 忽略 */ }
+                const stopButton = document.getElementById('capture-stop-btn');
+                if (stopButton) stopButton.style.display = 'none';
+                alert('用户数据抓包成功，页面将刷新以加载新数据');
+                location.reload();
+            }
+        } catch (err) {
+            captureLog(`状态查询失败：${err.message}`);
+        }
+    }, 1500);
+}
+
+async function openCaptureModal() {
+    const modal = document.getElementById('capture-modal');
+    if (!modal) return;
+    modal.classList.add('open');
+    document.getElementById('capture-log').textContent = '';
+    captureShownLog = 0;
+    captureSerial = null;
+    document.getElementById('capture-device-info').textContent = '未检测';
+    document.getElementById('capture-stop-btn').style.display = 'none';
+    captureLog('点击「检测设备」开始');
+}
+
+async function closeCaptureModal() {
+    const modal = document.getElementById('capture-modal');
+    if (!modal) return;
+    const stopButton = document.getElementById('capture-stop-btn');
+    const running = stopButton && stopButton.style.display !== 'none';
+    if (running && !window.confirm('抓包仍在进行，关闭弹窗会停止抓包，确定？')) return;
+    stopCapturePolling();
+    if (running) {
+        try { await captureApi('/api/capture/stop', {method: 'POST'}); } catch (err) { /* 忽略 */ }
+    }
+    modal.classList.remove('open');
+}
+
+function initUserDataTools() {
+    const importButton = document.getElementById('import-user-data-btn');
+    const fileInput = document.getElementById('import-user-file');
+    const captureButton = document.getElementById('capture-user-data-btn');
+    if (!importButton || !fileInput || !captureButton) return;
+
+    importButton.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', async () => {
+        const file = fileInput.files && fileInput.files[0];
+        if (!file) return;
+        importButton.disabled = true;
+        importButton.textContent = '导入中...';
+        try {
+            const content = await file.text();
+            await captureApi('/api/user/import', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({content, filename: file.name})
+            });
+            alert('用户数据导入成功，页面将刷新以加载新数据');
+            location.reload();
+        } catch (err) {
+            alert(`导入失败：${err.message}`);
+        } finally {
+            importButton.disabled = false;
+            importButton.textContent = '导入用户数据';
+            fileInput.value = '';
+        }
+    });
+
+    captureButton.addEventListener('click', openCaptureModal);
+
+    const modal = document.getElementById('capture-modal');
+    if (modal) {
+        modal.querySelector('.capture-modal-overlay').addEventListener('click', closeCaptureModal);
+        document.getElementById('capture-modal-close').addEventListener('click', closeCaptureModal);
+    }
+
+    document.getElementById('capture-detect-btn')?.addEventListener('click', async () => {
+        setCaptureBusy(true);
+        captureLog('正在检测设备...');
+        try {
+            const data = await captureApi('/api/capture/device');
+            const devices = data.devices || [];
+            if (devices.length === 0) {
+                captureSerial = null;
+                document.getElementById('capture-device-info').textContent = '未检测到已授权设备';
+                captureLog('未检测到设备，请检查 USB 调试与授权弹窗');
+                return;
+            }
+            captureSerial = devices[0].serial;
+            document.getElementById('capture-device-info').textContent =
+                `${devices[0].serial}${devices[0].model ? ` / ${devices[0].model}` : ''}`;
+            captureLog(`检测到 ${devices.length} 台设备，使用 ${captureSerial}`);
+        } catch (err) {
+            captureLog(`检测失败：${err.message}`);
+        } finally {
+            setCaptureBusy(false);
+        }
+    });
+
+    document.getElementById('capture-cert-btn')?.addEventListener('click', async () => {
+        if (!captureSerial) {
+            captureLog('请先检测设备');
+            return;
+        }
+        setCaptureBusy(true);
+        captureLog('正在生成并安装证书...');
+        try {
+            const data = await captureApi('/api/capture/cert', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({serial: captureSerial})
+            });
+            captureLog(`证书安装完成：${data.hash}`);
+        } catch (err) {
+            captureLog(`安装证书失败：${err.message}`);
+        } finally {
+            setCaptureBusy(false);
+        }
+    });
+
+    document.getElementById('capture-start-btn')?.addEventListener('click', async () => {
+        if (!captureSerial) {
+            captureLog('请先检测设备');
+            return;
+        }
+        setCaptureBusy(true);
+        captureLog('正在启动抓包代理...');
+        try {
+            await captureApi('/api/capture/start', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({serial: captureSerial})
+            });
+            captureShownLog = 0;
+            document.getElementById('capture-stop-btn').style.display = 'inline-block';
+            captureLog('抓包已启动，请在设备上打开游戏并登录');
+            pollCaptureStatus();
+        } catch (err) {
+            captureLog(`启动抓包失败：${err.message}`);
+        } finally {
+            setCaptureBusy(false);
+        }
+    });
+
+    document.getElementById('capture-stop-btn')?.addEventListener('click', async () => {
+        stopCapturePolling();
+        try {
+            await captureApi('/api/capture/stop', {method: 'POST'});
+            captureLog('抓包已停止');
+        } catch (err) {
+            captureLog(`停止抓包失败：${err.message}`);
+        }
+        document.getElementById('capture-stop-btn').style.display = 'none';
+    });
+}
+
+initUserDataTools();
+

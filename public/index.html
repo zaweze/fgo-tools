@@ -226,7 +226,12 @@
             <div class="filter-actions">
                 <button id="reset-filters" class="reset">重置筛选</button>
                 <button id="team-bond-planner-btn" class="team-bond-planner">组队牵绊规划</button>
+                <div class="filter-actions-right">
+                    <button id="import-user-data-btn" class="user-data">导入用户数据</button>
+                    <button id="capture-user-data-btn" class="user-data">用户数据抓包</button>
+                </div>
             </div>
+            <input type="file" id="import-user-file" accept=".json,.txt,.b64,application/json,text/plain" style="display:none">
 
             <div class="filter-summary" id="filter-summary">
                 当前显示: 全部从者
@@ -583,6 +588,26 @@
                 </div>
             </div>
         </div>
+    </div>
+</div>
+
+<!-- 用户数据抓包弹窗 -->
+<div id="capture-modal" class="capture-modal" aria-hidden="true">
+    <div class="capture-modal-overlay"></div>
+    <div class="capture-modal-content">
+        <div class="capture-modal-header">
+            <h3>用户数据抓包</h3>
+            <button id="capture-modal-close" class="capture-close" title="关闭">×</button>
+        </div>
+        <div class="capture-device-line">设备：<span id="capture-device-info">未检测</span></div>
+        <div class="capture-actions">
+            <button id="capture-detect-btn" class="capture-btn">检测设备</button>
+            <button id="capture-cert-btn" class="capture-btn">安装证书</button>
+            <button id="capture-start-btn" class="capture-btn primary">开始抓包</button>
+            <button id="capture-stop-btn" class="capture-btn danger" style="display:none">停止抓包</button>
+        </div>
+        <div class="capture-tip">需要 adb 已连接设备、设备已 root 并授权 su。开始抓包后请在设备上打开游戏并登录，等待 <code>/ac.php?_key=toplogin</code> 请求。</div>
+        <pre id="capture-log" class="capture-log"></pre>
     </div>
 </div>
 

@@ -5,6 +5,7 @@ const fsp = require('fs').promises;
 const JSONStream = require('JSONStream');
 const https = require('https');
 const config = require('../../config');
+const capture = require('../capture');
 
 const router = express.Router();
 
@@ -247,6 +248,14 @@ let userCache = {
     data: null,
     mtime: 0
 };
+
+// 用户数据（toplogin.json）被替换后，强制下一次请求重新解析
+function invalidateUserDataCaches() {
+    servantsCache.data = null;
+    userCache.data = null;
+    userCache.mtime = 0;
+    dataVersion++;
+}
 
 /**
  * 并发构建去重：几十 MB 的文件解析耗时以秒计，这期间内存缓存还是空的，
@@ -783,6 +792,90 @@ router.get('/event-detail/:id', async (req, res) => {
         console.error(`获取活动详情失败 (ID: ${req.params.id}):`, error);
         res.status(500).json({ error: `无法获取活动 ${req.params.id} 详情` });
     }
+});
+
+// ==================== 用户数据导入 / 抓包 ====================
+
+// 导入本地用户数据文件（JSON 或 base64 文本），覆盖 data/toplogin.json
+router.post('/user/import', express.json({limit: '50mb'}), async (req, res) => {
+    try {
+        let content = req.body && req.body.content;
+        if (typeof content !== 'string' || content.trim() === '') {
+            return res.status(400).json({error: '文件内容为空'});
+        }
+        content = content.trim();
+        let jsonText = content;
+        if (!jsonText.startsWith('{')) {
+            try {
+                const decoded = Buffer.from(content, 'base64').toString('utf8').trim();
+                if (decoded.startsWith('{')) jsonText = decoded;
+            } catch (err) {
+                // 不是 base64，后面统一报格式错误
+            }
+        }
+        let parsed;
+        try {
+            parsed = JSON.parse(jsonText);
+        } catch (err) {
+            return res.status(400).json({error: '不是有效的 JSON 或 Base64 用户数据'});
+        }
+        if (!parsed || typeof parsed !== 'object') {
+            return res.status(400).json({error: '用户数据格式不正确'});
+        }
+        const topPath = path.join(__dirname, '../../data/toplogin.json');
+        const tmpPath = `${topPath}.import.tmp`;
+        await fsp.writeFile(tmpPath, jsonText, 'utf8');
+        await fsp.rename(tmpPath, topPath);
+        invalidateUserDataCaches();
+        console.log(`API: 已导入用户数据（${jsonText.length} 字节）`);
+        res.json({success: true, size: jsonText.length});
+    } catch (error) {
+        console.error('导入用户数据失败:', error);
+        res.status(500).json({error: '导入用户数据失败：' + error.message});
+    }
+});
+
+// 检测 adb 设备
+router.get('/capture/device', async (req, res) => {
+    try {
+        res.json(await capture.detectDevices());
+    } catch (error) {
+        res.status(500).json({error: error.message});
+    }
+});
+
+// 生成并安装系统证书
+router.post('/capture/cert', async (req, res) => {
+    try {
+        const serial = req.body && req.body.serial;
+        res.json(await capture.installCertificate(serial));
+    } catch (error) {
+        res.status(500).json({error: error.message});
+    }
+});
+
+// 开始抓包（代理 + adb reverse + 设备全局代理）
+router.post('/capture/start', async (req, res) => {
+    try {
+        const serial = req.body && req.body.serial;
+        res.json(await capture.startCapture(serial, invalidateUserDataCaches));
+    } catch (error) {
+        res.status(500).json({error: error.message});
+    }
+});
+
+// 停止抓包并还原设备代理
+router.post('/capture/stop', async (req, res) => {
+    try {
+        res.json(await capture.stopCapture());
+    } catch (error) {
+        res.status(500).json({error: error.message});
+    }
+});
+
+// 抓包状态（前端轮询）
+router.get('/capture/status', (req, res) => {
+    res.json(capture.getStatus());
 });
 
 module.exports = router;
