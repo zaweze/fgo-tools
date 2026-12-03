@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { optimize } from '../public/optimal-bond-worker.js';
+import { optimize, buildCEDominance, comboIsDominated } from '../public/optimal-bond-worker.js';
 import { computeServantPoints } from '../public/modules/teamBondScore.js';
 import { matchesBondCETrait, getTraitCEBonusRate } from '../public/modules/bondBonusRules.js';
 
@@ -411,4 +411,38 @@ test('助战礼装排除后不会出现在方案里', () => {
         const support = row.team.find(m => m && m.isSupport);
         assert.ok(!support.ce || support.ce.universalType !== 'chaldea_teatime', '排除的助战礼装不应出现');
     }
+});
+
+test('CE dominance chain: superset coverage prunes dominated combos', () => {
+    // entry masks: starOrEvil covers all; livingHuman covers e0,e1; chaotic covers e0
+    const entries = [
+        {mask: 0b111},
+        {mask: 0b011},
+        {mask: 0b001}
+    ];
+    const traitIndex = new Map([
+        ['starOrEvil', 0],
+        ['livingHuman', 1],
+        ['chaoticAndSevenKnights', 2]
+    ]);
+    const ce = (trait, cost = 12) => ({type: 'trait', trait, name: trait, cost});
+    const lunch = {type: 'universal', universalType: 'chaldea_lunchtime', name: 'lunch', bonusRate: 0.1, cost: 12};
+    const star = ce('starOrEvil');
+    const living = ce('livingHuman');
+    const chaotic = ce('chaoticAndSevenKnights');
+
+    const dom = buildCEDominance([star, living, chaotic, lunch], entries, traitIndex, new Set(), false);
+    assert.ok(dom, 'dominance map should be built');
+    assert.ok(comboIsDominated([chaotic], dom), 'chaotic is dominated by living/star');
+    assert.ok(comboIsDominated([living], dom), 'living is dominated by star');
+    assert.ok(comboIsDominated([lunch], dom), 'lunch (10%) is dominated by trait (20%)');
+    assert.ok(!comboIsDominated([star], dom), 'star itself is not dominated');
+    assert.ok(!comboIsDominated([star, lunch], dom), 'single star copy already used, lunch can stay');
+    assert.ok(comboIsDominated([star, chaotic], dom), 'chaotic can be replaced by free living');
+
+    const twoStars = buildCEDominance([star, {...star}, lunch], entries, traitIndex, new Set(), false);
+    assert.ok(comboIsDominated([star, lunch], twoStars), 'second star copy is available');
+
+    const required = buildCEDominance([star, lunch], entries, traitIndex, new Set(['universal:chaldea_lunchtime']), false);
+    assert.ok(!comboIsDominated([lunch], required), 'required CE must not be pruned');
 });

@@ -116,6 +116,94 @@ function groupCEPoolByCost(ces) {
     return buckets;
 }
 
+// ==================== 礼装支配链剪枝 ====================
+// 同一 Cost 下，如果 A 的加成不低于 B，且 A 能覆盖 B 覆盖的所有形态，
+// 那么「含 B 不含 A」的组合都可以把 B 换成 A 而不变差，可以直接剪掉。
+// 多个支配者之间是传递链（A→B→C）：含 C 不含 B 会被剪，含 B 不含 A 也会被剪。
+function buildCEDominance(ces, entries, traitIndex, requiredKeys, isSupport) {
+    const pool = (ces || []).filter(ce => ce && ce.type !== 'none');
+    if (pool.length === 0 || entries.length === 0) return null;
+
+    const allMask = (1n << BigInt(entries.length)) - 1n;
+    const coverCache = new Map();
+    const coverOf = (ce) => {
+        if (ce.type === 'universal') return allMask;
+        if (ce.type !== 'trait') return 0n;
+        if (coverCache.has(ce.trait)) return coverCache.get(ce.trait);
+        const idx = traitIndex.get(ce.trait);
+        let mask = 0n;
+        if (idx !== undefined) {
+            for (let i = 0; i < entries.length; i++) {
+                if (entries[i].mask & (1 << idx)) mask |= (1n << BigInt(i));
+            }
+        }
+        coverCache.set(ce.trait, mask);
+        return mask;
+    };
+
+    const poolCounts = new Map();
+    const unique = new Map();
+    for (const ce of pool) {
+        const key = ceConstraintKey(ce);
+        poolCounts.set(key, (poolCounts.get(key) || 0) + 1);
+        if (unique.has(key)) continue;
+        unique.set(key, {
+            key,
+            type: ce.type,
+            cost: ce.cost || 12,
+            bonus: getCEBonusValue(ce, !!isSupport) * 100,
+            cover: coverOf(ce)
+        });
+    }
+
+    const dominators = new Map();
+    const list = [...unique.values()];
+    for (const a of list) {
+        for (const b of list) {
+            if (a.key === b.key) continue;
+            // 通用礼装之间已经由「同 Cost 前缀取加成最高」保证顺序，不需要再做支配过滤
+            if (a.type === 'universal' && b.type === 'universal') continue;
+            if (a.cost !== b.cost) continue; // 只做同 Cost 交换，避免改变礼装 Cost 配置
+            if (a.bonus < b.bonus) continue;
+            if (b.cover !== 0n && (b.cover & ~a.cover) !== 0n) continue;
+            const strict = a.bonus > b.bonus || a.cover !== b.cover;
+            if (!strict) continue;
+            if (!dominators.has(b.key)) dominators.set(b.key, new Set());
+            dominators.get(b.key).add(a.key);
+        }
+    }
+
+    const required = new Set();
+    if (requiredKeys) {
+        for (const key of requiredKeys) required.add(key);
+    }
+    // 没有任何支配关系时返回 null，调用方完全跳过过滤，避免空转
+    if (dominators.size === 0) return null;
+    return {dominators, poolCounts, requiredKeys: required};
+}
+
+// 组合里每张被支配的礼装，只要它的某个支配者还没用满（含 0 张），这个组合就是被支配的
+function comboIsDominated(combo, dominance) {
+    if (!dominance || dominance.dominators.size === 0) return false;
+    const counts = new Map();
+    for (const ce of combo) {
+        const key = ceConstraintKey(ce);
+        counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    for (const ce of combo) {
+        const key = ceConstraintKey(ce);
+        if (dominance.requiredKeys.has(key)) continue;
+        const dominators = dominance.dominators.get(key);
+        if (!dominators) continue;
+        for (const dominatorKey of dominators) {
+            const used = counts.get(dominatorKey) || 0;
+            const available = dominance.poolCounts.get(dominatorKey) || 0;
+            if (used < available) return true;
+        }
+    }
+    return false;
+}
+
 // 同一 Cost 下通用礼装只取加成最高的前 u 张（前缀支配）
 // 必选通用礼装会被排到桶首，保证前缀一定包含它们；最后再按 requiredCounts 过滤组合
 function expandOwnCECombos(config, ceBuckets, requiredCounts) {
@@ -960,12 +1048,23 @@ function optimize(payload, onProgress) {
     const portraitBranchEnabled = !!portraitCE && !portraitRequired;
     const ownCEPool = portraitBranchEnabled ? ownCEPoolSource.filter(ce => ce !== portraitCE) : ownCEPoolSource;
 
+    // 礼装支配链：同 Cost 内「覆盖集合包含且加成不低」的礼装可以互相替换
+    const useCEDominance = payload.cedominance !== false;
+    const ownCEDominance = useCEDominance ? buildCEDominance(ownCEPool, entries, traitIndex, requiredOwnCECounts.keys(), false) : null;
+    const supportCEDominance = useCEDominance ? buildCEDominance(supportCEPoolSource, entries, traitIndex, requiredSupportCECounts.keys(), true) : null;
+    let cePruned = 0;
+
     const supportCombosRaw = expandSupportCECombos(supportCEPoolSource, supportSlots, {
         respectDominance: requiredSupportCECounts.size === 0
     });
-    const supportCombos = requiredSupportCECounts.size > 0
+    let supportCombos = requiredSupportCECounts.size > 0
         ? supportCombosRaw.filter(combo => comboMeetsRequiredCEs(combo, requiredSupportCECounts))
         : supportCombosRaw;
+    if (supportCEDominance) {
+        const before = supportCombos.length;
+        supportCombos = supportCombos.filter(combo => !comboIsDominated(combo, supportCEDominance));
+        cePruned += before - supportCombos.length;
+    }
     if (supportCombos.length === 0) return reject('助战礼装约束下没有可用组合');
 
     const formsBySvt = new Map();
@@ -1055,7 +1154,12 @@ function optimize(payload, onProgress) {
                 && config.totalCost + portraitCost <= costLimit;
             const portraitDirect = canAddPortrait ? (portraitCE.directBonus || 0) : 0;
 
-            const ownCombos = expandOwnCECombos(config, ceBuckets, requiredOwnCECounts);
+            let ownCombos = expandOwnCECombos(config, ceBuckets, requiredOwnCECounts);
+            if (ownCEDominance) {
+                const before = ownCombos.length;
+                ownCombos = ownCombos.filter(combo => !comboIsDominated(combo, ownCEDominance));
+                cePruned += before - ownCombos.length;
+            }
             for (const ownCEs of ownCombos) {
                 const ownCEsForPlan = canAddPortrait ? [...ownCEs, portraitCE] : ownCEs;
                 for (const supportCEs of supportCombos) {
@@ -1137,10 +1241,11 @@ function optimize(payload, onProgress) {
             topResults,
             evaluationCount,
             dupSkipped,
+            cePruned,
             constraintError: '当前约束下没有可行方案（检查必选从者/礼装的 Cost、礼装位与职阶限制）'
         };
     }
-    return {topResults, evaluationCount, dupSkipped};
+    return {topResults, evaluationCount, dupSkipped, cePruned};
 }
 
 // ==================== Worker 桥接 ====================
@@ -1159,4 +1264,4 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
     };
 }
 
-export {optimize, evaluateSkeleton, buildEntries};
+export {optimize, evaluateSkeleton, buildEntries, buildCEDominance, comboIsDominated};
