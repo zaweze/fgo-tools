@@ -1136,34 +1136,63 @@ function optimize(payload, onProgress) {
     // ==================== DP 实验路径（正常模式、无必选/活动位） ====================
     // 枚举一次 Cost 骨架的职责改成「收集所有不同的礼装组合」，选人交给桶背包 DP。
     const runDPOptimize = () => {
-        const configs = generateAbstractCostConfigs(costLimit, ownCEPool, 'normal', ladder, 5, 0);
+        // 参考项目 GetCombination：礼装组合只枚举一次，不再按 Cost 骨架重复展开
+        const dpPool = [...ownCEPool];
+        if (portraitBranchEnabled) dpPool.push(portraitCE);
+        dpPool.sort((a, b) => getCEBonusValue(b, false) - getCEBonusValue(a, false));
+        const poolCounts = new Map();
+        const keyCost = new Map();
+        for (const ce of dpPool) {
+            const key = ceConstraintKey(ce);
+            poolCounts.set(key, (poolCounts.get(key) || 0) + 1);
+            keyCost.set(key, ce.cost || 12);
+        }
+
         const comboMap = new Map();
         const addCombo = (ces) => {
+            const ceCost = ces.reduce((sum, ce) => sum + (ce.cost || 12), 0);
+            if (ceCost > costLimit) return;
+            // 与参考项目一致：还有空礼装位、且预算够再塞一张时，不枚举少带礼装的分支
+            if (ces.length < ownCESlotLimit) {
+                const used = new Map();
+                for (const ce of ces) {
+                    const key = ceConstraintKey(ce);
+                    used.set(key, (used.get(key) || 0) + 1);
+                }
+                for (const [key, total] of poolCounts) {
+                    if ((used.get(key) || 0) >= total) continue;
+                    if ((keyCost.get(key) || 0) <= costLimit - ceCost) return;
+                }
+            }
             if (ownCEDominance && comboIsDominated(ces, ownCEDominance)) return;
             const key = ces.map(ceIdentityKey).sort().join('|');
             if (comboMap.has(key)) return;
-            const ceCost = ces.reduce((sum, ce) => sum + (ce.cost || 12), 0);
-            if (ceCost > costLimit) return;
             comboMap.set(key, {ces, ceCost});
         };
-        for (const config of configs) {
-            for (const ownCEs of expandOwnCECombos(config, ceBuckets, requiredOwnCECounts)) {
-                addCombo(ownCEs);
-                if (portraitBranchEnabled && ownCEs.length < ownCESlotLimit) {
-                    const withPortrait = [...ownCEs, portraitCE];
-                    const cost = withPortrait.reduce((sum, ce) => sum + (ce.cost || 12), 0);
-                    if (cost <= costLimit) addCombo(withPortrait);
-                }
+        const picked = [];
+        const dfsCombos = (start, cost) => {
+            addCombo([...picked]);
+            if (picked.length >= ownCESlotLimit) return;
+            for (let i = start; i < dpPool.length; i++) {
+                const ce = dpPool[i];
+                const ceCost = ce.cost || 12;
+                if (cost + ceCost > costLimit) continue;
+                picked.push(ce);
+                dfsCombos(i + 1, cost + ceCost);
+                picked.pop();
             }
-        }
+        };
+        dfsCombos(0, 0);
 
-        let bestBuckets = null;
-        let bestRateVector = null;
-        let bestUniversal = 0;
-        let bestDirect = 0;
         const topResults = [];
         let evaluationCount = 0;
         let dupSkipped = 0;
+        // DP 表在整个 DP 路径内复用，避免每个礼装/助战上下文重新分配
+        const dpStride = costLimit + 1;
+        const dpStateCount = 6 * dpStride;
+        const dpBuf = new Int32Array(dpStateCount);
+        const nextBuf = new Int32Array(dpStateCount);
+        const choiceBufs = Array.from({length: groups.size}, () => new Int8Array(dpStateCount));
 
         const multipliersFor = (supportPos) => {
             const teamBonus = supportPos < 3 ? 0.04 : 0;
@@ -1241,6 +1270,8 @@ function optimize(payload, onProgress) {
 
                 const bestByPos = new Map();
                 const remainingBudget = costLimit - ceCost;
+                // 复用 runDPOptimize 开头预分配的 DP 表
+                const stride = dpStride;
                 for (let P = 0; P <= 5; P++) {
                     const providers = uniqueProviders.slice(0, P);
                     if (providers.length < P) break;
@@ -1251,53 +1282,66 @@ function optimize(payload, onProgress) {
                     const usedProviderIds = new Set(providers.map(entry => String(entry.svt.id)));
                     const radiation = Math.floor(CONTEXT.baseBond * 25 * P / 100);
 
-                    const dp = Array.from({length: earnerSlots + 1}, () => new Float64Array(earnerBudget + 1).fill(-Infinity));
-                    dp[0][0] = 0;
-                    const choices = [];
-                    for (const bucket of bucketsForPlan) {
+                    for (let s = 0; s <= earnerSlots; s++) {
+                        dpBuf.fill(-1, s * stride, s * stride + earnerBudget + 1);
+                    }
+                    dpBuf[0] = 0;
+                    let current = dpBuf;
+                    let next = nextBuf;
+                    const bucketItems = [];
+                    for (let b = 0; b < bucketsForPlan.length; b++) {
+                        const bucket = bucketsForPlan[b];
                         const items = bucket.candidates.filter(item => !usedProviderIds.has(String(item.entry.svt.id)));
-                        const next = Array.from({length: earnerSlots + 1}, () => new Float64Array(earnerBudget + 1).fill(-Infinity));
-                        const choice = Array.from({length: earnerSlots + 1}, () => new Int8Array(earnerBudget + 1).fill(-1));
+                        const points = items.map(item => item.base + radiation);
                         const prefix = [0];
-                        for (const item of items) prefix.push(prefix[prefix.length - 1] + item.base + radiation);
+                        for (const point of points) prefix.push(prefix[prefix.length - 1] + point);
+                        bucketItems.push(items);
+                        for (let s = 0; s <= earnerSlots; s++) {
+                            next.fill(-1, s * stride, s * stride + earnerBudget + 1);
+                        }
+                        choiceBufs[b].fill(-1);
                         for (let usedSlots = 0; usedSlots <= earnerSlots; usedSlots++) {
+                            const row = usedSlots * stride;
+                            const maxTake = Math.min(items.length, earnerSlots - usedSlots);
                             for (let cost = 0; cost <= earnerBudget; cost++) {
-                                const value = dp[usedSlots][cost];
-                                if (value === -Infinity) continue;
-                                const maxTake = Math.min(items.length, earnerSlots - usedSlots);
+                                const value = current[row + cost];
+                                if (value < 0) continue;
                                 for (let take = 0; take <= maxTake; take++) {
                                     const newCost = cost + take * bucket.cost;
                                     if (newCost > earnerBudget) break;
                                     const newValue = value + prefix[take];
-                                    if (newValue > next[usedSlots + take][newCost]) {
-                                        next[usedSlots + take][newCost] = newValue;
-                                        choice[usedSlots + take][newCost] = take;
+                                    const idx = (usedSlots + take) * stride + newCost;
+                                    if (newValue > next[idx]) {
+                                        next[idx] = newValue;
+                                        choiceBufs[b][idx] = take;
                                     }
                                 }
                             }
                         }
-                        dp.splice(0, dp.length, ...next);
-                        choices.push({bucket, items, choice});
+                        const swap = current;
+                        current = next;
+                        next = swap;
                     }
 
                     let bestCost = -1;
-                    let bestValue = -Infinity;
+                    let bestValue = -1;
                     for (let cost = 0; cost <= earnerBudget; cost++) {
-                        if (dp[earnerSlots][cost] > bestValue) {
-                            bestValue = dp[earnerSlots][cost];
+                        const value = current[earnerSlots * stride + cost];
+                        if (value > bestValue) {
+                            bestValue = value;
                             bestCost = cost;
                         }
                     }
-                    if (bestValue === -Infinity) continue;
+                    if (bestValue < 0) continue;
 
                     let remainingSlots = earnerSlots;
                     let remainingCost = bestCost;
                     const chosen = [];
                     const seenIds = new Set();
                     let duplicate = false;
-                    for (let b = choices.length - 1; b >= 0; b--) {
-                        const {bucket, items, choice} = choices[b];
-                        const take = choice[remainingSlots][remainingCost];
+                    for (let b = bucketItems.length - 1; b >= 0; b--) {
+                        const items = bucketItems[b];
+                        const take = choiceBufs[b][remainingSlots * stride + remainingCost];
                         if (take < 0) continue;
                         for (let i = 0; i < take; i++) {
                             const item = items[i];
@@ -1317,7 +1361,7 @@ function optimize(payload, onProgress) {
                         }
                         if (duplicate) break;
                         remainingSlots -= take;
-                        remainingCost -= take * bucket.cost;
+                        remainingCost -= take * bucketsForPlan[b].cost;
                     }
                     if (duplicate || remainingSlots !== 0 || remainingCost !== 0) continue;
 
