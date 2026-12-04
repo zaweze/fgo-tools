@@ -523,3 +523,72 @@ test('DP path applies event self bonus like enumeration', () => {
     assert.ok(dp.topResults.length > 0);
     assert.equal(dp.topResults[0].totalScore, enumerated.topResults[0].totalScore);
 });
+
+test('DP handles fewer than five eligible servants', () => {
+    const servants = Array.from({length: 4}, (_, i) => makeServant({id: 70 + i, name: 'dp-small' + i, cost: 8}));
+    const opts = {servants, costLimit: 60};
+    const enumerated = runOptimize(opts);
+    const dp = runOptimize({...opts, algorithm: 'dp'});
+    assert.ok(dp.topResults.length > 0);
+    assert.equal(dp.topResults[0].totalScore, enumerated.topResults[0].totalScore);
+    assert.equal(dp.topResults[0].team.filter(m => m && !m.isSupport && m.servant.id < 70).length, 0);
+});
+
+test('DP handles grand mode like enumeration', () => {
+    const grand = makeServant({id: 99, name: 'grand', cost: 12});
+    grand.isGrandSvt = true;
+    const servants = [
+        makeServant({id: 81, name: 'g1', cost: 8}),
+        makeServant({id: 82, name: 'g2', cost: 8}),
+        makeServant({id: 83, name: 'g3', cost: 8}),
+        makeServant({id: 84, name: 'g4', cost: 8}),
+        makeServant({id: 85, name: 'g5', cost: 8}),
+        grand
+    ];
+    const payload = {
+        costLimit: 117,
+        cePool: [
+            {type: 'universal', universalType: 'chaldea_lunchtime', name: 'lunch', bonusRate: 0.1, cost: 12},
+            {type: 'universal', universalType: 'bond_5_ce', name: 'bond5', bonusRate: 0.05, cost: 12}
+        ],
+        supportCEPool: [],
+        servantPool: servants,
+        mode: 'grand',
+        selectedClass: 'saber',
+        grandServants: [grand],
+        baseBond: 1000,
+        constraints: {},
+        userOptions: {baseBond: 1000, servantOwned: true, servantUpgradable: true}
+    };
+    const enumerated = optimize(payload);
+    const dp = optimize({...payload, algorithm: 'dp'});
+    assert.ok(dp.topResults.length > 0);
+    assert.equal(dp.topResults[0].totalScore, enumerated.topResults[0].totalScore);
+    assert.ok(dp.topResults[0].team.some(m => m && String(m.servant.id) === '99'));
+});
+
+test('DP handles multi-form required servant', () => {
+    const required = makeServant({
+        id: 201,
+        name: 'multi',
+        cost: 8,
+        forms: [
+            {k: 'asc0', n: 'a0', c: 8, t: []},
+            {k: 'asc3', n: 'a3', c: 12, t: []}
+        ]
+    });
+    const servants = [
+        required,
+        makeServant({id: 202, name: 'm2', cost: 8}),
+        makeServant({id: 203, name: 'm3', cost: 8}),
+        makeServant({id: 204, name: 'm4', cost: 8}),
+        makeServant({id: 205, name: 'm5', cost: 8}),
+        makeServant({id: 206, name: 'm6', cost: 8})
+    ];
+    const opts = {servants, costLimit: 80, constraints: {requiredServantIds: ['201']}};
+    const enumerated = runOptimize(opts);
+    const dp = runOptimize({...opts, algorithm: 'dp'});
+    assert.ok(dp.topResults.length > 0);
+    assert.equal(dp.topResults[0].totalScore, enumerated.topResults[0].totalScore);
+    assert.ok(dp.topResults[0].team.some(m => m && !m.isSupport && String(m.servant.id) === '201'));
+});

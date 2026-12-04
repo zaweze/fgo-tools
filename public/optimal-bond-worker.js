@@ -1136,7 +1136,11 @@ function optimize(payload, onProgress) {
 
     // ==================== DP 实验路径（正常模式、无必选/活动位） ====================
     // 枚举一次 Cost 骨架的职责改成「收集所有不同的礼装组合」，选人交给桶背包 DP。
-    const runDPOptimize = () => {
+    const runDPOptimize = (dpGrandEntry = null) => {
+        const dpEligible = new Set(entries
+            .filter(entry => entry.upgradable || (entry.is15 && !entry.upgradable))
+            .map(entry => entry.svtKey)).size;
+        const useDummySlots = dpEligible < 5;
         // 参考项目 GetCombination：礼装组合只枚举一次，不再按 Cost 骨架重复展开
         const dpPool = [...ownCEPool];
         if (portraitBranchEnabled) dpPool.push(portraitCE);
@@ -1151,7 +1155,11 @@ function optimize(payload, onProgress) {
 
         const comboMap = new Map();
         const addCombo = (ces) => {
-            const ceCost = ces.reduce((sum, ce) => sum + (ce.cost || 12), 0);
+            let ceCost = ces.reduce((sum, ce) => sum + (ce.cost || 12), 0);
+            // 戴冠战：冠位从者的额外礼装槽免费，扣掉组合里最贵的一张
+            if (dpGrandEntry && ces.length > 0) {
+                ceCost -= Math.max(...ces.map(ce => ce.cost || 12));
+            }
             if (ceCost > costLimit) return;
             if (requiredOwnCECounts.size > 0 && !comboMeetsRequiredCEs(ces, requiredOwnCECounts)) return;
             // 与参考项目一致：还有空礼装位、且预算够再塞一张时，不枚举少带礼装的分支
@@ -1187,8 +1195,47 @@ function optimize(payload, onProgress) {
         dfsCombos(0, 0);
 
         // 必选从者 / 活动 provider 作为 mandatory 的 DP 路径（约束场景，结构更直接）
-        const requiredEntries = [...requiredBySvt.values()].map(list => list[0]);
+        const requiredLists = [...requiredBySvt.values()];
+        const requiredAssignments = [];
+        const buildRequiredAssignments = (index, chosen) => {
+            if (index === requiredLists.length) {
+                requiredAssignments.push([...chosen]);
+                return;
+            }
+            for (const entry of requiredLists[index]) {
+                if (chosen.some(item => item.svtKey === entry.svtKey)) continue;
+                if (entry.exclusiveGroup && chosen.some(item => item.exclusiveGroup === entry.exclusiveGroup)) continue;
+                chosen.push(entry);
+                buildRequiredAssignments(index + 1, chosen);
+                chosen.pop();
+            }
+        };
+        buildRequiredAssignments(0, []);
+        const hasRequired = requiredLists.length > 0;
         const hasPartyProvider = partyStates.some(state => state.entries.length > 0);
+        // 允许少人队：空槽用 0 收益、0 Cost 的占位候选补满，出队时再剔除
+        const makeDummyBucket = () => ({
+            cost: 0,
+            providers: [],
+            items: [],
+            dummy: true,
+            candidates: Array.from({length: 5}, (_, index) => ({
+                dummy: true,
+                base: 0,
+                entry: {
+                    dummy: true,
+                    svtKey: `__dummy${index}`,
+                    cost: 0,
+                    upgradable: false,
+                    is15: false,
+                    required: false,
+                    exclusiveGroup: null,
+                    mask: 0,
+                    svt: {id: `__dummy${index}`, name: '', className: '', cost: 0},
+                    form: {k: 'dummy', n: '', c: 0, t: []}
+                }
+            }))
+        });
         const runDPConstrained = () => {
             const constrainedResults = [];
             let constrainedEvaluations = 0;
@@ -1231,6 +1278,7 @@ function optimize(payload, onProgress) {
                     }
 
                     for (const partyState of partyStates) {
+                        for (const assignment of requiredAssignments) {
                         const partyPercent = partyState.percent || 0;
                         const excludedIds = partyState.excluded || new Set();
                         const mandatory = [];
@@ -1248,7 +1296,8 @@ function optimize(payload, onProgress) {
                             mandatoryIds.add(entry.svtKey);
                             if (entry.exclusiveGroup) mandatoryGroups.add(entry.exclusiveGroup);
                         };
-                        for (const entry of requiredEntries) addMandatory(entry);
+                        for (const entry of assignment) addMandatory(entry);
+                        if (dpGrandEntry) addMandatory(dpGrandEntry);
                         for (const entry of partyState.entries) addMandatory(entry);
                         if (invalid) continue;
 
@@ -1280,6 +1329,7 @@ function optimize(payload, onProgress) {
                                 .slice(0, MAX_BUCKET_CANDIDATES);
                             bucketsForPlan.push({cost, candidates, providers, items: []});
                         }
+                        if (useDummySlots) bucketsForPlan.push(makeDummyBucket());
                         const providerIds = new Set();
                         const uniqueProviders = [];
                         for (const bucket of bucketsForPlan) {
@@ -1311,7 +1361,7 @@ function optimize(payload, onProgress) {
                                 const next = Array.from({length: earnerSlots + 1}, () => new Float64Array(earnerBudget + 1).fill(-Infinity));
                                 const choice = Array.from({length: earnerSlots + 1}, () => new Int8Array(earnerBudget + 1).fill(-1));
                                 const prefix = [0];
-                                for (const item of items) prefix.push(prefix[prefix.length - 1] + item.base + radiation);
+                                for (const item of items) prefix.push(prefix[prefix.length - 1] + (item.dummy ? 0 : item.base + radiation));
                                 for (let usedSlots = 0; usedSlots <= earnerSlots; usedSlots++) {
                                     for (let cost = 0; cost <= earnerBudget; cost++) {
                                         const value = dp[usedSlots][cost];
@@ -1353,6 +1403,7 @@ function optimize(payload, onProgress) {
                                 if (take < 0) continue;
                                 for (let i = 0; i < take; i++) {
                                     const item = items[i];
+                                    if (item.dummy) continue;
                                     const id = item.entry.svtKey;
                                     if (usedProviderIds.has(id) || seenIds.has(id)) {
                                         duplicate = true;
@@ -1407,10 +1458,11 @@ function optimize(payload, onProgress) {
                                     chosen: best.chosen,
                                     providerEntries: best.providers
                                 },
-                                buckets: bucketsForPlan,
+                                buckets: bucketsForPlan.filter(bucket => !bucket.dummy),
                                 reserved: best.mandatory
                             };
-                            const team = buildTeamPlan(result, ces, supportCEs, supportPos, null, 'normal');
+                            const team = buildTeamPlan(result, ces, supportCEs, supportPos,
+                                dpGrandEntry, dpGrandEntry ? 'grand' : 'normal');
                             const inserted = insertTopResult(constrainedResults, {
                                 totalScore: best.total,
                                 team,
@@ -1420,6 +1472,7 @@ function optimize(payload, onProgress) {
                             if (inserted === 'dup') constrainedDups++;
                         }
                         constrainedEvaluations++;
+                        }
                     }
                 }
             }
@@ -1439,7 +1492,7 @@ function optimize(payload, onProgress) {
         const dpStateCount = 6 * dpStride;
         const dpBuf = new Int32Array(dpStateCount);
         const nextBuf = new Int32Array(dpStateCount);
-        const choiceBufs = Array.from({length: groups.size}, () => new Int8Array(dpStateCount));
+        const choiceBufs = Array.from({length: groups.size + 1}, () => new Int8Array(dpStateCount));
         const prefixBuf = new Int32Array(MAX_BUCKET_CANDIDATES + 1);
 
         const multipliersFor = (supportPos) => {
@@ -1451,7 +1504,7 @@ function optimize(payload, onProgress) {
             return multipliers.sort((a, b) => b - a);
         };
 
-        if (requiredEntries.length > 0 || hasPartyProvider) {
+        if (hasRequired || hasPartyProvider || dpGrandEntry) {
             return runDPConstrained();
         }
 
@@ -1510,6 +1563,7 @@ function optimize(payload, onProgress) {
                         .slice(0, MAX_BUCKET_CANDIDATES);
                     bucketsForPlan.push({cost, candidates, providers, items: []});
                 }
+                if (useDummySlots) bucketsForPlan.push(makeDummyBucket());
                 const allProviders = bucketsForPlan.flatMap(bucket => bucket.providers);
                 const providerIds = new Set();
                 const uniqueProviders = [];
@@ -1550,7 +1604,7 @@ function optimize(payload, onProgress) {
                         }
                         prefixBuf[0] = 0;
                         for (let i = 0; i < items.length; i++) {
-                            prefixBuf[i + 1] = prefixBuf[i] + items[i].base + radiation;
+                            prefixBuf[i + 1] = prefixBuf[i] + (items[i].dummy ? 0 : items[i].base + radiation);
                         }
                         const prefix = prefixBuf;
                         for (let s = 0; s <= earnerSlots; s++) {
@@ -1602,6 +1656,7 @@ function optimize(payload, onProgress) {
                         if (take < 0) continue;
                         for (let i = 0; i < take; i++) {
                             const item = items[i];
+                            if (item.dummy) continue;
                             const id = item.entry.svtKey;
                             if (usedProviderIds.has(id) || seenIds.has(id)) {
                                 duplicate = true;
@@ -1655,7 +1710,8 @@ function optimize(payload, onProgress) {
                         buckets: bucketsForPlan,
                         reserved: []
                     };
-                    const team = buildTeamPlan(result, ces, supportCEs, supportPos, null, 'normal');
+                    const team = buildTeamPlan(result, ces, supportCEs, supportPos,
+                        dpGrandEntry, dpGrandEntry ? 'grand' : 'normal');
                     const inserted = insertTopResult(topResults, {
                         totalScore: best.total,
                         team,
@@ -1671,13 +1727,41 @@ function optimize(payload, onProgress) {
         return {topResults, evaluationCount, dupSkipped, cePruned: 0};
     };
 
-    const requiredHasMultipleForms = [...requiredBySvt.values()].some(list => list.length > 1);
-    // DP 固定按 5 个槽位建表；池里凑不满 5 个可用从者时回退枚举，避免漏掉少人队
-    const dpEligibleCount = new Set(entries
-        .filter(entry => entry.upgradable || (entry.is15 && !entry.upgradable))
-        .map(entry => entry.svtKey)).size;
-    if (payload.algorithm === 'dp' && mode === 'normal' && !requiredHasMultipleForms && dpEligibleCount >= 5) {
-        return runDPOptimize();
+    if (payload.algorithm === 'dp') {
+        if (mode === 'normal') {
+            const result = runDPOptimize();
+            if (result.topResults.length > 0) return result;
+        }
+        if (mode === 'grand') {
+            const grandEntriesBySvt = new Map();
+            let allHaveEntries = true;
+            for (const grand of grandCandidates) {
+                const entry = entries.find(item => String(item.svt.id) === String(grand.id) && !item.is15);
+                if (!entry) {
+                    allHaveEntries = false;
+                    break;
+                }
+                grandEntriesBySvt.set(String(grand.id), entry);
+            }
+            if (allHaveEntries) {
+                const merged = [];
+                let evaluationCount = 0;
+                let dupSkipped = 0;
+                let cePruned = 0;
+                for (const grand of grandCandidates) {
+                    const result = runDPOptimize(grandEntriesBySvt.get(String(grand.id)));
+                    evaluationCount += result.evaluationCount;
+                    dupSkipped += result.dupSkipped;
+                    cePruned += result.cePruned || 0;
+                    for (const item of result.topResults) {
+                        insertTopResult(merged, item);
+                    }
+                }
+                if (merged.length > 0) {
+                    return {topResults: merged, evaluationCount, dupSkipped, cePruned};
+                }
+            }
+        }
     }
 
     const shard = payload.shard || null;
