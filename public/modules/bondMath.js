@@ -145,7 +145,12 @@ export function buildOwnCEPool(userOptions) {
     if (userOptions.ownUniversal25 !== false) {
         const config = UNIVERSAL_BOND_CES.universal_2_5;
         if (config) {
-            const max = Math.max(1, Math.min(config.maxCount || 3, userOptions.ownUniversal25Max || config.maxCount || 3));
+            const slots = (typeof window !== 'undefined' && window.currentTeamMode === 'grand') ? 6 : 5;
+            const betterCopies = (userOptions.ownLunch !== false ? 1 : 0)
+                + (userOptions.ownBond5 !== false ? (userOptions.ownBond5Max || 4) : 0);
+            // 高加成通用礼装已经能填满礼装位时，2.5% 不可能进入最优解，不再送入 DFS
+            const wanted = Math.min(config.maxCount || 3, Math.max(0, slots - betterCopies));
+            const max = Math.max(0, Math.min(config.maxCount || 3, userOptions.ownUniversal25Max || config.maxCount || 3, wanted));
             for (let i = 0; i < max; i++) {
                 cePool.push({
                     type: 'universal',
@@ -252,8 +257,13 @@ export function buildSupportCEPool(userOptions) {
         });
     }
 
-    // 助战 5% 通用礼装（助战只带 1 张）
-    if (userOptions.supportBond5 !== false) {
+    const supportSlots = (typeof window !== 'undefined' && window.currentTeamMode === 'grand') ? 2 : 1;
+    const supportBetterCopies = (userOptions.supportTea !== false ? 1 : 0)
+        + (userOptions.supportLunch !== false ? 1 : 0);
+
+    // 助战 5% 通用礼装（助战只带 1 张；午茶/午餐已覆盖全部助战位时跳过）
+    let supportBond5Added = false;
+    if (userOptions.supportBond5 !== false && supportBetterCopies < supportSlots) {
         const config = UNIVERSAL_BOND_CES.bond_5_ce;
         supportCEPool.push({
             type: 'universal',
@@ -262,10 +272,12 @@ export function buildSupportCEPool(userOptions) {
             bonusRate: config.bonusRate,
             cost: config.cost || 12
         });
+        supportBond5Added = true;
     }
 
     // 助战也可携带 2.5% 通用礼装
-    if (userOptions.supportUniversal25 !== false) {
+    if (userOptions.supportUniversal25 !== false
+        && supportBetterCopies + (supportBond5Added ? 1 : 0) < supportSlots) {
         const config = UNIVERSAL_BOND_CES.universal_2_5;
         if (config) {
             supportCEPool.push({

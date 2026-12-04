@@ -111,7 +111,8 @@ function buildCEDominance(ces, entries, traitIndex, requiredKeys, isSupport) {
     for (const a of list) {
         for (const b of list) {
             if (a.key === b.key) continue;
-            // 通用礼装之间已经由「同 Cost 前缀取加成最高」保证顺序，不需要再做支配过滤
+            // 通用礼装已在池级按「更高加成的副本能否填满礼装位」整体剪枝，
+            // 这里不再逐组合做通用→通用支配，避免大组合表上的额外扫描开销。
             if (a.type === 'universal' && b.type === 'universal') continue;
             if (a.cost !== b.cost) continue; // 只做同 Cost 交换，避免改变礼装 Cost 配置
             if (a.bonus < b.bonus) continue;
@@ -152,6 +153,36 @@ function comboIsDominated(combo, dominance) {
         }
     }
     return false;
+}
+
+// 通用礼装池级剪枝：如果同 Cost 下「加成更高的通用礼装副本数」已经 >= 礼装位数量，
+// 低加成通用礼装（如 2.5%、助战 5%）不可能进入最优组合，直接从池里移除。
+function pruneDominatedUniversalPool(ces, slots, requiredCounts, isSupport = false) {
+    const universals = (ces || []).filter(ce => ce && ce.type === 'universal' && getCEDirectValue(ce) === 0);
+    if (universals.length < 2 || slots <= 0) return ces;
+
+    const counts = new Map();
+    for (const ce of universals) {
+        const key = ceConstraintKey(ce);
+        counts.set(key, (counts.get(key) || 0) + 1);
+    }
+
+    const dominatedKeys = new Set();
+    for (const ce of universals) {
+        const key = ceConstraintKey(ce);
+        if (dominatedKeys.has(key) || (requiredCounts && requiredCounts.has(key))) continue;
+        const bonus = getCEBonusValue(ce, isSupport);
+        let betterCopies = 0;
+        for (const other of universals) {
+            if (other === ce || other.cost !== ce.cost) continue;
+            if (getCEBonusValue(other, isSupport) <= bonus) continue;
+            betterCopies += counts.get(ceConstraintKey(other)) || 0;
+        }
+        if (betterCopies >= slots) dominatedKeys.add(key);
+    }
+
+    if (dominatedKeys.size === 0) return ces;
+    return ces.filter(ce => !dominatedKeys.has(ceConstraintKey(ce)));
 }
 
 // 同一 Cost 下通用礼装只取加成最高的前 u 张（前缀支配）
@@ -612,15 +643,27 @@ function optimize(payload, onProgress) {
     const portraitCE = ownCEPoolSource.find(ce => ce && ce.universalType === 'hero_portrait') || null;
     const portraitRequired = !!portraitCE && requiredOwnCECounts.has(ceConstraintKey(portraitCE));
     const portraitBranchEnabled = !!portraitCE && !portraitRequired;
-    const ownCEPool = portraitBranchEnabled ? ownCEPoolSource.filter(ce => ce !== portraitCE) : ownCEPoolSource;
-
-    // 礼装支配链：同 Cost 内「覆盖集合包含且加成不低」的礼装可以互相替换
+    const ownCEPoolBase = portraitBranchEnabled ? ownCEPoolSource.filter(ce => ce !== portraitCE) : ownCEPoolSource;
     const useCEDominance = payload.cedominance !== false;
-    const ownCEDominance = useCEDominance ? buildCEDominance(ownCEPool, entries, traitIndex, requiredOwnCECounts.keys(), false) : null;
-    const supportCEDominance = useCEDominance ? buildCEDominance(supportCEPoolSource, entries, traitIndex, requiredSupportCECounts.keys(), true) : null;
     let cePruned = 0;
 
-    const supportCombosRaw = expandSupportCECombos(supportCEPoolSource, supportSlots, {
+    // 礼装池级剪枝：2.5% 会被 5%/午餐/午茶完全替代，助战 5%/2.5% 同理
+    let ownCEPool = ownCEPoolBase;
+    let supportCEPoolPruned = supportCEPoolSource;
+    if (useCEDominance) {
+        const ownBefore = ownCEPool.length;
+        ownCEPool = pruneDominatedUniversalPool(ownCEPool, ownCESlotLimit, requiredOwnCECounts, false);
+        cePruned += ownBefore - ownCEPool.length;
+        const supportBefore = supportCEPoolPruned.length;
+        supportCEPoolPruned = pruneDominatedUniversalPool(supportCEPoolPruned, supportSlots, requiredSupportCECounts, true);
+        cePruned += supportBefore - supportCEPoolPruned.length;
+    }
+
+    // 礼装支配链：同 Cost 内「覆盖集合包含且加成不低」的礼装可以互相替换
+    const ownCEDominance = useCEDominance ? buildCEDominance(ownCEPool, entries, traitIndex, requiredOwnCECounts.keys(), false) : null;
+    const supportCEDominance = useCEDominance ? buildCEDominance(supportCEPoolPruned, entries, traitIndex, requiredSupportCECounts.keys(), true) : null;
+
+    const supportCombosRaw = expandSupportCECombos(supportCEPoolPruned, supportSlots, {
         respectDominance: requiredSupportCECounts.size === 0
     });
     let supportCombos = requiredSupportCECounts.size > 0
@@ -663,6 +706,7 @@ function optimize(payload, onProgress) {
 
     // ==================== DP 实验路径（正常模式、无必选/活动位） ====================
     // 枚举一次 Cost 骨架的职责改成「收集所有不同的礼装组合」，选人交给桶背包 DP。
+    const dpComboCache = new Map();
     const runDPOptimize = (dpGrandEntry = null) => {
         const useDummySlots = true;
         // 参考项目 GetCombination：礼装组合只枚举一次，不再按 Cost 骨架重复展开
@@ -677,34 +721,40 @@ function optimize(payload, onProgress) {
             keyCost.set(key, ce.cost || 12);
         }
 
-        const comboMap = new Map();
-        const addCombo = (ces) => {
-            let ceCost = ces.reduce((sum, ce) => sum + (ce.cost || 12), 0);
-            // 戴冠战：冠位从者的额外礼装槽免费，扣掉组合里最贵的一张
-            if (dpGrandEntry && ces.length > 0) {
-                ceCost -= Math.max(...ces.map(ce => ce.cost || 12));
-            }
-            if (ceCost > costLimit) return;
-            if (requiredOwnCECounts.size > 0 && !comboMeetsRequiredCEs(ces, requiredOwnCECounts)) return;
-            if (ownCEDominance && comboIsDominated(ces, ownCEDominance)) return;
-            const key = ces.map(ceIdentityKey).sort().join('|');
-            if (comboMap.has(key)) return;
-            comboMap.set(key, {ces, ceCost});
-        };
-        const picked = [];
-        const dfsCombos = (start, cost) => {
-            addCombo([...picked]);
-            if (picked.length >= ownCESlotLimit) return;
-            for (let i = start; i < dpPool.length; i++) {
-                const ce = dpPool[i];
-                const ceCost = ce.cost || 12;
-                if (cost + ceCost > costLimit) continue;
-                picked.push(ce);
-                dfsCombos(i + 1, cost + ceCost);
-                picked.pop();
-            }
-        };
-        dfsCombos(0, 0);
+        // 同一轮优化里礼装池固定，戴冠战多个冠位候选共用同一份组合表，避免重复 DFS
+        const comboCacheKey = dpGrandEntry ? 'grand' : 'normal';
+        let comboMap = dpComboCache.get(comboCacheKey);
+        if (!comboMap) {
+            comboMap = new Map();
+            const addCombo = (ces) => {
+                let ceCost = ces.reduce((sum, ce) => sum + (ce.cost || 12), 0);
+                // 戴冠战：冠位从者的额外礼装槽免费，扣掉组合里最贵的一张
+                if (dpGrandEntry && ces.length > 0) {
+                    ceCost -= Math.max(...ces.map(ce => ce.cost || 12));
+                }
+                if (ceCost > costLimit) return;
+                if (requiredOwnCECounts.size > 0 && !comboMeetsRequiredCEs(ces, requiredOwnCECounts)) return;
+                if (ownCEDominance && comboIsDominated(ces, ownCEDominance)) return;
+                const key = ces.map(ceIdentityKey).sort().join('|');
+                if (comboMap.has(key)) return;
+                comboMap.set(key, {ces, ceCost});
+            };
+            const picked = [];
+            const dfsCombos = (start, cost) => {
+                addCombo([...picked]);
+                if (picked.length >= ownCESlotLimit) return;
+                for (let i = start; i < dpPool.length; i++) {
+                    const ce = dpPool[i];
+                    const ceCost = ce.cost || 12;
+                    if (cost + ceCost > costLimit) continue;
+                    picked.push(ce);
+                    dfsCombos(i + 1, cost + ceCost);
+                    picked.pop();
+                }
+            };
+            dfsCombos(0, 0);
+            dpComboCache.set(comboCacheKey, comboMap);
+        }
 
         // 必选从者 / 活动 provider 作为 mandatory 的 DP 路径（约束场景，结构更直接）
         const requiredLists = [...requiredBySvt.values()];
@@ -1276,7 +1326,7 @@ function optimize(payload, onProgress) {
             }
         }
 
-        return {topResults, evaluationCount, dupSkipped, cePruned: 0};
+        return {topResults, evaluationCount, dupSkipped, cePruned};
     };
 
         if (mode === 'normal') {
