@@ -2700,13 +2700,19 @@ function resetSlotPlan(index) {
 
 function setSlotRole(index, role) {
     cancelSlotCalculation();
+    const plan = slotPlans[index];
+    if (role === 'support' && plan.role === 'support') return true;
+    let movedSupportCE = null;
+    let hadOldSupport = false;
     if (role === 'support') {
-        // 好友助战唯一：其他位置如果已经设为好友助战，先重置
-        slotPlans.forEach((plan, i) => {
-            if (i !== index && plan.role === 'support') resetSlotPlan(i);
+        slotPlans.forEach((other, i) => {
+            if (i !== index && other.role === 'support') {
+                movedSupportCE = other.ce;
+                hadOldSupport = true;
+                resetSlotPlan(i);
+            }
         });
     }
-    const plan = slotPlans[index];
     plan.role = role;
     if (role === 'system' || role === 'disabled') {
         plan.servantId = null;
@@ -2715,7 +2721,7 @@ function setSlotRole(index, role) {
     } else if (role === 'support') {
         plan.servantId = null;
         plan.formKey = null;
-        plan.ce = null;
+        plan.ce = hadOldSupport ? movedSupportCE : null;
     }
     const error = validateSlotPlans();
     if (error) {
@@ -2731,11 +2737,14 @@ function setSlotRole(index, role) {
 }
 
 function clearSameServantOtherSlots(index, svtId) {
+    let moved = {found: false, ce: null};
     slotPlans.forEach((plan, i) => {
         if (i !== index && plan.servantId && String(plan.servantId) === String(svtId)) {
+            if (!moved.found) moved = {found: true, ce: plan.ce};
             resetSlotPlan(i);
         }
     });
+    return moved;
 }
 
 function ensureSlotActionMenu() {
@@ -2898,12 +2907,12 @@ function openSlotServantPicker(index) {
         if (!event.target.closest('[data-picker-confirm]')) return;
         if (!selectedSvt) return;
         cancelSlotCalculation();
-        clearSameServantOtherSlots(index, selectedSvt.id);
+        const movedServantLock = clearSameServantOtherSlots(index, selectedSvt.id);
         slotPlans[index] = {
             role: 'normal',
             servantId: String(selectedSvt.id),
             formKey: selectedFormKey,
-            ce: slotPlans[index].ce
+            ce: movedServantLock.found ? movedServantLock.ce : slotPlans[index].ce
         };
         renderSlotPlanBadges();
         renderSlotPreview(index);
@@ -3122,7 +3131,7 @@ function renderSlotLockMarks() {
         const plan = slotPlans[i];
         const servantArea = slot.querySelector('.slot-servant');
         const ceArea = slot.querySelector('.slot-ce');
-        const servantHasLock = !!(plan.servantId && plan.role !== 'support');
+        const servantHasLock = plan.role === 'support' || !!(plan.servantId && plan.role !== 'support');
         const ceHasLock = !!plan.ce;
         for (const [area, active] of [[servantArea, servantHasLock], [ceArea, ceHasLock]]) {
             if (!area) continue;
