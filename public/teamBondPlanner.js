@@ -14,7 +14,7 @@ function getCEDisplayName(ce) {
     if (!ce) return '概念礼装';
     if (ce.directBonus || ce.universalType === 'hero_portrait') {
         const direct = ce.directBonus ?? UNIVERSAL_BOND_CES.hero_portrait?.directBonus ?? 50;
-        return `固定 +${direct} 点`;
+        return `英灵肖像（+${direct}点）`;
     }
     if (ce.trait) {
         const label = BOND_CE_TRAIT_MAP[ce.trait]?.name || ce.trait;
@@ -460,7 +460,7 @@ function updateTeamDisplay(team) {
                 // 固定值礼装（英灵肖像）：直接加点数，不参与百分比乘区
                 if (detail.directBonusList && detail.directBonusList.length > 0) {
                     detail.directBonusList.forEach(ce => {
-                        html += `<span class="bonus-detail-item ce-bonus-item">固定 +${ce.direct} 点</span>`;
+                        html += `<span class="bonus-detail-item ce-bonus-item">英灵肖像（+${ce.direct}点）</span>`;
                     });
                 }
 
