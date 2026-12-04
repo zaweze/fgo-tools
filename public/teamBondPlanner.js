@@ -9,6 +9,38 @@ import { getExclusiveGroup } from './modules/servantExclusion.js';
 import { getCEBonusValue, getUniversalCEBonusValue, getTraitCEBonusRate, getCEDirectValue, sortCEsByBonusValue } from './modules/bondBonusRules.js';
 import { markServantBond, unmarkServantBond, confirmThenRun } from './modules/friendshipApi.js';
 
+// 页面先按「效果」显示礼装，只有午餐/午茶保留礼装名
+function getCEDisplayName(ce) {
+    if (!ce) return '概念礼装';
+    if (ce.directBonus || ce.universalType === 'hero_portrait') {
+        const direct = ce.directBonus ?? UNIVERSAL_BOND_CES.hero_portrait?.directBonus ?? 50;
+        return `固定 +${direct} 点`;
+    }
+    if (ce.trait) {
+        const label = BOND_CE_TRAIT_MAP[ce.trait]?.name || ce.trait;
+        const rate = Math.round(getTraitCEBonusRate(ce.trait) * 1000) / 10;
+        return `${label}（+${rate}%）`;
+    }
+    const universalType = ce.universalType;
+    const config = universalType ? UNIVERSAL_BOND_CES[universalType] : null;
+    if (universalType === 'chaldea_teatime') {
+        const rate = Math.round((config?.supportBonusRate ?? 0.15) * 1000) / 10;
+        return `迦勒底午茶时光（助战 +${rate}%）`;
+    }
+    if (universalType === 'chaldea_lunchtime') {
+        const rate = Math.round((config?.bonusRate ?? ce.bonusRate ?? 0.1) * 1000) / 10;
+        return `迦勒底午餐时光（+${rate}%）`;
+    }
+    if (config) {
+        const rate = config.bonusRate ?? config.ownBonusRate ?? ce.bonusRate ?? 0;
+        return `通用 +${Math.round(rate * 1000) / 10}%`;
+    }
+    if (typeof ce.bonusRate === 'number') {
+        return `通用 +${Math.round(ce.bonusRate * 1000) / 10}%`;
+    }
+    return '概念礼装';
+}
+
 // 礼装加成文本：固定值礼装（英灵肖像）显示 +50 点，百分比礼装显示 +x%
 function formatCEBonus(ce, isSupport = false) {
     const direct = getCEDirectValue(ce);
@@ -327,7 +359,7 @@ function updateTeamDisplay(team) {
         const cePlaceholder = slotElement.querySelector('.slot-ce .slot-placeholder');
         if (cePlaceholder) {
             if (teamMember && teamMember.ce) {
-                cePlaceholder.textContent = teamMember.ce.name || '概念礼装';
+                cePlaceholder.textContent = getCEDisplayName(teamMember.ce);
                 cePlaceholder.style.color = ''; // 使用默认颜色
             } else {
                 cePlaceholder.textContent = '未设置';
@@ -359,7 +391,7 @@ function updateTeamDisplay(team) {
             // 填充内容
             const extraCePlaceholder = ceExtraElement.querySelector('.slot-placeholder');
             if (extraCePlaceholder) {
-                extraCePlaceholder.textContent = teamMember.extraCE.name || '额外礼装';
+                extraCePlaceholder.textContent = getCEDisplayName(teamMember.extraCE);
                 extraCePlaceholder.style.color = '';
             }
             
@@ -413,20 +445,22 @@ function updateTeamDisplay(team) {
                 // 显示通用加成礼装
                 if (detail.universalCEBonusList && detail.universalCEBonusList.length > 0) {
                     detail.universalCEBonusList.forEach(ce => {
-                        let ceName = '通用加成礼装';
-                        if (typeof UNIVERSAL_BOND_CES !== 'undefined' && UNIVERSAL_BOND_CES[ce.universalType]) {
-                            ceName = UNIVERSAL_BOND_CES[ce.universalType].name;
+                        let ceName;
+                        if (ce.universalType === 'chaldea_lunchtime') {
+                            ceName = '迦勒底午餐时光';
+                        } else if (ce.universalType === 'chaldea_teatime') {
+                            ceName = '迦勒底午茶时光';
                         } else {
-                            ceName = ce.universalName || '通用加成礼装';
+                            ceName = `通用 +${(ce.bonus * 100).toFixed(0)}%`;
                         }
-                        html += `<span class="bonus-detail-item ce-bonus-item">${ceName}: ${(ce.bonus * 100).toFixed(0)}%</span>`;
+                        html += `<span class="bonus-detail-item ce-bonus-item">${ceName}${ce.universalType === 'chaldea_lunchtime' || ce.universalType === 'chaldea_teatime' ? `: ${(ce.bonus * 100).toFixed(0)}%` : ''}</span>`;
                     });
                 }
 
                 // 固定值礼装（英灵肖像）：直接加点数，不参与百分比乘区
                 if (detail.directBonusList && detail.directBonusList.length > 0) {
                     detail.directBonusList.forEach(ce => {
-                        html += `<span class="bonus-detail-item ce-bonus-item">${ce.name || '英灵肖像'}: +${ce.direct}点</span>`;
+                        html += `<span class="bonus-detail-item ce-bonus-item">固定 +${ce.direct} 点</span>`;
                     });
                 }
 
@@ -1945,7 +1979,7 @@ function addCEConstraintChip(side, ce, state) {
         return;
     }
     const resolvedCE = getCEConstraintPool(side).find(item => ceConstraintKeyOf(item) === key) || ce;
-    const name = resolvedCE.name || (kind === 'trait' ? (BOND_CE_TRAIT_MAP[resolvedCE.trait]?.name || resolvedCE.trait) : id);
+    const name = getCEDisplayName(resolvedCE);
     const chip = document.createElement('span');
     chip.className = 'constraint-chip constraint-ce-chip';
     chip.dataset.ceKind = kind;
@@ -1987,7 +2021,7 @@ function renderCEConstraintPicker(side) {
             const kind = ce.type;
             const id = ce.universalType || ce.trait;
             const key = ceConstraintKeyOf(ce);
-            const name = ce.name || (kind === 'trait' ? (BOND_CE_TRAIT_MAP[ce.trait]?.name || ce.trait) : id);
+            const name = getCEDisplayName(ce);
             const state = states.get(key);
             const stateClass = state === 'required' ? ' is-required' : (state === 'excluded' ? ' is-excluded' : '');
             const mark = state === 'required' ? CONSTRAINT_ICON_REQUIRED : (state === 'excluded' ? CONSTRAINT_ICON_EXCLUDED : '');
