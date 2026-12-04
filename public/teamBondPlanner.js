@@ -16,6 +16,11 @@ function getCETeamLabel(ce) {
     if (ce.trait) return BOND_CE_TRAIT_MAP[ce.trait]?.name || ce.trait;
     if (ce.universalType === 'chaldea_teatime') return '迦勒底午茶时光';
     if (ce.universalType === 'chaldea_lunchtime') return '迦勒底午餐时光';
+    const config = ce.universalType ? UNIVERSAL_BOND_CES[ce.universalType] : null;
+    const rate = config?.bonusRate ?? config?.ownBonusRate ?? ce.bonusRate;
+    if (typeof rate === 'number' && rate > 0) {
+        return `通用礼装（${Math.round(rate * 1000) / 10}%档）`;
+    }
     return '通用礼装';
 }
 
