@@ -592,3 +592,71 @@ test('DP handles multi-form required servant', () => {
     assert.equal(dp.topResults[0].totalScore, enumerated.topResults[0].totalScore);
     assert.ok(dp.topResults[0].team.some(m => m && !m.isSupport && String(m.servant.id) === '201'));
 });
+
+function makeBondServant(id, rank = 0, status = '2') {
+    return {
+        id,
+        name: `svt${id}`,
+        className: 'saber',
+        cost: 12,
+        status,
+        friendshipRank: rank,
+        friendship: 0,
+        bondGrowth: Array.from({length: 15}, (_, i) => (i + 1) * 1000),
+        forms: [{k: 'asc0', n: '第一阶段', c: 12, t: []}]
+    };
+}
+
+function optimizeWithOptions(servants, userOptions, constraints = {}) {
+    return optimize({
+        costLimit: 117,
+        cePool: [],
+        supportCEPool: [],
+        servantPool: servants,
+        mode: 'normal',
+        grandServants: [],
+        currentEvents: [],
+        baseBond: 1000,
+        partyProviders: [],
+        constraints,
+        userOptions
+    });
+}
+
+test('未拥有从者在允许未拥有时按 0 级牵绊参与计算', () => {
+    const servants = Array.from({length: 5}, (_, i) => makeBondServant(100 + i, 0, '0'));
+    const result = optimizeWithOptions(servants, {activeEventIds: [], servantOwned: false, servantUpgradable: true});
+    assert.ok(result.topResults.length > 0);
+    assert.ok(result.topResults[0].totalScore > 0);
+    assert.equal(result.topResults[0].team.filter(m => m && !m.isSupport).length, 5);
+});
+
+test('未勾选可升级时满 15 绊从者可入队并给队友辐射', () => {
+    const servants = [1, 2, 3, 4].map(id => makeBondServant(id));
+    servants.push(makeBondServant(5, 15));
+    const result = optimizeWithOptions(servants, {activeEventIds: [], servantOwned: true, servantUpgradable: false}, {
+        requiredServantIds: ['5']
+    });
+    assert.ok(result.topResults.length > 0);
+    assert.equal(result.topResults[0].totalScore, 5750);
+    assert.ok(result.topResults[0].team.some(m => m && !m.isSupport && String(m.servant.id) === '5'));
+});
+
+test('未勾选可升级时未满 15 的不可升级从者也可 0 收益入队', () => {
+    const servants = [1, 2, 3, 4].map(id => makeBondServant(id));
+    servants.push(makeBondServant(5, 10));
+    const result = optimizeWithOptions(servants, {activeEventIds: [], servantOwned: true, servantUpgradable: false}, {
+        requiredServantIds: ['5']
+    });
+    assert.ok(result.topResults.length > 0);
+    assert.equal(result.topResults[0].totalScore, 4600);
+    assert.ok(result.topResults[0].team.some(m => m && !m.isSupport && String(m.servant.id) === '5'));
+});
+
+test('全部从者不可升级时仍能组成 0 收益队伍', () => {
+    const servants = Array.from({length: 5}, (_, i) => makeBondServant(200 + i, 10));
+    const result = optimizeWithOptions(servants, {activeEventIds: [], servantOwned: true, servantUpgradable: false});
+    assert.ok(result.topResults.length > 0);
+    assert.equal(result.topResults[0].totalScore, 0);
+    assert.equal(result.topResults[0].team.filter(m => m && !m.isSupport).length, 5);
+});

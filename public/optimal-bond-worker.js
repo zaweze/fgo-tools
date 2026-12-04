@@ -879,9 +879,11 @@ function optimize(payload, onProgress) {
                                     providers.push(entry);
                                     continue;
                                 }
-                                if (!entry.upgradable || entry.is15) continue;
+                                if (entry.is15) continue;
+                                // 关闭「只选牵绊可升级」后，未满 15 的满级从者也可以入队，但自身收益为 0
+                                const zeroEarner = !entry.upgradable;
                                 const extra = partyPercent + (eventSelfBonus.get(entry.svtKey) || 0);
-                                const base = entryBasePoints(entry, rateVectorBuffer, contextUniversal, extra);
+                                const base = zeroEarner ? 0 : entryBasePoints(entry, rateVectorBuffer, contextUniversal, extra);
                                 const key = entry.svtKey;
                                 if (entry.exclusiveGroup) {
                                     const previousKey = groupPicks.get(entry.exclusiveGroup);
@@ -892,7 +894,7 @@ function optimize(payload, onProgress) {
                                     groupPicks.set(entry.exclusiveGroup, key);
                                 }
                                 if (!candidateMap.has(key) || base > candidateMap.get(key).base) {
-                                    candidateMap.set(key, {entry, base});
+                                    candidateMap.set(key, {entry, base, zero: zeroEarner});
                                 }
                             }
                             const candidates = [...candidateMap.values()]
@@ -932,7 +934,7 @@ function optimize(payload, onProgress) {
                                 const next = Array.from({length: earnerSlots + 1}, () => new Float64Array(earnerBudget + 1).fill(-Infinity));
                                 const choice = Array.from({length: earnerSlots + 1}, () => new Int8Array(earnerBudget + 1).fill(-1));
                                 const prefix = [0];
-                                for (const item of items) prefix.push(prefix[prefix.length - 1] + (item.dummy ? 0 : item.base + radiation));
+                                for (const item of items) prefix.push(prefix[prefix.length - 1] + (item.dummy || item.zero ? 0 : item.base + radiation));
                                 for (let usedSlots = 0; usedSlots <= earnerSlots; usedSlots++) {
                                     for (let cost = 0; cost <= earnerBudget; cost++) {
                                         const value = dp[usedSlots][cost];
@@ -956,7 +958,7 @@ function optimize(payload, onProgress) {
                             let bestCost = -1;
                             let bestValue = -Infinity;
                             for (let cost = 0; cost <= earnerBudget; cost++) {
-                                if (dp[earnerSlots][cost] > bestValue) {
+                                if (dp[earnerSlots][cost] >= bestValue) {
                                     bestValue = dp[earnerSlots][cost];
                                     bestCost = cost;
                                 }
@@ -982,9 +984,9 @@ function optimize(payload, onProgress) {
                                     }
                                     seenIds.add(id);
                                     const base = item.base;
-                                    const points = base + radiation;
+                                    const points = item.zero ? 0 : base + radiation;
                                     const forms = formsBySvt.get(id) || [item.entry];
-                                    const formMatters = forms.some(other => other.form.k !== item.entry.form.k
+                                    const formMatters = !item.zero && forms.some(other => other.form.k !== item.entry.form.k
                                         && (other.cost !== item.entry.cost
                                             || entryBasePoints(other, rateVectorBuffer, contextUniversal,
                                                 partyPercent + (eventSelfBonus.get(id) || 0)) !== base));
@@ -1122,9 +1124,10 @@ function optimize(payload, onProgress) {
                             providers.push(entry);
                             continue;
                         }
-                        if (!entry.upgradable || entry.is15) continue;
+                        if (entry.is15) continue;
+                        const zeroEarner = !entry.upgradable;
                         const extra = eventSelfBonus.get(entry.svtKey) || 0;
-                        const base = entryBasePoints(entry, rateVectorBuffer, contextUniversal, extra);
+                        const base = zeroEarner ? 0 : entryBasePoints(entry, rateVectorBuffer, contextUniversal, extra);
                         const key = entry.svtKey;
                         if (entry.exclusiveGroup) {
                             const previousKey = groupPicks.get(entry.exclusiveGroup);
@@ -1135,7 +1138,7 @@ function optimize(payload, onProgress) {
                             groupPicks.set(entry.exclusiveGroup, key);
                         }
                         if (!candidateMap.has(key) || base > candidateMap.get(key).base) {
-                            candidateMap.set(key, {entry, base});
+                            candidateMap.set(key, {entry, base, zero: zeroEarner});
                         }
                     }
                     const candidates = [...candidateMap.values()]
@@ -1184,7 +1187,7 @@ function optimize(payload, onProgress) {
                         }
                         prefixBuf[0] = 0;
                         for (let i = 0; i < items.length; i++) {
-                            prefixBuf[i + 1] = prefixBuf[i] + (items[i].dummy ? 0 : items[i].base + radiation);
+                            prefixBuf[i + 1] = prefixBuf[i] + (items[i].dummy || items[i].zero ? 0 : items[i].base + radiation);
                         }
                         const prefix = prefixBuf;
                         for (let s = 0; s <= earnerSlots; s++) {
@@ -1218,7 +1221,7 @@ function optimize(payload, onProgress) {
                     let bestValue = -1;
                     for (let cost = 0; cost <= earnerBudget; cost++) {
                         const value = current[earnerSlots * stride + cost];
-                        if (value > bestValue) {
+                        if (value >= bestValue) {
                             bestValue = value;
                             bestCost = cost;
                         }
@@ -1244,9 +1247,9 @@ function optimize(payload, onProgress) {
                             }
                             seenIds.add(id);
                             const base = item.base;
-                            const points = base + radiation;
+                            const points = item.zero ? 0 : base + radiation;
                             const forms = formsBySvt.get(id) || [item.entry];
-                            const formMatters = forms.some(other => other.form.k !== item.entry.form.k
+                            const formMatters = !item.zero && forms.some(other => other.form.k !== item.entry.form.k
                                 && (other.cost !== item.entry.cost
                                     || entryBasePoints(other, rateVectorBuffer, contextUniversal,
                                         eventSelfBonus.get(id) || 0) !== base));
