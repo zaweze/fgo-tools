@@ -1168,8 +1168,12 @@ function calculateOptimalBond() {
     }
 
     const costLimit = getCostLimit();
-    const cePool = buildOwnCEPool(userOptions);
-    const supportCEPool = buildSupportCEPool(userOptions);
+    const cePool = buildOwnCEPool(userOptions, {
+        includeDominated: (constraints.ownCE.required || []).length > 0 || (constraints.ownCE.excluded || []).length > 0
+    });
+    const supportCEPool = buildSupportCEPool(userOptions, {
+        includeDominated: (constraints.supportCE.required || []).length > 0 || (constraints.supportCE.excluded || []).length > 0
+    });
     const btnCalculate = document.getElementById('btn-calculate-optimal');
     const originalText = btnCalculate ? btnCalculate.innerHTML : '';
     if (btnCalculate) {
