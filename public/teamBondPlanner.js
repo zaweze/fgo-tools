@@ -1253,6 +1253,7 @@ function calculateOptimalBond() {
     try {
         for (let i = 0; i < shardCount; i++) {
             const worker = new Worker('/optimal-bond-worker.js', { type: 'module' });
+
             activeWorkers.push(worker);
             worker.onmessage = (e) => {
                 const data = e.data || {};

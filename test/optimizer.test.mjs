@@ -660,3 +660,33 @@ test('全部从者不可升级时仍能组成 0 收益队伍', () => {
     assert.equal(result.topResults[0].totalScore, 0);
     assert.equal(result.topResults[0].team.filter(m => m && !m.isSupport).length, 5);
 });
+
+test('关闭可升级筛选时，大量 0 收益从者不会挤掉可升级从者', () => {
+    const upgradable = [1, 2, 3, 4].map(id => makeBondServant(id, 9));
+    const maxed = Array.from({length: 20}, (_, i) => {
+        const svt = makeBondServant(300 + i, 10);
+        // 10 级即当前开放上限：不可升级，但未满 15，自身收益为 0
+        svt.bondGrowth = svt.bondGrowth.slice(0, 10);
+        return svt;
+    });
+    const grand = upgradable[0];
+    grand.isGrandSvt = true;
+    const result = optimize({
+        costLimit: 117,
+        cePool: [],
+        supportCEPool: [],
+        servantPool: [...upgradable, ...maxed],
+        mode: 'grand',
+        selectedClass: 'saber',
+        grandServants: [grand],
+        currentEvents: [],
+        baseBond: 1000,
+        partyProviders: [],
+        constraints: {},
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: false}
+    });
+    assert.ok(result.topResults.length > 0);
+    const ids = new Set(result.topResults[0].team.filter(m => m && !m.isSupport).map(m => String(m.servant.id)));
+    for (const id of ['1', '2', '3', '4']) assert.ok(ids.has(id));
+    assert.ok(result.topResults[0].totalScore > 0);
+});

@@ -689,8 +689,11 @@ function optimize(payload, onProgress) {
         groups.get(entry.cost).push(entry);
     }
     // 静态剪枝：每个 Cost 桶只保留"理论上限"最高的若干形态，避免每次评估都对整桶排序
+    // 但可升级从者/15绊 provider 必须优先保留，否则关闭「只选可升级」后
+    // 大量 0 收益的满级从者可能把真正能赚羁绊的从者挤出候选。
+    const entryPriority = entry => entry.upgradable ? 2 : (entry.is15 ? 1 : 0);
     for (const [cost, list] of groups) {
-        list.sort((a, b) => b.maxRate - a.maxRate);
+        list.sort((a, b) => (entryPriority(b) - entryPriority(a)) || (b.maxRate - a.maxRate));
         groups.set(cost, list.slice(0, STATIC_CANDIDATES_PER_COST));
     }
 
