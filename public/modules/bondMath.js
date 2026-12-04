@@ -141,6 +141,22 @@ export function buildOwnCEPool(userOptions) {
         }
     }
 
+    // 牵绊 2.5% / 20% 通用加成礼装
+    for (const [type, optionKey] of [['universal_2_5', 'ownUniversal25'], ['universal_20', 'ownUniversal20']]) {
+        if (userOptions[optionKey] === false) continue;
+        const config = UNIVERSAL_BOND_CES[type];
+        if (!config) continue;
+        for (let i = 0; i < (config.maxCount || 1); i++) {
+            cePool.push({
+                type: 'universal',
+                universalType: type,
+                name: config.name,
+                bonusRate: config.bonusRate,
+                cost: config.cost || 12
+            });
+        }
+    }
+
     // 英灵肖像：固定 +50 羁绊点，最多只能获得 1 张
     if (userOptions.ownPortrait !== false) {
         const portraitConfig = UNIVERSAL_BOND_CES.hero_portrait;
@@ -235,6 +251,20 @@ export function buildSupportCEPool(userOptions) {
         });
     }
 
+    // 助战也可携带 2.5% / 20% 通用礼装
+    for (const [type, optionKey] of [['universal_2_5', 'supportUniversal25'], ['universal_20', 'supportUniversal20']]) {
+        if (userOptions[optionKey] === false) continue;
+        const config = UNIVERSAL_BOND_CES[type];
+        if (!config) continue;
+        supportCEPool.push({
+            type: 'universal',
+            universalType: type,
+            name: config.name,
+            bonusRate: config.bonusRate,
+            cost: config.cost || 12
+        });
+    }
+
     return supportCEPool;
 }
 
@@ -262,9 +292,13 @@ export function readUserOptions() {
         ownBond5: document.getElementById('own-bond5')?.checked ?? true,
         ownBond5Max: ownBond5MaxVal,
         ownPortrait: document.getElementById('own-portrait')?.checked ?? true,
+        ownUniversal25: document.getElementById('own-universal-2_5')?.checked ?? true,
+        ownUniversal20: document.getElementById('own-universal-20')?.checked ?? true,
         supportTea: document.getElementById('support-tea')?.checked ?? true,
         supportLunch: document.getElementById('support-lunch')?.checked ?? true,
         supportPortrait: document.getElementById('support-portrait')?.checked ?? true,
+        supportUniversal25: document.getElementById('support-universal-2_5')?.checked ?? true,
+        supportUniversal20: document.getElementById('support-universal-20')?.checked ?? true,
         // 关卡基础羁绊（固定值礼装与取整用）
         baseBond: Math.max(1, parseInt(document.getElementById('base-bond')?.value, 10) || DEFAULT_BASE_BOND),
         // 从者筛选选项

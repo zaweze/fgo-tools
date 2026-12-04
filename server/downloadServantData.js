@@ -8,6 +8,7 @@ const {pipeline, Transform} = require('stream');
 const {StringDecoder} = require('string_decoder');
 const config = require('../config');
 const {extractTopLoginTime, formatTopLoginTime} = require('./toploginTime');
+const {buildBondCECatalog} = require('./bondCEs');
 
 const dataDirPath = path.join(__dirname, config.paths.dataDir);
 // 数据文件的服务端缓存标识（last-modified 等），用于条件请求，避免每次启动都全量重下
@@ -387,6 +388,25 @@ function checkAndUpdateNiceEventData() {
         label: '全量活动详细数据',
         fileName: 'nice_events_full.json',
         url: config.api.baseUrl + config.api.endpoints.niceEvent,
+        checkInterval: config.dataUpdate.fullDataCheckInterval
+    });
+}
+
+// 检查并更新全量概念礼装数据（CN + JP）：用于提取羁绊加成礼装目录
+function checkAndUpdateNiceEquipData() {
+    return ensureDataFile({
+        label: '全量概念礼装数据（CN）',
+        fileName: 'nice_equip_full.json',
+        url: config.api.baseUrl + config.api.endpoints.niceEquip,
+        checkInterval: config.dataUpdate.fullDataCheckInterval
+    });
+}
+
+function checkAndUpdateNiceEquipJpData() {
+    return ensureDataFile({
+        label: '全量概念礼装数据（JP）',
+        fileName: 'nice_equip_jp_full.json',
+        url: config.api.baseUrl + config.api.endpoints.niceEquipJp,
         checkInterval: config.dataUpdate.fullDataCheckInterval
     });
 }
@@ -1057,8 +1077,13 @@ async function updateFullDataOnce() {
     try {
         const updatedFlags = await Promise.all([
             checkAndUpdateNiceServantData(),
-            checkAndUpdateNiceEventData()
+            checkAndUpdateNiceEventData(),
+            checkAndUpdateNiceEquipData(),
+            checkAndUpdateNiceEquipJpData()
         ]);
+
+        // 礼装数据可能没更新，但 bond_ces.json 缺失（首次升级/删缓存）时也要重建
+        await buildBondCECatalog();
 
         if (!updatedFlags.some(Boolean)) {
             console.log(`全量数据无需更新，本轮检查用时 ${((Date.now() - startedAt) / 1000).toFixed(1)} 秒`);

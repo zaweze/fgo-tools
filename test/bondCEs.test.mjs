@@ -1,0 +1,49 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import bondCEs from '../server/bondCEs.js';
+
+const {extractBondCEs} = bondCEs;
+
+function equip(id, name, skills, extra = {}) {
+    return {id, name, cost: 12, rarity: 5, flag: 'svtEquipManaExchange', skills, ...extra};
+}
+
+function skill(detail, funcs) {
+    return {detail, functions: funcs};
+}
+
+function bondFunc({rate = 0, add = 0, traits = [], eventId = 0, target = 'ptFull'}) {
+    return {
+        funcType: 'servantFriendshipUp',
+        funcTargetType: target,
+        functvals: traits.map(name => ({name})),
+        svals: [{RateCount: rate, AddCount: add, EventId: eventId}]
+    };
+}
+
+test('extractBondCEs picks max effect, excludes event/self-only', () => {
+    const list = [
+        // 活动限定：应排除
+        equip(1, '活动礼装', [skill('活动', [bondFunc({rate: 1000, eventId: 12345})])]),
+        // 特性礼装：基础 4%、满破 20%，取 20
+        equip(2, '秘密任务', [skill('基础', [bondFunc({rate: 40, traits: ['classRider']})]), skill('满破', [bondFunc({rate: 200, traits: ['classRider']})])]),
+        // 固定 +50
+        equip(3, '英灵肖像', [skill('+50', [bondFunc({add: 50})])]),
+        // 仅自身生效：应排除
+        equip(4, '自身礼装', [skill('self', [bondFunc({rate: 200, target: 'self'})])]),
+        // 2.5% 通用
+        equip(5, '狼的故事', [skill('2.5', [bondFunc({rate: 25})])]),
+        // 午茶：自己 5%、助战 15%
+        equip(6, '迦勒底午茶时光', [skill('自己 5%（助战时增加15%）', [bondFunc({rate: 50})])])
+    ];
+    const result = extractBondCEs(list, 'CN');
+    assert.equal(result.length, 4);
+    const byId = new Map(result.map(ce => [ce.id, ce]));
+    assert.equal(byId.has(1), false);
+    assert.equal(byId.has(4), false);
+    assert.equal(byId.get(2).rate, 20);
+    assert.deepEqual(byId.get(2).traits, ['riderClass']);
+    assert.equal(byId.get(3).direct, 50);
+    assert.equal(byId.get(5).rate, 2.5);
+    assert.equal(byId.get(6).supportRate, 15);
+});

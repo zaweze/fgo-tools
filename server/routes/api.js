@@ -8,6 +8,7 @@ const zlib = require('zlib');
 const config = require('../../config');
 const capture = require('../capture');
 const {extractTopLoginTime, formatTopLoginTime} = require('../toploginTime');
+const {loadBondCECatalog} = require('../bondCEs');
 
 const router = express.Router();
 
@@ -793,6 +794,21 @@ router.get('/event-detail/:id', async (req, res) => {
     } catch (error) {
         console.error(`获取活动详情失败 (ID: ${req.params.id}):`, error);
         res.status(500).json({ error: `无法获取活动 ${req.params.id} 详情` });
+    }
+});
+
+// API 路由 - 羁绊加成礼装目录（由 nice_equip 数据提取）
+router.get('/bond-ces', async (req, res) => {
+    try {
+        const catalog = loadBondCECatalog();
+        if (!catalog) {
+            return res.status(404).json({error: '羁绊加成礼装目录尚未生成，请先更新全量概念礼装数据'});
+        }
+        allowRevalidation(res);
+        res.json(catalog);
+    } catch (error) {
+        console.error('读取羁绊加成礼装目录失败:', error);
+        res.status(500).json({error: '无法读取羁绊加成礼装目录'});
     }
 });
 

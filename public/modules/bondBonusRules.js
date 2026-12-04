@@ -43,6 +43,8 @@ export function matchesBondCETrait(trait, traits, className) {
             return servantTraits.includes('alignmentLawful') && servantTraits.includes('genderFemale');
         case 'starOrEvil':
             return servantTraits.includes('attributeStar') || servantTraits.includes('alignmentEvil');
+        case 'alignmentEvilAndStar':
+            return servantTraits.includes('alignmentEvil') && servantTraits.includes('attributeStar');
         case 'chaoticAndSevenKnights':
             // 七骑士指七大标准职阶；数据里的 standardClassServant 与七骑士职阶完全一一对应
             return servantTraits.includes('alignmentChaotic') && servantTraits.includes('standardClassServant');

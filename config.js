@@ -31,6 +31,8 @@ module.exports = {
             basicEvent: '/export/CN/basic_event.json',
             niceServant: '/export/CN/nice_servant.json',
             niceEvent: '/export/CN/nice_event.json',
+            niceEquip: '/export/CN/nice_equip.json',
+            niceEquipJp: '/export/JP/nice_equip.json',
             questDetail: '/nice/CN/quest/'
         }
     },
