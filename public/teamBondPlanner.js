@@ -1299,6 +1299,7 @@ function calculateOptimalBond() {
         const candidates = [...bySignature.values()];
         for (const item of candidates) {
             item.workerScore = item.totalScore;
+            item.team = optimizeTeamSlotPositions(item.team, userOptions);
             item.totalScore = calculateTeamBondGain(item.team, userOptions).totalPoints;
         }
         const topResults = candidates
@@ -2736,4 +2737,80 @@ function initSlotActions() {
         });
     }
     renderSlotPlanBadges();
+}
+
+// 在给定成员集合内，按槽位锁定重新分配位置，取页面结算最高的一种排列
+function optimizeTeamSlotPositions(team, userOptions) {
+    if (!team || !Array.isArray(team)) return team;
+    const slots = new Array(6).fill(null);
+    const fixedSlots = new Set();
+    const inactive = new Set();
+    const lockedBySvt = new Map();
+    slotPlans.forEach((plan, index) => {
+        if (plan.role === 'system' || plan.role === 'disabled') {
+            inactive.add(index);
+            fixedSlots.add(index);
+        }
+        if (plan.role === 'support') fixedSlots.add(index);
+        if (plan.servantId) lockedBySvt.set(String(plan.servantId), index);
+        if (plan.ce) fixedSlots.add(index);
+    });
+
+    const supportMember = team.find(member => member && member.isSupport) || null;
+    const supportIndex = slotPlans.findIndex(plan => plan.role === 'support') >= 0
+        ? slotPlans.findIndex(plan => plan.role === 'support')
+        : team.findIndex(member => member && member.isSupport);
+    if (supportMember && supportIndex >= 0) {
+        slots[supportIndex] = supportMember;
+        fixedSlots.add(supportIndex);
+    }
+
+    const ownMembers = team.filter(member => member && !member.isSupport);
+    const remainingMembers = [];
+    for (const member of ownMembers) {
+        const lockIndex = lockedBySvt.get(String(member.servant.id));
+        if (lockIndex !== undefined && !inactive.has(lockIndex) && slots[lockIndex] === null) {
+            slots[lockIndex] = member;
+            fixedSlots.add(lockIndex);
+        } else {
+            remainingMembers.push(member);
+        }
+    }
+    // 指定礼装绑定位置时，该位置的从者也固定；若尚未固定则用当前队伍成员补位
+    slotPlans.forEach((plan, index) => {
+        if (!plan.ce || fixedSlots.has(index) || inactive.has(index)) return;
+        if (slots[index] === null && team[index] && !team[index].isSupport) {
+            slots[index] = team[index];
+            const idx = remainingMembers.indexOf(team[index]);
+            if (idx >= 0) remainingMembers.splice(idx, 1);
+            fixedSlots.add(index);
+        }
+    });
+
+    const freeSlots = [0, 1, 2, 3, 4, 5].filter(index => !fixedSlots.has(index) && !inactive.has(index));
+    if (remainingMembers.length !== freeSlots.length) {
+        // 数量不匹配时保持原队伍，避免生成非法排列
+        return team;
+    }
+
+    let bestTeam = team;
+    let bestScore = calculateTeamBondGain(team, userOptions).totalPoints;
+    const permute = (position, remaining) => {
+        if (position >= freeSlots.length) {
+            const candidate = slots.slice();
+            const score = calculateTeamBondGain(candidate, userOptions).totalPoints;
+            if (score > bestScore) {
+                bestScore = score;
+                bestTeam = candidate;
+            }
+            return;
+        }
+        for (let i = 0; i < remaining.length; i++) {
+            slots[freeSlots[position]] = remaining[i];
+            permute(position + 1, [...remaining.slice(0, i), ...remaining.slice(i + 1)]);
+        }
+        slots[freeSlots[position]] = null;
+    };
+    permute(0, remainingMembers);
+    return bestTeam;
 }
