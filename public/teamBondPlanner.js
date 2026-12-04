@@ -606,12 +606,10 @@ function updateTeamStats(team) {
     const costResult = calculateTeamCost(team);
     const totalCostElement = document.getElementById('team-total-cost');
     if (totalCostElement) {
-    const costLimit = getCostLimit();
-    const customCECostTotal = customCEs.reduce((sum, ce) => sum + (Number(ce.cost) || 0), 0);
-    const effectiveCostLimit = Math.max(0, costLimit - customCECostTotal);
-    const ceSlotLimit = Math.max(0, (currentTeamMode === 'grand' ? 6 : 5) - customOwnCECount);
-    const cePool = buildOwnCEPool(userOptions);
-    const supportCEPool = buildSupportCEPool(userOptions);
+        const costLimit = getCostLimit();
+        totalCostElement.textContent = `${costResult.totalCost} / ${costLimit}`;
+        if (costResult.totalCost > costLimit) {
+            totalCostElement.classList.add('cost-exceeded');
             totalCostElement.title = `超出 Cost 上限 ${costResult.totalCost - costLimit} 点`;
         } else {
             totalCostElement.classList.remove('cost-exceeded');
@@ -1274,8 +1272,10 @@ function calculateOptimalBond() {
     }
 
     const costLimit = getCostLimit();
+    const customCECostTotal = customCEs.reduce((sum, ce) => sum + (Number(ce.cost) || 0), 0);
+    const effectiveCostLimit = Math.max(0, costLimit - customCECostTotal);
+    const ceSlotLimit = Math.max(0, (currentTeamMode === 'grand' ? 6 : 5) - customOwnCECount);
     const cePool = buildOwnCEPool(userOptions);
-    cePool.push(...customCEs);
     const supportCEPool = buildSupportCEPool(userOptions);
     const btnCalculate = document.getElementById('btn-calculate-optimal');
     const originalText = btnCalculate ? btnCalculate.innerHTML : '';
@@ -1390,7 +1390,7 @@ function calculateOptimalBond() {
 
     try {
         for (let i = 0; i < shardCount; i++) {
-            const worker = new Worker('/optimal-bond-worker.js', { type: 'module' });
+            const worker = new Worker('/optimal-bond-worker.js?v=9', { type: 'module' });
 
 
 
