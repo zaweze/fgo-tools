@@ -1137,10 +1137,7 @@ function optimize(payload, onProgress) {
     // ==================== DP 实验路径（正常模式、无必选/活动位） ====================
     // 枚举一次 Cost 骨架的职责改成「收集所有不同的礼装组合」，选人交给桶背包 DP。
     const runDPOptimize = (dpGrandEntry = null) => {
-        const dpEligible = new Set(entries
-            .filter(entry => entry.upgradable || (entry.is15 && !entry.upgradable))
-            .map(entry => entry.svtKey)).size;
-        const useDummySlots = dpEligible < 5;
+        const useDummySlots = true;
         // 参考项目 GetCombination：礼装组合只枚举一次，不再按 Cost 骨架重复展开
         const dpPool = [...ownCEPool];
         if (portraitBranchEnabled) dpPool.push(portraitCE);
@@ -1162,18 +1159,6 @@ function optimize(payload, onProgress) {
             }
             if (ceCost > costLimit) return;
             if (requiredOwnCECounts.size > 0 && !comboMeetsRequiredCEs(ces, requiredOwnCECounts)) return;
-            // 与参考项目一致：还有空礼装位、且预算够再塞一张时，不枚举少带礼装的分支
-            if (ces.length < ownCESlotLimit) {
-                const used = new Map();
-                for (const ce of ces) {
-                    const key = ceConstraintKey(ce);
-                    used.set(key, (used.get(key) || 0) + 1);
-                }
-                for (const [key, total] of poolCounts) {
-                    if ((used.get(key) || 0) >= total) continue;
-                    if ((keyCost.get(key) || 0) <= costLimit - ceCost) return;
-                }
-            }
             if (ownCEDominance && comboIsDominated(ces, ownCEDominance)) return;
             const key = ces.map(ceIdentityKey).sort().join('|');
             if (comboMap.has(key)) return;
@@ -1308,6 +1293,7 @@ function optimize(payload, onProgress) {
                         const bucketsForPlan = [];
                         for (const [cost, list] of groups) {
                             const candidateMap = new Map();
+                            const groupPicks = new Map();
                             const providers = [];
                             for (const entry of list) {
                                 if (mandatoryIds.has(entry.svtKey) || excludedIds.has(entry.svtKey)) continue;
@@ -1320,6 +1306,14 @@ function optimize(payload, onProgress) {
                                 const extra = partyPercent + (eventSelfBonus.get(entry.svtKey) || 0);
                                 const base = entryBasePoints(entry, rateVectorBuffer, contextUniversal, extra);
                                 const key = entry.svtKey;
+                                if (entry.exclusiveGroup) {
+                                    const previousKey = groupPicks.get(entry.exclusiveGroup);
+                                    if (previousKey !== undefined) {
+                                        if (candidateMap.get(previousKey).base >= base) continue;
+                                        candidateMap.delete(previousKey);
+                                    }
+                                    groupPicks.set(entry.exclusiveGroup, key);
+                                }
                                 if (!candidateMap.has(key) || base > candidateMap.get(key).base) {
                                     candidateMap.set(key, {entry, base});
                                 }
@@ -1544,6 +1538,7 @@ function optimize(payload, onProgress) {
                 const bucketsForPlan = [];
                 for (const [cost, list] of groups) {
                     const candidateMap = new Map();
+                    const groupPicks = new Map();
                     const providers = [];
                     for (const entry of list) {
                         if (entry.is15 && !entry.upgradable) {
@@ -1554,6 +1549,14 @@ function optimize(payload, onProgress) {
                         const extra = eventSelfBonus.get(entry.svtKey) || 0;
                         const base = entryBasePoints(entry, rateVectorBuffer, contextUniversal, extra);
                         const key = entry.svtKey;
+                        if (entry.exclusiveGroup) {
+                            const previousKey = groupPicks.get(entry.exclusiveGroup);
+                            if (previousKey !== undefined) {
+                                if (candidateMap.get(previousKey).base >= base) continue;
+                                candidateMap.delete(previousKey);
+                            }
+                            groupPicks.set(entry.exclusiveGroup, key);
+                        }
                         if (!candidateMap.has(key) || base > candidateMap.get(key).base) {
                             candidateMap.set(key, {entry, base});
                         }
@@ -1678,6 +1681,28 @@ function optimize(payload, onProgress) {
                     }
                     if (duplicate || remainingSlots !== 0 || remainingCost !== 0) continue;
 
+                    // 同人物互斥：岸波白野 男/女 这类不能同时进队
+                    const chosenGroups = new Set();
+                    let groupConflict = false;
+                    for (const item of chosen) {
+                        if (!item.entry.exclusiveGroup) continue;
+                        if (chosenGroups.has(item.entry.exclusiveGroup)) {
+                            groupConflict = true;
+                            break;
+                        }
+                        chosenGroups.add(item.entry.exclusiveGroup);
+                    }
+                    if (!groupConflict) {
+                        for (const provider of providers) {
+                            if (!provider.exclusiveGroup) continue;
+                            if (chosenGroups.has(provider.exclusiveGroup)) {
+                                groupConflict = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (groupConflict) continue;
+
                     chosen.sort((a, b) => b.points - a.points);
                     const sortedPoints = chosen.map(item => item.points);
                     for (const supportPos of [2, 3]) {
@@ -1727,40 +1752,51 @@ function optimize(payload, onProgress) {
         return {topResults, evaluationCount, dupSkipped, cePruned: 0};
     };
 
-    if (payload.algorithm === 'dp') {
+    if (payload.algorithm !== 'enumerate') {
         if (mode === 'normal') {
             const result = runDPOptimize();
-            if (result.topResults.length > 0) return result;
+            if (result.topResults.length === 0) {
+                result.constraintError = '当前约束下没有可行方案（检查必选从者/礼装的 Cost、礼装位与职阶限制）';
+            }
+            return result;
         }
         if (mode === 'grand') {
             const grandEntriesBySvt = new Map();
-            let allHaveEntries = true;
             for (const grand of grandCandidates) {
                 const entry = entries.find(item => String(item.svt.id) === String(grand.id) && !item.is15);
                 if (!entry) {
-                    allHaveEntries = false;
-                    break;
+                    return {
+                        topResults: [],
+                        evaluationCount: 0,
+                        dupSkipped: 0,
+                        cePruned: 0,
+                        constraintError: `冠位从者 ${grand.name || grand.id} 在当前池中没有可用形态`
+                    };
                 }
                 grandEntriesBySvt.set(String(grand.id), entry);
             }
-            if (allHaveEntries) {
-                const merged = [];
-                let evaluationCount = 0;
-                let dupSkipped = 0;
-                let cePruned = 0;
-                for (const grand of grandCandidates) {
-                    const result = runDPOptimize(grandEntriesBySvt.get(String(grand.id)));
-                    evaluationCount += result.evaluationCount;
-                    dupSkipped += result.dupSkipped;
-                    cePruned += result.cePruned || 0;
-                    for (const item of result.topResults) {
-                        insertTopResult(merged, item);
-                    }
-                }
-                if (merged.length > 0) {
-                    return {topResults: merged, evaluationCount, dupSkipped, cePruned};
+            const merged = [];
+            let evaluationCount = 0;
+            let dupSkipped = 0;
+            let cePruned = 0;
+            for (const grand of grandCandidates) {
+                const result = runDPOptimize(grandEntriesBySvt.get(String(grand.id)));
+                evaluationCount += result.evaluationCount;
+                dupSkipped += result.dupSkipped;
+                cePruned += result.cePruned || 0;
+                for (const item of result.topResults) {
+                    insertTopResult(merged, item);
                 }
             }
+            return {
+                topResults: merged,
+                evaluationCount,
+                dupSkipped,
+                cePruned,
+                ...(merged.length === 0 ? {
+                    constraintError: '当前约束下没有可行方案（检查必选从者/礼装的 Cost、礼装位与职阶限制）'
+                } : {})
+            };
         }
     }
 
