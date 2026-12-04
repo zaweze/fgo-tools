@@ -202,6 +202,93 @@ export function buildSupportCEPool(userOptions) {
     // 同上：这里只描述可选礼装，不做优化剪枝。
     const supportCEPool = [];
 
+    // 有完整礼装目录时，助战池直接按目录生成；助战礼装一律 0 Cost。
+    const catalog = typeof window !== 'undefined' ? window.bondCECatalog : null;
+    if (catalog && Array.isArray(catalog.types) && catalog.types.length > 0) {
+        const cesById = new Map((catalog.ces || [])
+            .filter(ce => !ce.server || ce.server === 'CN')
+            .map(ce => [ce.id, ce]));
+        const added = new Set();
+        for (const type of catalog.types) {
+            if (type.server && type.server !== 'CN') continue;
+            const traitKey = type.traitKey || (type.traits && type.traits.length === 1 ? type.traits[0] : '');
+            if (traitKey) {
+                const checkbox = document.getElementById(`trait-${traitKey}`);
+                if (checkbox && !checkbox.checked) continue;
+                if (added.has(`trait:${traitKey}`)) continue;
+                added.add(`trait:${traitKey}`);
+                supportCEPool.push({
+                    type: 'trait',
+                    trait: traitKey,
+                    name: type.names?.[0] || (BOND_CE_TRAIT_MAP[traitKey]?.name || traitKey),
+                    bonusRate: (Number(type.rate) || 0) / 100,
+                    cost: 0
+                });
+                continue;
+            }
+
+            const rate = Number(type.rate) || 0;
+            const direct = Number(type.direct) || 0;
+            let universalType = '';
+            if (direct > 0) {
+                if (userOptions.supportPortrait === false) continue;
+                universalType = 'hero_portrait';
+            } else if (rate === 10) {
+                if (userOptions.supportLunch === false) continue;
+                universalType = 'chaldea_lunchtime';
+            } else if (rate === 5) {
+                const ids = type.ids || [];
+                const hasTea = ids.some(id => cesById.get(id)?.supportRate);
+                const hasPlain = ids.some(id => !cesById.get(id)?.supportRate);
+                if (hasTea && userOptions.supportTea !== false && !added.has('universal:chaldea_teatime')) {
+                    added.add('universal:chaldea_teatime');
+                    const config = UNIVERSAL_BOND_CES.chaldea_teatime;
+                    supportCEPool.push({
+                        type: 'universal',
+                        universalType: 'chaldea_teatime',
+                        name: config.name,
+                        ownBonusRate: config.ownBonusRate,
+                        supportBonusRate: config.supportBonusRate,
+                        cost: 0
+                    });
+                }
+                if (hasPlain && userOptions.supportBond5 !== false && !added.has('universal:bond_5_ce')) {
+                    added.add('universal:bond_5_ce');
+                    const config = UNIVERSAL_BOND_CES.bond_5_ce;
+                    supportCEPool.push({
+                        type: 'universal',
+                        universalType: 'bond_5_ce',
+                        name: config.name,
+                        bonusRate: config.bonusRate,
+                        cost: 0
+                    });
+                }
+                continue;
+            } else if (rate === 2.5) {
+                if (userOptions.supportUniversal25 === false) continue;
+                universalType = 'universal_2_5';
+            } else {
+                universalType = `catalog_${type.ids?.[0] || rate}`;
+            }
+            if (added.has(`universal:${universalType}`)) continue;
+            added.add(`universal:${universalType}`);
+            const config = UNIVERSAL_BOND_CES[universalType];
+            supportCEPool.push({
+                type: 'universal',
+                universalType,
+                name: config?.name || type.names?.[0] || universalType,
+                ...(direct > 0 ? {directBonus: direct} : {}),
+                ...(config ? {
+                    ...(config.bonusRate !== undefined ? {bonusRate: config.bonusRate} : {}),
+                    ...(config.ownBonusRate !== undefined ? {ownBonusRate: config.ownBonusRate} : {}),
+                    ...(config.supportBonusRate !== undefined ? {supportBonusRate: config.supportBonusRate} : {})
+                } : {bonusRate: rate / 100}),
+                cost: 0
+            });
+        }
+        return supportCEPool;
+    }
+
     // 添加所有牵绊特性加成礼装（仅添加用户勾选的）
     if (typeof BOND_CE_TRAIT_MAP !== 'undefined' && BOND_CE_TRAIT_MAP) {
         Object.entries(BOND_CE_TRAIT_MAP).forEach(([traitKey, config]) => {
@@ -281,6 +368,7 @@ export function buildSupportCEPool(userOptions) {
         }
     }
 
+    for (const ce of supportCEPool) ce.cost = 0;
     return supportCEPool;
 }
 

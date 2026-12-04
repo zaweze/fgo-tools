@@ -113,6 +113,9 @@ function initApp() {
                     window.masterUser = user;
                 }
 
+                // 加载完整羁绊礼装目录，供助战礼装池/约束使用
+                loadBondCECatalog();
+
                 // 加载活动信息（保证此时从者数据已完全载入内存）
                 loadCurrentEvents();
             } else {
@@ -202,6 +205,20 @@ function initApp() {
     if (filterBondOnlyCheckbox) {
         filterBondOnlyCheckbox.addEventListener('change', refreshEventVisibility);
     }
+}
+
+// 加载完整羁绊礼装目录（助战礼装池使用，失败时保留内置回退池）
+function loadBondCECatalog() {
+    fetch('/api/bond-ces')
+        .then(res => res.ok ? res.json() : null)
+        .then(catalog => {
+            if (catalog && Array.isArray(catalog.types)) {
+                window.bondCECatalog = catalog;
+            }
+        })
+        .catch(() => {
+            // 目录尚未生成时使用页面内置礼装池
+        });
 }
 
 // 异步获取当前进行的活动并渲染到左侧边栏并加载加成从者

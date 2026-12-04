@@ -190,25 +190,28 @@ function pruneDominatedUniversalPool(ces, slots, requiredCounts, isSupport = fal
 // 必选通用礼装会被排到桶首，保证前缀一定包含它们；最后再按 requiredCounts 过滤组合
 function expandSupportCECombos(pool, slotCount, options = {}) {
     const respectDominance = options.respectDominance !== false;
-    const hasTeatime = respectDominance && pool.some(ce => ce.universalType === 'chaldea_teatime');
+    const usable = (pool || []).filter(ce => ce && ce.type !== 'none');
+    const hasTeatime = respectDominance && usable.some(ce => ce.universalType === 'chaldea_teatime');
     const isDominatedLunch = ce => hasTeatime && ce.universalType === 'chaldea_lunchtime';
 
+    // 助战礼装位可以空着，不要求带满
     if (slotCount <= 1) {
-        const kept = pool.filter(ce => !isDominatedLunch(ce));
-        return (kept.length > 0 ? kept : pool).map(ce => [ce]);
+        const kept = usable.filter(ce => !isDominatedLunch(ce));
+        return [[], ...(kept.length > 0 ? kept : usable).map(ce => [ce])];
     }
 
-    const combos = [];
-    for (let i = 0; i < pool.length; i++) {
-        for (let j = i + 1; j < pool.length; j++) {
-            const a = pool[i];
-            const b = pool[j];
+    const combos = [[]];
+    for (let i = 0; i < usable.length; i++) combos.push([usable[i]]);
+    for (let i = 0; i < usable.length; i++) {
+        for (let j = i + 1; j < usable.length; j++) {
+            const a = usable[i];
+            const b = usable[j];
             if (isDominatedLunch(a) && b.type === 'trait') continue;
             if (isDominatedLunch(b) && a.type === 'trait') continue;
             combos.push([a, b]);
         }
     }
-    return combos.length > 0 ? combos : pool.map(ce => [ce]);
+    return combos;
 }
 
 // ==================== 候选与评分 ====================
