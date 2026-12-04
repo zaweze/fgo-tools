@@ -3156,3 +3156,30 @@ h1 {
 .team-slot:not(.slot-locked) .slot-servant {
     background-color: #e5e7eb !important;
 }
+.team-slot.slot-system .slot-servant,
+.team-slot.slot-disabled .slot-servant {
+    opacity: 1;
+}
+.team-slot.slot-system .slot-servant > *:not(.slot-hover-menu),
+.team-slot.slot-system .slot-ce > *:not(.slot-ce-hover-actions) {
+    opacity: .7;
+}
+.team-slot.slot-disabled .slot-servant > *:not(.slot-hover-menu),
+.team-slot.slot-disabled .slot-ce > *:not(.slot-ce-hover-actions) {
+    opacity: .55;
+}
+.team-slot.slot-system .slot-hover-menu,
+.team-slot.slot-system .slot-ce-hover-actions,
+.team-slot.slot-disabled .slot-hover-menu,
+.team-slot.slot-disabled .slot-ce-hover-actions {
+    opacity: 1 !important;
+}
+.team-slot.slot-system .slot-servant {
+    background-color: rgba(207, 226, 255, .72) !important;
+}
+.team-slot.slot-disabled .slot-servant {
+    background-color: rgba(51, 51, 51, .55) !important;
+}
+.team-slot.slot-disabled .slot-servant .slot-placeholder {
+    color: #333333 !important;
+}

@@ -581,6 +581,7 @@ function updateTeamDisplay(team) {
         console.warn('[Team Planner] 队伍结构校验未通过:', validation.error);
     }
 
+    renderSlotPlanBadges();
     renderSlotLockMarks();
     updateTeamStats(team);
 }
@@ -942,7 +943,7 @@ function calculateOptimalBond() {
 
     try {
         for (let i = 0; i < shardCount; i++) {
-            const worker = new Worker('/optimal-bond-worker.js?v=14', { type: 'module' });
+            const worker = new Worker('/optimal-bond-worker.js?v=15', { type: 'module' });
 
 
 
