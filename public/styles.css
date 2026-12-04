@@ -3008,3 +3008,17 @@ h1 {
     min-height: 0;
     max-height: none;
 }
+.constraint-chip.slot-source-chip {
+    border: 1px solid #f59f00;
+    background: #fff8e1;
+}
+.constraint-chip.slot-source-chip::after {
+    content: '槽位';
+    margin-left: 3px;
+    padding: 0 3px;
+    border-radius: 3px;
+    background: #f59f00;
+    color: #fff;
+    font-size: 9px;
+    line-height: 1.4;
+}

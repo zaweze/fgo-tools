@@ -2246,7 +2246,25 @@ function initConstraintUI() {
         panel.addEventListener('click', event => {
             const remove = event.target.closest('.constraint-chip-remove');
             if (!remove) return;
-            remove.closest('.constraint-chip')?.remove();
+            const chip = remove.closest('.constraint-chip');
+            const slotSource = chip?.dataset.slotSource;
+            chip?.remove();
+            if (slotSource !== undefined) {
+                cancelSlotCalculation();
+                const plan = slotPlans[Number(slotSource)];
+                if (plan) {
+                    if (chip.classList.contains('constraint-servant-chip')) {
+                        plan.servantId = null;
+                        plan.formKey = null;
+                    } else if (chip.classList.contains('constraint-form-chip')) {
+                        plan.formKey = null;
+                    } else if (chip.classList.contains('constraint-ce-chip')) {
+                        plan.ce = null;
+                    }
+                    renderSlotPlanBadges();
+                    renderSlotPreview(Number(slotSource));
+                }
+            }
             renderConstraintPicker();
             renderConstraintFormPicker();
             renderCEConstraintPicker('own');
@@ -2703,7 +2721,7 @@ function openSlotServantPicker(index) {
                 const forms = getServantForms(svt);
                 const selected = selectedSvt && String(selectedSvt.id) === String(svt.id);
                 const formButtons = forms.length > 1
-                    ? `<div class="slot-form-choices">${forms.map(form => `<button type="button" data-form-key="${form.k}" class="slot-form-choice${selected && selectedFormKey === form.k ? ' active' : ''}">${form.n}</button>`).join('')}</div>`
+                    ? `<div class="slot-form-choices"><button type="button" data-form-key="" class="slot-form-choice${selected && !selectedFormKey ? ' active' : ''}">不限形态</button>${forms.map(form => `<button type="button" data-form-key="${form.k}" class="slot-form-choice${selected && selectedFormKey === form.k ? ' active' : ''}">${form.n}</button>`).join('')}</div>`
                     : '';
                 return `<div class="picker-servant${selected ? ' is-required' : ''}" data-svt-id="${svt.id}" title="${svt.name || ''}">
                     <img src="${getConstraintFaceUrl(svt)}" data-fallback="/images/servants/nf_${svt.id}.png" alt="${svt.name || ''}" loading="lazy" onerror="this.onerror=null;this.src=this.dataset.fallback;">
@@ -2716,7 +2734,7 @@ function openSlotServantPicker(index) {
     const selectServant = (svt, formKey = null) => {
         selectedSvt = svt;
         const forms = getServantForms(svt);
-        selectedFormKey = formKey || forms[0]?.k || null;
+        selectedFormKey = formKey || null;
         renderGrid();
     };
 
@@ -2862,14 +2880,14 @@ function syncSlotConstraintChips(index) {
             addConstraintServantChip('required', svt);
             if (!hadServantChip) {
                 const chip = getConstraintServantChips().find(item => item.dataset.svtId === String(svt.id));
-                if (chip) chip.dataset.slotSource = source;
+                if (chip) { chip.dataset.slotSource = source; chip.classList.add('slot-source-chip'); chip.title = '来自组队槽位固定'; }
             }
             if (plan.formKey && getServantForms(svt).length > 1) {
                 const hadFormChip = !!getConstraintFormChips().find(chip => chip.dataset.svtId === String(svt.id));
                 addConstraintFormChip(svt, plan.formKey);
                 if (!hadFormChip) {
                     const chip = getConstraintFormChips().find(item => item.dataset.svtId === String(svt.id));
-                    if (chip) chip.dataset.slotSource = source;
+                    if (chip) { chip.dataset.slotSource = source; chip.classList.add('slot-source-chip'); chip.title = '来自组队槽位固定'; }
                 }
             }
         }
@@ -2883,7 +2901,7 @@ function syncSlotConstraintChips(index) {
             addCEConstraintChip(side, ce, 'required');
             if (!hadChip) {
                 const chip = getCEConstraintChips(side).find(item => ceChipKey(item) === key);
-                if (chip) chip.dataset.slotSource = source;
+                if (chip) { chip.dataset.slotSource = source; chip.classList.add('slot-source-chip'); chip.title = '来自组队槽位固定'; }
             }
         }
     }
