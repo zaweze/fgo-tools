@@ -606,10 +606,12 @@ function updateTeamStats(team) {
     const costResult = calculateTeamCost(team);
     const totalCostElement = document.getElementById('team-total-cost');
     if (totalCostElement) {
-        const costLimit = getCostLimit();
-        totalCostElement.textContent = `${costResult.totalCost} / ${costLimit}`;
-        if (costResult.totalCost > costLimit) {
-            totalCostElement.classList.add('cost-exceeded');
+    const costLimit = getCostLimit();
+    const customCECostTotal = customCEs.reduce((sum, ce) => sum + (Number(ce.cost) || 0), 0);
+    const effectiveCostLimit = Math.max(0, costLimit - customCECostTotal);
+    const ceSlotLimit = Math.max(0, (currentTeamMode === 'grand' ? 6 : 5) - customOwnCECount);
+    const cePool = buildOwnCEPool(userOptions);
+    const supportCEPool = buildSupportCEPool(userOptions);
             totalCostElement.title = `超出 Cost 上限 ${costResult.totalCost - costLimit} 点`;
         } else {
             totalCostElement.classList.remove('cost-exceeded');
@@ -1175,6 +1177,7 @@ function calculateOptimalBond() {
     const lockedOwnCEs = [];
     const lockedSupportCEs = [];
     const customCEs = [];
+    let customOwnCECount = 0;
     const ceFromKey = (key) => {
         const [kind, id] = String(key || '').split(':');
         if (kind === 'universal') return {type: 'universal', universalType: id};
@@ -1198,6 +1201,7 @@ function calculateOptimalBond() {
                     cost: Number(plan.ce.cost) || 0,
                     custom: true
                 });
+                if (plan.role !== 'support') customOwnCECount++;
             }
         }
     });
@@ -1364,7 +1368,8 @@ function calculateOptimalBond() {
         if (plan.ce) ceSlotLocks[index] = plan.ce;
     });
     const basePayload = {
-        costLimit: costLimit,
+        costLimit: effectiveCostLimit,
+        ceSlotLimit,
         supportSlot: fixedSupportSlot >= 0 ? fixedSupportSlot : null,
         inactiveSlots,
         servantSlotLocks,

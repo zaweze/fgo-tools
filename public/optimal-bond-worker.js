@@ -642,6 +642,7 @@ function buildPartyStates(providers, entries) {
 function optimize(payload, onProgress) {
     const {
         costLimit,
+        ceSlotLimit,
         supportCEPool,
         servantPool,
         cePool,
@@ -696,15 +697,20 @@ function optimize(payload, onProgress) {
     for (const key of requiredSupportCECounts.keys()) excludedSupportCEKeys.delete(key);
 
     const reject = (reason) => ({topResults: [], evaluationCount: 0, dupSkipped: 0, constraintError: reason});
-    const ownCESlotLimit = mode === 'grand' ? 6 : 5;
+    const ownCESlotLimit = Number.isInteger(ceSlotLimit)
+        ? Math.max(0, Math.min(mode === 'grand' ? 6 : 5, ceSlotLimit))
+        : (mode === 'grand' ? 6 : 5);
     if (requiredSvtIds.size > 5) return reject('必选从者超过 5 人，无法组队');
 
     // 礼装池先剔除「排除」项；必选/排除同时勾选时以必选为准（页面侧也会互斥）
-    const rawOwnCEPool = (cePool || []).filter(ce => !excludedOwnCEKeys.has(ceConstraintKey(ce)));
+    const rawOwnCEPool = (cePool || []).filter(ce => !ce.custom && !excludedOwnCEKeys.has(ceConstraintKey(ce)));
     const rawSupportPool = supportCEPool && supportCEPool.length > 0 ? supportCEPool : [{
         type: 'none', name: '无礼装', bonusRate: 0, cost: 0
     }];
-    const finalSupportCEPool = rawSupportPool.filter(ce => ce.type === 'none' || !excludedSupportCEKeys.has(ceConstraintKey(ce)));
+    const customSupportLock = Object.entries(ceSlotLocks).some(([slot, lock]) => Number(slot) === supportSlot && lock.kind === 'custom');
+    const finalSupportCEPool = customSupportLock
+        ? [{type: 'none', name: '无礼装', bonusRate: 0, cost: 0}]
+        : rawSupportPool.filter(ce => ce.type === 'none' || !excludedSupportCEKeys.has(ceConstraintKey(ce)));
 
     // 必选礼装必须真的在池子里、且数量够（否则约束永远无法满足，直接给出原因）
     const ownPoolCounts = countCEPoolByKey(rawOwnCEPool);
