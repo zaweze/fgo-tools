@@ -2968,16 +2968,20 @@ function renderSlotPreview(index) {
         servantPlaceholder.style.setProperty('display', 'flex', 'important');
         servantPlaceholder.style.color = '#999';
     }
-    slot.querySelector('.slot-servant .slot-cost')?.textContent = '0';
+    const resetServantCost = slot.querySelector('.slot-servant .slot-cost');
+    if (resetServantCost) resetServantCost.textContent = '0';
     slotServant?.querySelectorAll('.grand-badge, .form-badge, .planner-mark-btn, .slot-lock-mark').forEach(el => el.remove());
 
     const resetCE = slot.querySelector('.slot-ce:not(.slot-ce-extra)');
     if (resetCE) {
-        resetCE.querySelector('.slot-placeholder')?.textContent = '未设置';
+        const resetCEPlaceholder = resetCE.querySelector('.slot-placeholder');
+        if (resetCEPlaceholder) resetCEPlaceholder.textContent = '未设置';
         const cePh = resetCE.querySelector('.slot-placeholder');
         if (cePh) cePh.style.color = '#999';
-        resetCE.querySelector('.slot-cost')?.textContent = '0';
-        resetCE.querySelector('.slot-bonus-rate')?.textContent = '+0%';
+        const resetCECost = resetCE.querySelector('.slot-cost');
+        if (resetCECost) resetCECost.textContent = '0';
+        const resetCERate = resetCE.querySelector('.slot-bonus-rate');
+        if (resetCERate) resetCERate.textContent = '+0%';
         resetCE.querySelector('.slot-lock-mark')?.remove();
     }
     slot.querySelector('.slot-ce-extra')?.remove();
