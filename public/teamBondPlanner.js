@@ -9,6 +9,16 @@ import { getExclusiveGroup } from './modules/servantExclusion.js';
 import { getCEBonusValue, getUniversalCEBonusValue, getTraitCEBonusRate, getCEDirectValue, sortCEsByBonusValue } from './modules/bondBonusRules.js';
 import { markServantBond, unmarkServantBond, confirmThenRun } from './modules/friendshipApi.js';
 
+// 组队面板槽位只显示礼装效果/名称，不重复显示加成倍率
+function getCETeamLabel(ce) {
+    if (!ce) return '概念礼装';
+    if (ce.directBonus || ce.universalType === 'hero_portrait') return '英灵肖像';
+    if (ce.trait) return BOND_CE_TRAIT_MAP[ce.trait]?.name || ce.trait;
+    if (ce.universalType === 'chaldea_teatime') return '迦勒底午茶时光';
+    if (ce.universalType === 'chaldea_lunchtime') return '迦勒底午餐时光';
+    return '通用礼装';
+}
+
 // 页面先按「效果」显示礼装，只有午餐/午茶保留礼装名
 function getCEDisplayName(ce) {
     if (!ce) return '概念礼装';
@@ -359,7 +369,7 @@ function updateTeamDisplay(team) {
         const cePlaceholder = slotElement.querySelector('.slot-ce .slot-placeholder');
         if (cePlaceholder) {
             if (teamMember && teamMember.ce) {
-                cePlaceholder.textContent = getCEDisplayName(teamMember.ce);
+                cePlaceholder.textContent = getCETeamLabel(teamMember.ce);
                 cePlaceholder.style.color = ''; // 使用默认颜色
             } else {
                 cePlaceholder.textContent = '未设置';
@@ -391,7 +401,7 @@ function updateTeamDisplay(team) {
             // 填充内容
             const extraCePlaceholder = ceExtraElement.querySelector('.slot-placeholder');
             if (extraCePlaceholder) {
-                extraCePlaceholder.textContent = getCEDisplayName(teamMember.extraCE);
+                extraCePlaceholder.textContent = getCETeamLabel(teamMember.extraCE);
                 extraCePlaceholder.style.color = '';
             }
             
