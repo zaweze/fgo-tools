@@ -19,7 +19,7 @@ function getCETeamLabel(ce) {
     const config = ce.universalType ? UNIVERSAL_BOND_CES[ce.universalType] : null;
     const rate = config?.bonusRate ?? config?.ownBonusRate ?? ce.bonusRate;
     if (typeof rate === 'number' && rate > 0) {
-        return `通用礼装（${Math.round(rate * 1000) / 10}%档）`;
+        return `通用${Math.round(rate * 1000) / 10}%加成礼装`;
     }
     return '通用礼装';
 }
