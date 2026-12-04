@@ -2888,3 +2888,49 @@ h1 {
     padding: 6px;
 }
 .slot-servant, .slot-ce { position: relative; }
+
+.slot-servant-picker-panel {
+    width: min(760px, 92vw);
+    max-height: 460px;
+    padding: 10px;
+    gap: 6px;
+}
+.slot-servant-picker-panel .constraint-picker-filters {
+    border: 1px solid #e9ecef;
+    border-radius: 4px;
+}
+.slot-servant-picker-panel .constraint-picker-grid {
+    flex: 1;
+    min-height: 180px;
+    max-height: 300px;
+    overflow-y: auto;
+    border: 1px solid #e9ecef;
+    border-radius: 4px;
+}
+.slot-form-choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 2px;
+    border-top: 1px solid #eee;
+}
+.slot-form-choice {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 1px 2px;
+    border: 1px solid #ced4da;
+    border-radius: 3px;
+    background: #fff;
+    color: #495057;
+    font-size: 9px;
+    line-height: 1.2;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.slot-form-choice.active {
+    border-color: #007bff;
+    background: #007bff;
+    color: #fff;
+}

@@ -2637,13 +2637,17 @@ function openSlotMenu(index, anchor) {
 function openSlotServantPicker(index) {
     const modal = document.createElement('div');
     modal.className = 'slot-picker-overlay';
-    const pool = (allServants || []).filter(svt => svt && !isNpcOnlyServant(svt));
+    const pool = (typeof getConstraintCandidates === 'function' ? getConstraintCandidates() : allServants || [])
+        .filter(svt => svt && !isNpcOnlyServant(svt));
     modal.innerHTML = `
         <div class="slot-picker-panel slot-servant-picker-panel">
             <div class="slot-picker-title">指定从者 · 位置 ${index + 1}</div>
             <input type="text" id="slot-picker-search" class="constraint-inline-input" placeholder="搜索从者名称/ID" autocomplete="off">
+            <div class="constraint-picker-filters">
+                <div class="constraint-filter-row" id="slot-filter-class"></div>
+                <div class="constraint-filter-row" id="slot-filter-rarity"></div>
+            </div>
             <div class="constraint-picker-grid" id="slot-picker-grid"></div>
-            <select id="slot-picker-form" class="slot-picker-form" style="display:none;"></select>
             <div class="slot-picker-actions">
                 <button type="button" data-picker-cancel>取消</button>
                 <button type="button" data-picker-confirm>确定</button>
@@ -2652,42 +2656,90 @@ function openSlotServantPicker(index) {
     document.body.appendChild(modal);
     const search = modal.querySelector('#slot-picker-search');
     const grid = modal.querySelector('#slot-picker-grid');
-    const formSelect = modal.querySelector('#slot-picker-form');
+    const classRow = modal.querySelector('#slot-filter-class');
+    const rarityRow = modal.querySelector('#slot-filter-rarity');
+    const classes = new Set();
+    const rarities = new Set();
     let selectedSvt = null;
+    let selectedFormKey = null;
+
+    const renderFilters = () => {
+        classRow.innerHTML = [
+            `<button type="button" class="constraint-filter-btn${classes.size === 0 ? ' active' : ''}" data-class-filter="all">全部职阶</button>`,
+            ...CONSTRAINT_CLASS_FILTERS.map(filter => `<button type="button" class="constraint-filter-btn${classes.has(filter.key) ? ' active' : ''}" data-class-filter="${filter.key}">${filter.label}</button>`)
+        ].join('');
+        const present = [...new Set(pool.map(svt => String(svt.rarity ?? 0)))].sort((a, b) => Number(b) - Number(a));
+        rarityRow.innerHTML = [
+            `<button type="button" class="constraint-filter-btn${rarities.size === 0 ? ' active' : ''}" data-rarity-filter="all">全部星级</button>`,
+            ...present.map(rarity => `<button type="button" class="constraint-filter-btn${rarities.has(rarity) ? ' active' : ''}" data-rarity-filter="${rarity}">${rarity}★</button>`)
+        ].join('');
+    };
 
     const renderGrid = () => {
         const query = String(search.value || '').trim().toLowerCase();
-        const filtered = pool.filter(svt => !query
-            || String(svt.name || '').toLowerCase().includes(query)
-            || String(svt.id).includes(query)
-            || String(svt.collectionNo ?? '').includes(query));
+        const filtered = pool
+            .filter(svt => classes.size === 0 || CONSTRAINT_CLASS_FILTERS.some(filter => classes.has(filter.key) && matchesConstraintClassFilter(svt, filter.key)))
+            .filter(svt => rarities.size === 0 || rarities.has(String(svt.rarity ?? 0)))
+            .filter(svt => !query
+                || String(svt.name || '').toLowerCase().includes(query)
+                || String(svt.id).includes(query)
+                || String(svt.collectionNo ?? '').includes(query));
         grid.innerHTML = filtered.length === 0
             ? '<div class="picker-empty">没有符合条件的从者</div>'
-            : filtered.map(svt => `<div class="picker-servant${selectedSvt && String(selectedSvt.id) === String(svt.id) ? ' is-required' : ''}" data-svt-id="${svt.id}" title="${svt.name || ''}">
-                <img src="${getConstraintFaceUrl(svt)}" data-fallback="/images/servants/nf_${svt.id}.png" alt="${svt.name || ''}" loading="lazy" onerror="this.onerror=null;this.src=this.dataset.fallback;">
-                <div class="picker-servant-name">${svt.name || svt.id}</div>
-            </div>`).join('');
+            : filtered.map(svt => {
+                const forms = getServantForms(svt);
+                const selected = selectedSvt && String(selectedSvt.id) === String(svt.id);
+                const formButtons = forms.length > 1
+                    ? `<div class="slot-form-choices">${forms.map(form => `<button type="button" data-form-key="${form.k}" class="slot-form-choice${selected && selectedFormKey === form.k ? ' active' : ''}">${form.n}</button>`).join('')}</div>`
+                    : '';
+                return `<div class="picker-servant${selected ? ' is-required' : ''}" data-svt-id="${svt.id}" title="${svt.name || ''}">
+                    <img src="${getConstraintFaceUrl(svt)}" data-fallback="/images/servants/nf_${svt.id}.png" alt="${svt.name || ''}" loading="lazy" onerror="this.onerror=null;this.src=this.dataset.fallback;">
+                    <div class="picker-servant-name">${svt.name || svt.id}</div>
+                    ${formButtons}
+                </div>`;
+            }).join('');
     };
 
-    const selectServant = (svt) => {
+    const selectServant = (svt, formKey = null) => {
         selectedSvt = svt;
-        renderGrid();
         const forms = getServantForms(svt);
-        if (forms.length > 1) {
-            formSelect.style.display = '';
-            formSelect.innerHTML = forms.map(form => `<option value="${form.k}">${form.n}</option>`).join('');
-        } else {
-            formSelect.style.display = 'none';
-            formSelect.innerHTML = '';
-        }
+        selectedFormKey = formKey || forms[0]?.k || null;
+        renderGrid();
     };
 
+    classRow.addEventListener('click', event => {
+        const button = event.target.closest('[data-class-filter]');
+        if (!button) return;
+        const value = button.dataset.classFilter;
+        if (value === 'all') classes.clear();
+        else if (classes.has(value)) classes.delete(value);
+        else classes.add(value);
+        renderFilters();
+        renderGrid();
+    });
+    rarityRow.addEventListener('click', event => {
+        const button = event.target.closest('[data-rarity-filter]');
+        if (!button) return;
+        const value = button.dataset.rarityFilter;
+        if (value === 'all') rarities.clear();
+        else if (rarities.has(value)) rarities.delete(value);
+        else rarities.add(value);
+        renderFilters();
+        renderGrid();
+    });
     search.addEventListener('input', renderGrid);
     grid.addEventListener('click', event => {
+        const formButton = event.target.closest('[data-form-key]');
         const card = event.target.closest('.picker-servant');
         if (!card) return;
         const svt = pool.find(item => String(item.id) === String(card.dataset.svtId));
-        if (svt) selectServant(svt);
+        if (!svt) return;
+        if (formButton) {
+            event.stopPropagation();
+            selectServant(svt, formButton.dataset.formKey);
+            return;
+        }
+        selectServant(svt);
     });
     modal.addEventListener('click', event => {
         if (event.target === modal || event.target.closest('[data-picker-cancel]')) {
@@ -2700,13 +2752,14 @@ function openSlotServantPicker(index) {
         slotPlans[index] = {
             role: 'normal',
             servantId: String(selectedSvt.id),
-            formKey: formSelect.style.display === 'none' ? null : (formSelect.value || null),
+            formKey: selectedFormKey,
             ce: slotPlans[index].ce
         };
         renderSlotPlanBadges();
         renderSlotPreview(index);
         modal.remove();
     });
+    renderFilters();
     renderGrid();
 }
 
@@ -2954,6 +3007,18 @@ function renderSlotPreview(index) {
                 cost.textContent = String(form?.c ?? svt.cost ?? 0);
             }
         }
+    } else {
+        if (servantPlaceholder) {
+            servantPlaceholder.textContent = '未设置';
+            servantPlaceholder.style.setProperty('display', 'flex', 'important');
+            servantPlaceholder.style.color = '#999';
+        }
+        if (slotServant) {
+            slotServant.style.backgroundImage = 'none';
+            slotServant.style.backgroundColor = '#666';
+        }
+        const emptyCost = slot.querySelector('.slot-servant .slot-cost');
+        if (emptyCost) emptyCost.textContent = '0';
     }
 
     const ce = slotCEFromPlan(index);
