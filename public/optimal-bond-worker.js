@@ -563,6 +563,15 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
                     lockedCESlots.add(slot);
                 }
             }
+            if (lock.extra) {
+                if (lock.extra.kind === 'custom') {
+                    team[slot].extraCE = {name: '自定义礼装', cost: Number(lock.extra.cost) || 0, custom: true};
+                } else if (lock.extra.kind === 'bond') {
+                    const extraIdx = supportCEs.findIndex(ce => ceConstraintKey(ce) === lock.extra.key);
+                    if (extraIdx >= 0) team[slot].extraCE = supportCEs[extraIdx];
+                }
+                lockedCESlots.add(slot);
+            }
             continue;
         }
         if (!team[slot] || team[slot].isSupport) continue;

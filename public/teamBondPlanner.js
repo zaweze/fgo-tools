@@ -253,6 +253,16 @@ function updateTeamDisplay(team) {
                     // 助战从者 - 水蓝色背景
                     slotServant.style.backgroundImage = 'none';
                     slotServant.style.backgroundColor = '#87CEEB'; // 水蓝色
+            if (currentTeamMode === 'grand') {
+                let supportGrand = slotServant.querySelector('.grand-badge');
+                if (!supportGrand) {
+                    supportGrand = document.createElement('div');
+                    supportGrand.className = 'grand-badge';
+                    supportGrand.textContent = '冠位从者';
+                    slotServant.appendChild(supportGrand);
+                }
+                supportGrand.style.display = 'block';
+            }
                     slotServant.removeAttribute('data-no-image'); // 清除问号标记
                 } else {
                     // 其他情况清除背景
@@ -919,7 +929,7 @@ function calculateOptimalBond() {
     const ceSlotLocks = {};
     slotPlans.forEach((plan, index) => {
         if (plan.servantId && plan.role !== 'support') servantSlotLocks[index] = {svtId: String(plan.servantId), formKey: plan.formKey || null};
-        if (plan.ce) ceSlotLocks[index] = plan.ce;
+        if (plan.ce || plan.ce2) ceSlotLocks[index] = {...(plan.ce || {}), ...(plan.ce2 ? {extra: plan.ce2} : {})};
     });
     const basePayload = {
         costLimit: effectiveCostLimit,
@@ -945,7 +955,7 @@ function calculateOptimalBond() {
 
     try {
         for (let i = 0; i < shardCount; i++) {
-            const worker = new Worker('/optimal-bond-worker.js?v=18', { type: 'module' });
+            const worker = new Worker('/optimal-bond-worker.js?v=20', { type: 'module' });
 
 
 
@@ -2263,7 +2273,7 @@ function cancelSlotCalculation() {
 
 function resetSlotPlan(index) {
     cancelSlotCalculation();
-    slotPlans[index] = {role: 'normal', servantId: null, formKey: null, ce: null};
+    slotPlans[index] = {role: 'normal', servantId: null, formKey: null, ce: null, ce2: null};
     renderSlotPlanBadges();
     renderSlotPreview(index);
     syncSlotConstraintChips(index);
@@ -2294,6 +2304,7 @@ function setSlotRole(index, role) {
         plan.servantId = null;
         plan.formKey = null;
         plan.ce = hadOldSupport ? movedSupportCE : null;
+        plan.ce2 = hadOldSupport ? movedSupportCE2 : null;
     }
     const error = validateSlotPlans();
     if (error) {
@@ -2494,7 +2505,7 @@ function openSlotServantPicker(index) {
     renderGrid();
 }
 
-function openSlotCEPicker(index) {
+function openSlotCEPicker(index, field = 'ce') {
     const side = slotPlans[index].role === 'support' ? 'support' : 'own';
     const pool = getCEConstraintPool(side);
     const modal = document.createElement('div');
@@ -2529,10 +2540,10 @@ function openSlotCEPicker(index) {
         const customCost = parseInt(modal.querySelector('#slot-picker-ce-cost').value, 10);
         cancelSlotCalculation();
         const plan = slotPlans[index];
-        plan.ce = key
+        plan[field] = key
             ? {kind: 'bond', key}
             : (Number.isFinite(customCost) ? {kind: 'custom', cost: customCost} : null);
-        enforceSlotCEMax(index);
+        if (field === 'ce') enforceSlotCEMax(index);
         modal.remove();
         renderSlotPlanBadges();
         renderSlotPreview(index);
@@ -2723,15 +2734,16 @@ function optimizeTeamSlotPositions(team, userOptions) {
     return bestTeam;
 }
 
-function slotCEFromPlan(index) {
+function slotCEFromPlan(index, field = 'ce') {
     const plan = slotPlans[index];
-    if (!plan || !plan.ce) return null;
-    if (plan.ce.kind === 'custom') {
-        return {type: 'none', name: '自定义礼装', cost: Number(plan.ce.cost) || 0, custom: true};
+    const value = plan && plan[field];
+    if (!value) return null;
+    if (value.kind === 'custom') {
+        return {type: 'none', name: '自定义礼装', cost: Number(value.cost) || 0, custom: true};
     }
     const side = plan.role === 'support' ? 'support' : 'own';
     const pool = getCEConstraintPool(side);
-    return pool.find(ce => ceConstraintKeyOf(ce) === plan.ce.key) || null;
+    return pool.find(ce => ceConstraintKeyOf(ce) === value.key) || null;
 }
 
 function renderSlotLockMarks() {
@@ -2760,14 +2772,51 @@ function renderSlotLockMarks() {
     }
 }
 
-function clearSlotCE(index) {
+function clearSlotCE(index, field = 'ce') {
     const plan = slotPlans[index];
-    if (!plan || !plan.ce) return;
+    if (!plan || !plan[field]) return;
     cancelSlotCalculation();
-    plan.ce = null;
+    plan[field] = null;
     renderSlotPlanBadges();
     renderSlotPreview(index);
     syncSlotConstraintChips(index);
+}
+
+function ensureGrandSupportExtraCE(index) {
+    if (currentTeamMode !== 'grand' || slotPlans[index]?.role !== 'support') return;
+    const slot = document.querySelector(`.team-slot[data-slot="${index + 1}"]`);
+    if (!slot) return;
+    const mainCE = slot.querySelector('.slot-ce:not(.slot-ce-extra)');
+    if (!mainCE) return;
+    let extra = slot.querySelector('.slot-ce-extra');
+    if (!extra) {
+        extra = document.createElement('div');
+        extra.className = 'slot-ce slot-ce-extra';
+        extra.innerHTML = `
+            <div class="slot-placeholder">未设置</div>
+            <div class="slot-cost">0</div>
+            <div class="slot-bonus-rate">+0%</div>
+            <div class="slot-ce-hover-actions">
+                <button type="button" class="slot-ce-btn-set">指定</button>
+                <button type="button" class="slot-ce-btn-clear">清除</button>
+            </div>`;
+        mainCE.after(extra);
+        extra.querySelector('.slot-ce-btn-set').addEventListener('click', event => {
+            event.stopPropagation();
+            openSlotCEPicker(index, 'ce2');
+        });
+        extra.querySelector('.slot-ce-btn-clear').addEventListener('click', event => {
+            event.stopPropagation();
+            clearSlotCE(index, 'ce2');
+        });
+    }
+    const ce2 = slotCEFromPlan(index, 'ce2');
+    const ph = extra.querySelector('.slot-placeholder');
+    if (ph) ph.textContent = ce2 ? (ce2.custom ? '自定义礼装' : getCETeamLabel(ce2)) : '未设置';
+    const cost = extra.querySelector('.slot-cost');
+    if (cost) cost.textContent = ce2 ? String(ce2.cost || 0) : '0';
+    const clear = extra.querySelector('.slot-ce-btn-clear');
+    if (clear) clear.disabled = !ce2;
 }
 
 function renderSlotPreview(index) {
@@ -2848,6 +2897,16 @@ function renderSlotPreview(index) {
         if (slotServant) {
             slotServant.style.backgroundImage = 'none';
             slotServant.style.backgroundColor = '#87CEEB';
+            if (currentTeamMode === 'grand') {
+                let previewGrand = slotServant.querySelector('.grand-badge');
+                if (!previewGrand) {
+                    previewGrand = document.createElement('div');
+                    previewGrand.className = 'grand-badge';
+                    previewGrand.textContent = '冠位从者';
+                    slotServant.appendChild(previewGrand);
+                }
+                previewGrand.style.display = 'block';
+            }
         }
     } else if (plan.servantId) {
         const svt = allServants.find(item => String(item.id) === String(plan.servantId));
@@ -2910,6 +2969,7 @@ function renderSlotPreview(index) {
     }
     const ceCost = slot.querySelector('.slot-ce .slot-cost');
     if (ceCost) ceCost.textContent = ce ? String(ce.cost ?? 0) : '0';
+    ensureGrandSupportExtraCE(index);
     const finalSupportBadge = slot.querySelector('.support-badge');
     if (finalSupportBadge) finalSupportBadge.style.display = plan.role === 'support' ? 'block' : 'none';
     renderSlotLockMarks();
