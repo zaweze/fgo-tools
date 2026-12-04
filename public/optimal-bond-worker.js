@@ -409,6 +409,7 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
     };
 
     const availableSlots = [0, 1, 2, 3, 4, 5].filter(i => i !== supportPos && !(CONTEXT.inactiveSlots && CONTEXT.inactiveSlots.has(i)));
+    const usedSlots = new Set();
     const radiation = Math.floor(CONTEXT.baseBond * 25 * (result.best.P || 0) / 100);
     const bucketByCost = new Map((result.buckets || []).map(bucket => [bucket.cost, bucket]));
 
@@ -430,9 +431,15 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
     const place = (entry, points, formMatters = false) => {
         if (!entry || placedEntries.has(entry)) return;
         placedEntries.add(entry);
-        const slot = availableSlots[slotIndex];
+        const lockedSlot = Number(CONTEXT.servantSlotLocks?.[String(entry.svt.id)]);
+        let slot;
+        if (Number.isInteger(lockedSlot) && availableSlots.includes(lockedSlot) && !usedSlots.has(lockedSlot)) {
+            slot = lockedSlot;
+        } else {
+            slot = availableSlots.find(candidate => !usedSlots.has(candidate));
+        }
         if (slot === undefined) return;
-        slotIndex++;
+        usedSlots.add(slot);
 
         // 同加成可选：同 Cost 桶内、扣除 15 绊辐射后点数相同的其他从者
         // 必选从者是硬约束，不能换成同加成的其他人，所以不给替代名单
@@ -477,7 +484,11 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
         placements.push({entry, points: -Infinity, formMatters: false, reserved: true});
     }
     // 同分时必选/冠位优先落前排，保证页面重算的站位与 Worker 的倍率分配一致
-    placements.sort((a, b) => (b.points - a.points) || (Number(b.reserved) - Number(a.reserved)));
+    placements.sort((a, b) => {
+        const lockA = CONTEXT.servantSlotLocks?.[String(a.entry.svt.id)] !== undefined ? 0 : 1;
+        const lockB = CONTEXT.servantSlotLocks?.[String(b.entry.svt.id)] !== undefined ? 0 : 1;
+        return (lockA - lockB) || (b.points - a.points) || (Number(b.reserved) - Number(a.reserved));
+    });
     for (const item of placements) place(item.entry, item.points, item.formMatters);
 
     // 没有收益但仍要占位的从者（必选但已满绊/待开放、冠位/活动 provider 等）
@@ -486,6 +497,41 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
     // 礼装按顺序发放（只影响展示，不影响分数）
     const ownSlots = availableSlots.filter(slot => team[slot]);
     const ownCEPool = [...ownCEs];
+    const ceLocks = CONTEXT.ceSlotLocks || {};
+    const lockedCESlots = new Set();
+
+    // 先处理指定礼装，再给其他位置发剩余礼装
+    for (const [slotKey, lock] of Object.entries(ceLocks)) {
+        const slot = Number(slotKey);
+        if (!Number.isInteger(slot)) continue;
+        if (slot === supportPos) {
+            if (!team[slot]) continue;
+            if (lock.kind === 'custom') {
+                team[slot].ce = {name: '自定义礼装', cost: Number(lock.cost) || 0, custom: true};
+                lockedCESlots.add(slot);
+            } else if (lock.kind === 'bond') {
+                const idx = supportCEs.findIndex(ce => ceConstraintKey(ce) === lock.key);
+                if (idx >= 0) {
+                    team[slot].ce = supportCEs[idx];
+                    lockedCESlots.add(slot);
+                }
+            }
+            continue;
+        }
+        if (!team[slot] || team[slot].isSupport) continue;
+        if (lock.kind === 'custom') {
+            team[slot].ce = {name: '自定义礼装', cost: Number(lock.cost) || 0, custom: true};
+            team[slot].extraCE = null;
+            lockedCESlots.add(slot);
+        } else if (lock.kind === 'bond') {
+            const idx = ownCEPool.findIndex(ce => ceConstraintKey(ce) === lock.key);
+            if (idx >= 0) {
+                team[slot].ce = ownCEPool.splice(idx, 1)[0];
+                team[slot].extraCE = null;
+                lockedCESlots.add(slot);
+            }
+        }
+    }
 
     if (mode === 'grand' && grandEntry && ownCEPool.length > 0) {
         const grandSlot = ownSlots.find(slot => String(team[slot].servant.id) === String(grandEntry.svt.id));
@@ -499,6 +545,7 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
     }
 
     for (const slot of ownSlots) {
+        if (lockedCESlots.has(slot)) continue;
         if (ownCEPool.length === 0) break;
         team[slot].ce = ownCEPool.shift();
     }
@@ -556,6 +603,8 @@ function optimize(payload, onProgress) {
         currentEvents = [],
         supportSlot = null,
         inactiveSlots = [],
+        servantSlotLocks = {},
+        ceSlotLocks = {},
         userOptions = {}
     } = payload;
 
@@ -574,7 +623,14 @@ function optimize(payload, onProgress) {
     if (possibleSupportPositions.length === 0 && activePositions.length > 0 && !Number.isInteger(supportSlot)) {
         possibleSupportPositions.push(activePositions[Math.min(2, activePositions.length - 1)]);
     }
-    CONTEXT = {baseBond, inactiveSlots: inactiveSet};
+    if (activePositions.length === 0) {
+        return {topResults: [{totalScore: 0, team: new Array(6).fill(null), supportCEs: [], supportPos: 0}], evaluationCount: 1, dupSkipped: 0, cePruned: 0};
+    }
+    CONTEXT = {baseBond, inactiveSlots: inactiveSet, ceSlotLocks};
+    CONTEXT.servantSlotLocks = {};
+    for (const [slot, lock] of Object.entries(servantSlotLocks || {})) {
+        if (lock && lock.svtId !== undefined) CONTEXT.servantSlotLocks[String(lock.svtId)] = Number(slot);
+    }
 
 
     // ==================== 搜索约束 ====================

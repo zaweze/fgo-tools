@@ -1340,10 +1340,18 @@ function calculateOptimalBond() {
     const inactiveSlots = slotPlans
         .map((plan, index) => plan.role === 'system' || plan.role === 'disabled' ? index : -1)
         .filter(index => index >= 0);
+    const servantSlotLocks = {};
+    const ceSlotLocks = {};
+    slotPlans.forEach((plan, index) => {
+        if (plan.servantId && plan.role !== 'support') servantSlotLocks[index] = {svtId: String(plan.servantId), formKey: plan.formKey || null};
+        if (plan.ce) ceSlotLocks[index] = plan.ce;
+    });
     const basePayload = {
         costLimit: costLimit,
         supportSlot: fixedSupportSlot >= 0 ? fixedSupportSlot : null,
         inactiveSlots,
+        servantSlotLocks,
+        ceSlotLocks,
         supportCEPool: [...supportCEPool], // 发送全量助战礼装池
         servantPool: filteredServants,     // 从者带上 forms，由 Worker 按形态建候选
         cePool: cePool,

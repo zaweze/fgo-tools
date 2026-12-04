@@ -690,3 +690,54 @@ test('关闭可升级筛选时，大量 0 收益从者不会挤掉可升级从�
     for (const id of ['1', '2', '3', '4']) assert.ok(ids.has(id));
     assert.ok(result.topResults[0].totalScore > 0);
 });
+
+test('槽位指定从者与禁用位约束落位', () => {
+    const servants = [1, 2, 3, 4, 5].map(id => makeBondServant(id, 0));
+    const result = optimize({
+        costLimit: 117,
+        cePool: [],
+        supportCEPool: [],
+        servantPool: servants,
+        mode: 'normal',
+        grandServants: [],
+        currentEvents: [],
+        baseBond: 1000,
+        partyProviders: [],
+        constraints: {requiredServantIds: ['1', '5']},
+        servantSlotLocks: {0: {svtId: '1'}, 5: {svtId: '5'}},
+        inactiveSlots: [],
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    });
+    const team = result.topResults[0].team;
+    assert.equal(String(team[0].servant.id), '1');
+    assert.equal(String(team[5].servant.id), '5');
+});
+
+test('系统/禁用位减少可用槽位，全系统位返回空队', () => {
+    const servants = [1, 2, 3, 4, 5].map(id => makeBondServant(id, 0));
+    const result = optimize({
+        costLimit: 117,
+        cePool: [],
+        supportCEPool: [],
+        servantPool: servants,
+        mode: 'normal',
+        grandServants: [],
+        currentEvents: [],
+        baseBond: 1000,
+        partyProviders: [],
+        constraints: {},
+        inactiveSlots: [4, 5],
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    });
+    const own = result.topResults[0].team.filter(m => m && !m.isSupport).length;
+    assert.equal(own, 3);
+
+    const empty = optimize({
+        costLimit: 117, cePool: [], supportCEPool: [], servantPool: servants,
+        mode: 'normal', grandServants: [], currentEvents: [], baseBond: 1000,
+        partyProviders: [], constraints: {}, inactiveSlots: [0, 1, 2, 3, 4, 5],
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    });
+    assert.equal(empty.topResults[0].totalScore, 0);
+    assert.equal(empty.topResults[0].team.filter(Boolean).length, 0);
+});
