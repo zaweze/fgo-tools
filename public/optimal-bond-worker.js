@@ -1,12 +1,11 @@
 // optimal-bond-worker.js
-// 组队最优化：Cost 骨架枚举 + 礼装组合枚举 + 按形态计算收益 + 15 绊/全队 provider 计数
+// 组队最优化：礼装组合 DFS 枚举 + Cost 桶背包 DP + 按形态计算收益 + 15 绊/全队 provider 计数
 //
 // 设计要点（docs/optimizer-p0-design.md）：
 // 1. 从者按形态（再临/灵衣）计算特性，不再把不同形态的特性取并集；
 // 2. 评分统一走 teamBondScore 的羁绊点数；
-// 3. 固定「骨架 + 礼装组合 + 位次 + 全局计数」后，各 Cost 桶的选择互不影响，
-//    桶内取最高点数即为该组合下的最优；
-// 4. 15 绊 provider 用"桶内计数 DP"精确处理，全队型活动 provider 用子集枚举。
+// 3. 礼装组合只 DFS 枚举一次（支配链剪枝），选人由 dp[人数][Cost] 桶背包求出；
+// 4. 15 绊 provider 用最便宜前缀 + DP 计数，全队型活动 provider 用子集枚举。
 import { matchesBondCETrait, getCEBonusValue, getUniversalCEBonusValue, getTraitCEBonusRate, getCEDirectValue } from './modules/bondBonusRules.js';
 import { getExclusiveGroup } from './modules/servantExclusion.js';
 import { getServantForms } from './modules/servantForms.js';
@@ -21,23 +20,6 @@ const STATIC_CANDIDATES_PER_COST = 12; // 静态预筛：每桶按理论上限�
 let CONTEXT = null;
 
 // ==================== 通用工具 ====================
-function getCombinationsWithRepetition(values, count) {
-    const results = [];
-    function backtrack(current, start) {
-        if (current.length === count) {
-            results.push([...current]);
-            return;
-        }
-        for (let i = start; i < values.length; i++) {
-            current.push(values[i]);
-            backtrack(current, i);
-            current.pop();
-        }
-    }
-    backtrack([], 0);
-    return results;
-}
-
 function ceIdentityKey(ce) {
     if (!ce) return '-';
     if (ce.id) return String(ce.id);
@@ -88,38 +70,6 @@ function countCEPoolByKey(pool) {
 
 // 把必选礼装按「需要的张数」提到同 Cost 桶的最前面，多余的同款副本保持原位；
 // 剩余礼装仍按加成降序，前缀支配不会因此把更优的通用礼装挤掉
-function moveRequiredCEsToFront(universal, requiredCounts) {
-    if (!requiredCounts || requiredCounts.size === 0) return universal;
-    const needed = new Map(requiredCounts);
-    const front = [];
-    const rest = [];
-    for (const ce of universal) {
-        const key = ceConstraintKey(ce);
-        const left = needed.get(key) || 0;
-        if (left > 0) {
-            front.push(ce);
-            needed.set(key, left - 1);
-        } else {
-            rest.push(ce);
-        }
-    }
-    return [...front, ...rest];
-}
-
-function groupCEPoolByCost(ces) {
-    const buckets = {};
-    for (const ce of ces) {
-        const cost = ce.cost || 12;
-        if (!buckets[cost]) buckets[cost] = {universal: [], trait: []};
-        buckets[cost][ce.type === 'universal' ? 'universal' : 'trait'].push(ce);
-    }
-    return buckets;
-}
-
-// ==================== 礼装支配链剪枝 ====================
-// 同一 Cost 下，如果 A 的加成不低于 B，且 A 能覆盖 B 覆盖的所有形态，
-// 那么「含 B 不含 A」的组合都可以把 B 换成 A 而不变差，可以直接剪掉。
-// 多个支配者之间是传递链（A→B→C）：含 C 不含 B 会被剪，含 B 不含 A 也会被剪。
 function buildCEDominance(ces, entries, traitIndex, requiredKeys, isSupport) {
     const pool = (ces || []).filter(ce => ce && ce.type !== 'none');
     if (pool.length === 0 || entries.length === 0) return null;
@@ -206,57 +156,6 @@ function comboIsDominated(combo, dominance) {
 
 // 同一 Cost 下通用礼装只取加成最高的前 u 张（前缀支配）
 // 必选通用礼装会被排到桶首，保证前缀一定包含它们；最后再按 requiredCounts 过滤组合
-function expandOwnCECombos(config, ceBuckets, requiredCounts) {
-    let combos = [[]];
-    for (const cost in config.ceCostDist) {
-        const countNeeded = config.ceCostDist[cost];
-        const bucket = ceBuckets[cost] || {universal: [], trait: []};
-        const traitCount = bucket.trait.length;
-
-        const nextGeneration = [];
-        for (const currentCombo of combos) {
-            for (let u = 0; u <= Math.min(countNeeded, bucket.universal.length); u++) {
-                const traitNeeded = countNeeded - u;
-                if (traitNeeded > traitCount) continue;
-                const universalTaken = bucket.universal.slice(0, u);
-                getKIndexCombinations(traitCount, traitNeeded).forEach(idxs => {
-                    const items = [...currentCombo, ...universalTaken];
-                    idxs.forEach(i => items.push(bucket.trait[i]));
-                    nextGeneration.push(items);
-                });
-            }
-        }
-        combos = nextGeneration;
-        if (combos.length === 0) break;
-    }
-    if (requiredCounts && requiredCounts.size > 0) {
-        combos = combos.filter(combo => comboMeetsRequiredCEs(combo, requiredCounts));
-    }
-    return combos;
-}
-
-function getKIndexCombinations(n, k) {
-    if (k === 0) return [[]];
-    if (k > n) return [];
-    const results = [];
-    const current = [];
-    function backtrack(start) {
-        if (current.length === k) {
-            results.push([...current]);
-            return;
-        }
-        for (let i = start; i < n; i++) {
-            current.push(i);
-            backtrack(i + 1);
-            current.pop();
-        }
-    }
-    backtrack(0);
-    return results;
-}
-
-// 助战礼装组合：槽位无序；两槽时午餐被午茶支配
-// requiredCounts 非空时关闭支配剪枝（否则必选的午餐可能被当成被支配卡直接删掉）
 function expandSupportCECombos(pool, slotCount, options = {}) {
     const respectDominance = options.respectDominance !== false;
     const hasTeatime = respectDominance && pool.some(ce => ce.universalType === 'chaldea_teatime');
@@ -381,28 +280,6 @@ function applyEntryMasks(entries, traitIndex, rates) {
     }
 }
 
-function comboRateVector(ownCEs, supportCEs, traitIndex, rates) {
-    const vector = new Float64Array(rates.length);
-    for (const ce of [...ownCEs, ...supportCEs]) {
-        if (!ce || ce.type !== 'trait' || !ce.trait) continue;
-        const index = traitIndex.get(ce.trait);
-        if (index !== undefined) vector[index] += rates[index];
-    }
-    return vector;
-}
-
-function universalPercentOf(ownCEs, supportCEs) {
-    let percent = 0;
-    for (const ce of ownCEs) percent += getUniversalCEBonusValue(ce, false) * 100;
-    for (const ce of supportCEs) percent += getUniversalCEBonusValue(ce, true) * 100;
-    return percent;
-}
-
-/**
- * 当前从者吃到的活动自身加成（百分点），预计算一次
- * calcType=multiplication 的 1200/1300 只是数据写法，游戏里按加算百分点生效、
- * 与特性礼装同一乘区（已实测确认：两个 ×1.2 叠加是 +40，不是 ×1.44）
- */
 function buildEventSelfBonus(events, activeIds) {
     const bonusById = new Map();
     for (const evt of events || []) {
@@ -444,237 +321,6 @@ function entryBasePoints(entry, rateVector, universalPercent, eventSelfPercent) 
  * 在指定的 Cost 骨架下求最优选人
  * @returns {{total:number, team:Array, usedEntries:Array}|null}
  */
-function evaluateSkeleton({
-    costCombo,
-    ownCEs,
-    supportCEs,
-    groups,
-    mode,
-    grandEntry,
-    requiredEntries,
-    partyEntries,
-    partyPercent,
-    excludedSvtIds,
-    formsBySvt,
-    rateVector,
-    universalPercent,
-    direct = 0,
-    eventSelfBonus
-}) {
-    const bucketCounts = new Map();
-    for (const cost of costCombo) bucketCounts.set(cost, (bucketCounts.get(cost) || 0) + 1);
-
-    const usedSvtIds = new Set();
-    const usedExclusiveGroups = new Set();
-    const reserved = [];
-    const remaining = new Map(bucketCounts);
-
-    const reserve = (entry) => {
-        if (!entry) return false;
-        if (usedSvtIds.has(entry.svt.id)) return false;
-        // 同人物互斥（岸波白野 男/女）：同一组只能进一个
-        if (entry.exclusiveGroup && usedExclusiveGroups.has(entry.exclusiveGroup)) return false;
-        const available = remaining.get(entry.cost) || 0;
-        if (available <= 0) return false;
-        remaining.set(entry.cost, available - 1);
-        usedSvtIds.add(entry.svt.id);
-        if (entry.exclusiveGroup) usedExclusiveGroups.add(entry.exclusiveGroup);
-        reserved.push(entry);
-        return true;
-    };
-
-    if (grandEntry && !reserve(grandEntry)) return null;
-
-    // 固定值礼装（英灵肖像 +50）在位次倍率之后才加，因此这里不并入 pointsOf：
-    // 排序/形态比较只看百分比部分，direct 在汇总时按「收益者人数」直接加到总分上
-    const pointsOf = (entry) => entryBasePoints(
-        entry,
-        rateVector,
-        universalPercent,
-        (eventSelfBonus.get(String(entry.svt.id)) || 0) + partyPercent
-    );
-
-    // 必选从者：先占掉一个 Cost 相等的骨架槽位，再填其余槽位。
-    // 形态按当前礼装组合选「点数最高的可用形态」；指定形态时 entries 里只剩那一个形态。
-    if (requiredEntries && requiredEntries.size > 0) {
-        for (const candidates of requiredEntries.values()) {
-            if (!candidates || candidates.length === 0) return null;
-            if (candidates.some(entry => usedSvtIds.has(entry.svt.id))) continue;
-            let pick = null;
-            for (const entry of candidates) {
-                if ((remaining.get(entry.cost) || 0) <= 0) continue;
-                const score = pointsOf(entry);
-                if (!pick || score > pick.score || (score === pick.score && entry.cost < pick.entry.cost)) {
-                    pick = {entry, score};
-                }
-            }
-            if (!pick || !reserve(pick.entry)) return null;
-        }
-    }
-
-    for (const entry of partyEntries || []) {
-        // 必选从者可能同时就是活动 provider：此时已经占位，不用重复预定
-        if (entry && usedSvtIds.has(entry.svt.id)) continue;
-        if (!reserve(entry)) return null;
-    }
-
-    // 形态是否影响结果：同一从者的其他形态若有不同 Cost 或不同点数，说明"选哪个形态"有意义
-    const formMattersOf = (entry, basePoints) => {
-        const forms = (formsBySvt && formsBySvt.get(String(entry.svt.id))) || [entry];
-        if (forms.length <= 1) return false;
-        return forms.some(other => other.form.k !== entry.form.k
-            && (other.cost !== entry.cost || pointsOf(other) !== basePoints));
-    };
-
-    // 每个 Cost 桶的候选：可升级 + 未满 15 的形态，按基础点数降序
-    const excluded = excludedSvtIds || new Set();
-    const isOtherGrand = (entry) => mode === 'grand'
-        && entry.isGrand
-        && (!grandEntry || String(entry.svt.id) !== String(grandEntry.svt.id));
-
-    const buckets = [];
-    for (const [cost, count] of remaining) {
-        const all = groups.get(cost) || [];
-        const candidates = all
-            .filter(entry => entry.upgradable && !entry.is15 && !usedSvtIds.has(entry.svt.id) && !excluded.has(String(entry.svt.id)) && !isOtherGrand(entry))
-            .map(entry => ({entry, base: pointsOf(entry)}))
-            .sort((a, b) => b.base - a.base)
-            .slice(0, MAX_BUCKET_CANDIDATES);
-        const providers = all.filter(entry => entry.is15 && !entry.upgradable && !usedSvtIds.has(entry.svt.id) && !excluded.has(String(entry.svt.id)) && !isOtherGrand(entry));
-        buckets.push({cost, count, candidates, providers});
-    }
-
-    // 助战位次只有 2/3 两种：位次只影响倍率分配，不影响桶内选人，
-    // 所以骨架只评估一次，分别算两个位次的总分，各自保留最优 P。
-    const multipliersFor = (supportPos) => {
-        const teamBonus = supportPos < 3 ? 0.04 : 0;
-        const multipliers = [];
-        for (let i = 0; i < 6 && multipliers.length < costCombo.length; i++) {
-            if (i !== supportPos) multipliers.push((i < 3 ? 1.2 : 1.0) + teamBonus);
-        }
-        multipliers.sort((a, b) => b - a);
-        return multipliers;
-    };
-    const multiplierSets = new Map([[2, multipliersFor(2)], [3, multipliersFor(3)]]);
-
-    const reserved15Count = reserved.filter(entry => entry.is15 && !entry.upgradable).length;
-    const maxProviders = Math.min(
-        Math.max(0, 5 - reserved15Count),
-        buckets.reduce((sum, bucket) => sum + Math.min(bucket.providers.length, bucket.count), 0)
-    );
-
-    const bestByPos = new Map();
-
-    // 枚举 15 绊 provider 的入队数量 P
-    for (let P = 0; P <= maxProviders; P++) {
-        const totalProviders = P + reserved15Count;
-        const radiationAdd = Math.floor(CONTEXT.baseBond * 25 * totalProviders / 100);
-        const allocation = allocateProviders(buckets, P);
-        if (!allocation) continue;
-
-        const earnerPoints = [];
-        const chosen = [];
-        const providerEntries = [];
-        const used = new Set(usedSvtIds);
-        const usedGroups = new Set(usedExclusiveGroups);
-        let feasible = true;
-
-        for (let i = 0; i < buckets.length; i++) {
-            const bucket = buckets[i];
-            const providerTaken = allocation[i];
-            const earnerCount = bucket.count - providerTaken;
-            let taken = 0;
-            for (const candidate of bucket.candidates) {
-                if (taken >= earnerCount) break;
-                if (used.has(candidate.entry.svt.id)) continue;
-                if (candidate.entry.exclusiveGroup && usedGroups.has(candidate.entry.exclusiveGroup)) continue;
-                used.add(candidate.entry.svt.id);
-                if (candidate.entry.exclusiveGroup) usedGroups.add(candidate.entry.exclusiveGroup);
-                const points = candidate.base + radiationAdd;
-                earnerPoints.push(points);
-                chosen.push({
-                    entry: candidate.entry,
-                    points,
-                    formMatters: formMattersOf(candidate.entry, candidate.base)
-                });
-                taken++;
-            }
-            if (taken < earnerCount) {
-                feasible = false;
-                break;
-            }
-            for (let k = 0; k < providerTaken; k++) {
-                const provider = bucket.providers[k];
-                // 同人物互斥：两个 15 绊 provider 也受同一组只能进一个的限制
-                if (provider.exclusiveGroup && usedGroups.has(provider.exclusiveGroup)) {
-                    feasible = false;
-                    break;
-                }
-                if (provider.exclusiveGroup) usedGroups.add(provider.exclusiveGroup);
-                providerEntries.push(provider);
-            }
-            if (!feasible) break;
-        }
-        if (!feasible) continue;
-
-        for (const entry of reserved) {
-            // 必选/活动 provider 可能是满绊或「待开放」状态：不可升级就没有收益，但仍要占队位
-            if (!entry.upgradable) continue;
-            const base = pointsOf(entry);
-            const points = base + radiationAdd;
-            earnerPoints.push(points);
-            chosen.push({entry, points, formMatters: formMattersOf(entry, base)});
-        }
-
-        const sorted = [...earnerPoints].sort((a, b) => b - a);
-        chosen.sort((a, b) => b.points - a.points);
-        for (const [pos, multipliers] of multiplierSets) {
-            let total = 0;
-            for (let i = 0; i < sorted.length; i++) {
-                // 位次倍率只作用于百分比部分；direct 是每名收益者的固定加点，放在倍率之后
-                total += sorted[i] * (multipliers[i] !== undefined ? multipliers[i] : 1) + direct;
-            }
-            const prev = bestByPos.get(pos);
-            if (!prev || total > prev.total) {
-                bestByPos.set(pos, {
-                    total,
-                    P: totalProviders,
-                    chosen,
-                    providerEntries: [...providerEntries]
-                });
-            }
-        }
-    }
-
-    if (bestByPos.size === 0) return null;
-    const results = new Map();
-    for (const [pos, best] of bestByPos) {
-        results.set(pos, {total: best.total, best, buckets, reserved});
-    }
-    return results;
-}
-
-// 把 P 个 15 绊 provider 分配到各桶（桶数 ≤6，P ≤5）
-function allocateProviders(buckets, P) {
-    if (P === 0) return buckets.map(() => 0);
-    const maxPerBucket = buckets.map(bucket => Math.min(bucket.providers.length, bucket.count));
-    const result = new Array(buckets.length).fill(0);
-
-    function dfs(index, left) {
-        if (index === buckets.length) return left === 0;
-        const maxHere = Math.min(maxPerBucket[index], left);
-        for (let take = maxHere; take >= 0; take--) {
-            result[index] = take;
-            if (dfs(index + 1, left - take)) return true;
-        }
-        result[index] = 0;
-        return false;
-    }
-
-    return dfs(0, P) ? [...result] : null;
-}
-
-// ==================== 结果收集 ====================
 function planSignature(entry) {
     const members = [];
     const ownCards = [];
@@ -708,86 +354,6 @@ function insertTopResult(topResults, entry) {
 }
 
 // ==================== 主流程 ====================
-function buildCostLadder(entries) {
-    const costs = new Set();
-    for (const entry of entries) costs.add(entry.cost);
-    return [...costs].sort((a, b) => b - a);
-}
-
-function generateAbstractCostConfigs(costLimit, cePool, mode, ladder, availableCostSlots, grandCost = 0) {
-    const configs = [];
-    const availableCECosts = Array.from(new Set(cePool.map(ce => ce.cost || 12))).sort((a, b) => b - a);
-    const minServantCount = mode === 'grand' ? availableCostSlots : 1;
-    const maxServantCount = mode === 'grand' ? availableCostSlots : availableCostSlots;
-
-    for (let servantCount = minServantCount; servantCount <= maxServantCount; servantCount++) {
-        const normalCount = mode === 'grand' ? servantCount - 1 : servantCount;
-        if (normalCount < 0) continue;
-        const servantCombos = getCombinationsWithRepetition(ladder, normalCount);
-        for (const combo of servantCombos) {
-            const servantCosts = mode === 'grand' ? [grandCost, ...combo] : [...combo];
-            const sCostSum = servantCosts.reduce((a, b) => a + b, 0);
-            if (sCostSum > costLimit) continue;
-
-            const maxCECount = mode === 'grand' ? servantCount + 1 : servantCount;
-            for (let ceCount = 0; ceCount <= maxCECount; ceCount++) {
-                const ceCostCounts = {};
-                for (const ce of cePool) {
-                    const cost = ce.cost || 12;
-                    ceCostCounts[cost] = (ceCostCounts[cost] || 0) + 1;
-                }
-
-                const distributions = getCECostDistributions(ceCount, 0, availableCECosts, ceCostCounts);
-                const minCECost = availableCECosts.length > 0 ? availableCECosts[availableCECosts.length - 1] : 999;
-                for (const dist of distributions) {
-                    let ceTotalCost = 0;
-                    let maxSingleCECost = 0;
-                    for (const cost in dist) {
-                        const count = dist[cost];
-                        const costVal = parseInt(cost);
-                        ceTotalCost += costVal * count;
-                        if (count > 0 && costVal > maxSingleCECost) maxSingleCECost = costVal;
-                    }
-                    if (mode === 'grand' && ceCount > 0) ceTotalCost -= maxSingleCECost;
-
-                    const totalCost = sCostSum + ceTotalCost;
-                    if (totalCost > costLimit) continue;
-
-                    const remainingCost = costLimit - totalCost;
-                    if (mode !== 'grand' && ceCount < servantCount && ceCount < cePool.length && remainingCost >= minCECost) continue;
-                    if (mode === 'grand' && ceCount < (servantCount + 1) && ceCount < cePool.length && remainingCost >= minCECost) continue;
-
-                    configs.push({
-                        servantCount,
-                        servantCosts,
-                        ceCount,
-                        ceCostDist: dist,
-                        totalCost
-                    });
-                }
-            }
-        }
-    }
-    return configs;
-}
-
-function getCECostDistributions(remainingCount, costIndex, availableCECosts, ceCostCounts) {
-    if (remainingCount === 0) return [{}];
-    if (costIndex >= availableCECosts.length) return [];
-    const cost = availableCECosts[costIndex];
-    const maxAvailable = ceCostCounts[cost] || 0;
-    const results = [];
-    for (let n = 0; n <= Math.min(remainingCount, maxAvailable); n++) {
-        const subDists = getCECostDistributions(remainingCount - n, costIndex + 1, availableCECosts, ceCostCounts);
-        subDists.forEach(sub => {
-            const dist = {...sub};
-            if (n > 0) dist[cost] = n;
-            results.push(dist);
-        });
-    }
-    return results;
-}
-
 function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode) {
     const team = new Array(6).fill(null);
     team[supportPos] = {
@@ -1045,7 +611,6 @@ function optimize(payload, onProgress) {
     // 但被用户「必选」时必须留在枚举里参与组合过滤，不能走这条分支。
     const portraitCE = ownCEPoolSource.find(ce => ce && ce.universalType === 'hero_portrait') || null;
     const portraitRequired = !!portraitCE && requiredOwnCECounts.has(ceConstraintKey(portraitCE));
-    const portraitCost = portraitCE ? (portraitCE.cost || 5) : 0;
     const portraitBranchEnabled = !!portraitCE && !portraitRequired;
     const ownCEPool = portraitBranchEnabled ? ownCEPoolSource.filter(ce => ce !== portraitCE) : ownCEPoolSource;
 
@@ -1086,47 +651,9 @@ function optimize(payload, onProgress) {
         groups.set(cost, list.slice(0, STATIC_CANDIDATES_PER_COST));
     }
 
-    // 礼装按「等价加成」排序：固定值礼装按 baseBond 折算成等效百分比，避免被前缀支配误剪；
-    // 必选通用礼装排在桶首，保证「取前 u 张」的前缀一定包含它（其余仍按加成降序）
-    const ceBuckets = groupCEPoolByCost(
-        [...ownCEPool].map(ce => ({
-            ...ce,
-            currentBonus: getCEBonusValue(ce, false) + getCEDirectValue(ce) / Math.max(1, CONTEXT.baseBond)
-        }))
-            .sort((a, b) => b.currentBonus - a.currentBonus)
-    );
-    // 必选通用礼装：只把「需要的张数」挪到 Cost 桶的最前面（多出来的同款副本留在原位），
-    // 这样前缀支配仍然按剩余礼装的加成降序，不会出现「必选 1 张 5% 却把午餐挤出前缀」的问题
-    if (requiredOwnCECounts.size > 0) {
-        for (const cost in ceBuckets) {
-            ceBuckets[cost].universal = moveRequiredCEsToFront(ceBuckets[cost].universal, requiredOwnCECounts);
-        }
-    }
-    const rateVectorBuffer = new Float64Array(rates.length);
 
-    const ladder = buildCostLadder(entries);
     const eventSelfBonus = buildEventSelfBonus(currentEvents, activeIds);
-    const topResults = [];
-    let evaluationCount = 0;
-    let dupSkipped = 0;
 
-    // 每个 Cost 档实际有多少个「不同从者」可填：某些骨架会要求同一 Cost 的槽位
-    // 比池子里该 Cost 的从者还多（如单职阶时 3 Cost 只有 2 人却要 5 个），
-    // 这种骨架在 evaluateSkeleton 里必然落空，提前剪掉可以省下整组礼装枚举。
-    const servantIdsByCost = new Map();
-    for (const entry of entries) {
-        if (!servantIdsByCost.has(entry.cost)) servantIdsByCost.set(entry.cost, new Set());
-        servantIdsByCost.get(entry.cost).add(String(entry.svt.id));
-    }
-    const isConfigFeasible = (config) => {
-        const counts = new Map();
-        for (const cost of config.servantCosts) counts.set(cost, (counts.get(cost) || 0) + 1);
-        for (const [cost, need] of counts) {
-            const available = servantIdsByCost.get(cost)?.size || 0;
-            if (need > available) return false;
-        }
-        return true;
-    };
 
     const grandCandidates = mode === 'grand'
         ? (grandServants || []).filter(svt => svt)
@@ -1534,7 +1061,7 @@ function optimize(payload, onProgress) {
                     }
                 }
 
-                // 每个 Cost 桶的候选（与 evaluateSkeleton 同一套静态候选）
+                // 每个 Cost 桶的候选（与 DP 选人同一套静态候选）
                 const bucketsForPlan = [];
                 for (const [cost, list] of groups) {
                     const candidateMap = new Map();
@@ -1752,7 +1279,6 @@ function optimize(payload, onProgress) {
         return {topResults, evaluationCount, dupSkipped, cePruned: 0};
     };
 
-    if (payload.algorithm !== 'enumerate') {
         if (mode === 'normal') {
             const result = runDPOptimize();
             if (result.topResults.length === 0) {
@@ -1798,125 +1324,8 @@ function optimize(payload, onProgress) {
                 } : {})
             };
         }
-    }
-
-    const shard = payload.shard || null;
-    let configOrdinal = 0;
-
-    const runForGrand = (grandSvt) => {
-        const grandEntries = grandSvt ? entries.filter(entry => String(entry.svt.id) === String(grandSvt.id) && !entry.is15) : [];
-        const grandEntry = grandEntries.length > 0 ? grandEntries[0] : null;
-        const grandCost = grandSvt ? (grandEntry ? grandEntry.cost : (Number(grandSvt.cost) || 0)) : 0;
-        const configs = generateAbstractCostConfigs(costLimit, ownCEPool, mode, ladder, 5, grandCost)
-            .filter(isConfigFeasible);
-
-        for (const config of configs) {
-            // 多 Worker 分片：按骨架序号取模，各分片负责不相交的骨架
-            const ordinal = configOrdinal++;
-            if (shard && shard.count > 1 && (ordinal % shard.count) !== shard.index) continue;
-            // 空闲礼装位 + 剩余 Cost 够：英灵肖像一定值得挂（+50 × 收益人数），直接加一条分支；
-            // 被「必选」时肖像已在礼装枚举里，不再走分支
-            const maxOwnCECount = mode === 'grand' ? config.servantCount + 1 : config.servantCount;
-            const canAddPortrait = portraitBranchEnabled
-                && config.ceCount < maxOwnCECount
-                && config.totalCost + portraitCost <= costLimit;
-            const portraitDirect = canAddPortrait ? (portraitCE.directBonus || 0) : 0;
-
-            let ownCombos = expandOwnCECombos(config, ceBuckets, requiredOwnCECounts);
-            if (ownCEDominance) {
-                const before = ownCombos.length;
-                ownCombos = ownCombos.filter(combo => !comboIsDominated(combo, ownCEDominance));
-                cePruned += before - ownCombos.length;
-            }
-            for (const ownCEs of ownCombos) {
-                const ownCEsForPlan = canAddPortrait ? [...ownCEs, portraitCE] : ownCEs;
-                for (const supportCEs of supportCombos) {
-                    rateVectorBuffer.fill(0);
-                    let universal = 0;
-                    let direct = portraitDirect;
-                    for (const ce of ownCEs) {
-                        if (ce.type === 'trait' && ce.trait) {
-                            const idx = traitIndex.get(ce.trait);
-                            if (idx !== undefined) rateVectorBuffer[idx] += rates[idx];
-                        } else if (ce.type === 'universal') {
-                            universal += getUniversalCEBonusValue(ce, false) * 100;
-                            direct += getCEDirectValue(ce);
-                        }
-                    }
-                    for (const ce of supportCEs) {
-                        if (ce.type === 'trait' && ce.trait) {
-                            const idx = traitIndex.get(ce.trait);
-                            if (idx !== undefined) rateVectorBuffer[idx] += rates[idx];
-                        } else if (ce.type === 'universal') {
-                            universal += getUniversalCEBonusValue(ce, true) * 100;
-                            direct += getCEDirectValue(ce);
-                        }
-                    }
-
-                    for (const partyState of partyStates) {
-                        const resultsByPos = evaluateSkeleton({
-                            costCombo: config.servantCosts,
-                            ownCEs,
-                            supportCEs,
-                            groups,
-                            mode,
-                            grandEntry,
-                            requiredEntries: requiredBySvt,
-                            partyEntries: partyState.entries,
-                            partyPercent: partyState.percent,
-                            excludedSvtIds: partyState.excluded,
-                            formsBySvt,
-                            rateVector: rateVectorBuffer,
-                            universalPercent: universal,
-                            direct,
-                            eventSelfBonus
-                        });
-                        // 一次评估同时得到助战位次 2/3 的最优结果
-                        evaluationCount++;
-                        if (resultsByPos) {
-                            for (const [supportPos, result] of resultsByPos) {
-                                if (!(result.total > 0)) continue;
-                                const team = buildTeamPlan(result, ownCEsForPlan, supportCEs, supportPos, grandEntry, mode);
-                                const inserted = insertTopResult(topResults, {
-                                    totalScore: result.total,
-                                    team,
-                                    config,
-                                    supportCEs,
-                                    supportPos
-                                });
-                                if (inserted === 'dup') dupSkipped++;
-                            }
-                        }
-                        if (onProgress && evaluationCount % 10000 === 0) onProgress(evaluationCount);
-                    }
-                }
-            }
-        }
-    };
-
-    if (mode === 'grand') {
-        for (const grandSvt of grandCandidates) runForGrand(grandSvt);
-    } else {
-        runForGrand(null);
-    }
-
-    const hasConstraint = requiredSvtIds.size > 0
-        || requiredOwnCECounts.size > 0
-        || requiredSupportCECounts.size > 0
-        || Object.keys(formOverrides).length > 0;
-    if (topResults.length === 0 && hasConstraint) {
-        return {
-            topResults,
-            evaluationCount,
-            dupSkipped,
-            cePruned,
-            constraintError: '当前约束下没有可行方案（检查必选从者/礼装的 Cost、礼装位与职阶限制）'
-        };
-    }
-    return {topResults, evaluationCount, dupSkipped, cePruned};
 }
 
-// ==================== Worker 桥接 ====================
 if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
     self.onmessage = function (e) {
         const {action, payload} = e.data || {};
@@ -1932,4 +1341,4 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
     };
 }
 
-export {optimize, evaluateSkeleton, buildEntries, buildCEDominance, comboIsDominated};
+export {optimize, buildEntries, buildCEDominance, comboIsDominated};

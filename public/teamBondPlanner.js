@@ -1247,8 +1247,7 @@ function calculateOptimalBond() {
         partyProviders,
         constraints,
         userOptions,
-        // 默认走 DP；加 ?algorithm=enumerate 可切回原 Cost 骨架枚举做对比
-        algorithm: new URLSearchParams(window.location.search).get('algorithm') === 'enumerate' ? 'enumerate' : 'dp'
+        algorithm: 'dp'
     };
 
     try {
