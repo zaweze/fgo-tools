@@ -1718,6 +1718,7 @@ function setConstraintServantChipState(chip, state) {
     if (mark) mark.innerHTML = state === 'required' ? CONSTRAINT_ICON_REQUIRED : CONSTRAINT_ICON_EXCLUDED;
     const name = chip.querySelector('.constraint-chip-name')?.textContent || '';
     chip.title = `${state === 'required' ? '必选' : '排除'}：${name}`;
+    onSlotChipExcluded(chip, state);
 }
 
 function addConstraintServantChip(state, svt) {
@@ -2036,6 +2037,7 @@ function setCEConstraintChipState(chip, state) {
     if (mark) mark.innerHTML = state === 'required' ? CONSTRAINT_ICON_REQUIRED : CONSTRAINT_ICON_EXCLUDED;
     const name = chip.querySelector('.constraint-chip-name')?.textContent || '';
     chip.title = `${state === 'required' ? '必选' : '排除'}：${name}`;
+    onSlotChipExcluded(chip, state);
 }
 
 // 礼装 chip：必选在前、排除在后
@@ -2548,6 +2550,67 @@ function validateSlotPlans() {
     return '';
 }
 
+function onSlotChipExcluded(chip, state) {
+    if (state !== 'excluded' || chip.dataset.slotSource === undefined) return;
+    const index = Number(chip.dataset.slotSource);
+    const plan = slotPlans[index];
+    if (!plan) return;
+    cancelSlotCalculation();
+    if (chip.classList.contains('constraint-servant-chip')) {
+        plan.servantId = null;
+        plan.formKey = null;
+    } else if (chip.classList.contains('constraint-ce-chip')) {
+        plan.ce = null;
+    }
+    chip.classList.remove('slot-source-chip');
+    delete chip.dataset.slotSource;
+    syncSlotConstraintChips(index);
+    renderSlotPreview(index);
+}
+
+function getSlotCEMaxCount(ce, side) {
+    if (!ce || ce.custom) return Infinity;
+    if (ce.type === 'trait') return 1;
+    const config = ce.universalType ? UNIVERSAL_BOND_CES[ce.universalType] : null;
+    if (ce.universalType === 'bond_5_ce') {
+        return side === 'support' ? 1 : (readUserOptions().ownBond5Max || 4);
+    }
+    if (ce.universalType === 'universal_2_5') {
+        return side === 'support' ? 1 : (readUserOptions().ownUniversal25Max || 3);
+    }
+    return config?.maxCount || 1;
+}
+
+function enforceSlotCEMax(index) {
+    const plan = slotPlans[index];
+    if (!plan || !plan.ce) return;
+    const side = plan.role === 'support' ? 'support' : 'own';
+    const current = slotCEFromPlan(index);
+    if (!current) return;
+    const key = ceConstraintKeyOf(current);
+    if (!key) return;
+    const max = getSlotCEMaxCount(current, side);
+    if (!Number.isFinite(max)) return;
+    let count = 0;
+    const duplicates = [];
+    slotPlans.forEach((other, otherIndex) => {
+        if (!other.ce) return;
+        const otherSide = other.role === 'support' ? 'support' : 'own';
+        if (otherSide !== side) return;
+        const otherCE = slotCEFromPlan(otherIndex);
+        if (!otherCE || ceConstraintKeyOf(otherCE) !== key) return;
+        count++;
+        if (otherIndex !== index) duplicates.push(otherIndex);
+    });
+    for (const otherIndex of duplicates) {
+        if (count <= max) break;
+        slotPlans[otherIndex].ce = null;
+        renderSlotPreview(otherIndex);
+        syncSlotConstraintChips(otherIndex);
+        count--;
+    }
+}
+
 function renderSlotPlanBadges() {
     for (let i = 0; i < 6; i++) {
         const slot = document.querySelector(`.team-slot[data-slot="${i + 1}"]`);
@@ -2830,6 +2893,7 @@ function openSlotCEPicker(index) {
         plan.ce = key
             ? {kind: 'bond', key}
             : (Number.isFinite(customCost) ? {kind: 'custom', cost: customCost} : null);
+        enforceSlotCEMax(index);
         modal.remove();
         renderSlotPlanBadges();
         renderSlotPreview(index);
@@ -2873,22 +2937,20 @@ function syncSlotConstraintChips(index) {
     const plan = slotPlans[index];
     const source = String(index);
     removeSlotSourceChips(index);
+    const markChip = (chip) => {
+        if (!chip) return;
+        chip.dataset.slotSource = source;
+        chip.classList.add('slot-source-chip');
+        chip.title = '来自组队槽位固定';
+    };
     if (plan.servantId && plan.role !== 'support' && plan.role !== 'system' && plan.role !== 'disabled') {
         const svt = allServants.find(item => String(item.id) === String(plan.servantId));
         if (svt) {
-            const hadServantChip = !!getConstraintServantChips().find(chip => chip.dataset.svtId === String(svt.id));
             addConstraintServantChip('required', svt);
-            if (!hadServantChip) {
-                const chip = getConstraintServantChips().find(item => item.dataset.svtId === String(svt.id));
-                if (chip) { chip.dataset.slotSource = source; chip.classList.add('slot-source-chip'); chip.title = '来自组队槽位固定'; }
-            }
+            markChip(getConstraintServantChips().find(chip => chip.dataset.svtId === String(svt.id)));
             if (plan.formKey && getServantForms(svt).length > 1) {
-                const hadFormChip = !!getConstraintFormChips().find(chip => chip.dataset.svtId === String(svt.id));
                 addConstraintFormChip(svt, plan.formKey);
-                if (!hadFormChip) {
-                    const chip = getConstraintFormChips().find(item => item.dataset.svtId === String(svt.id));
-                    if (chip) { chip.dataset.slotSource = source; chip.classList.add('slot-source-chip'); chip.title = '来自组队槽位固定'; }
-                }
+                markChip(getConstraintFormChips().find(chip => chip.dataset.svtId === String(svt.id)));
             }
         }
     }
@@ -2897,12 +2959,8 @@ function syncSlotConstraintChips(index) {
         const ce = slotCEFromPlan(index);
         if (ce) {
             const key = ceConstraintKeyOf(ce);
-            const hadChip = !!getCEConstraintChips(side).find(chip => ceChipKey(chip) === key);
             addCEConstraintChip(side, ce, 'required');
-            if (!hadChip) {
-                const chip = getCEConstraintChips(side).find(item => ceChipKey(item) === key);
-                if (chip) { chip.dataset.slotSource = source; chip.classList.add('slot-source-chip'); chip.title = '来自组队槽位固定'; }
-            }
+            markChip(getCEConstraintChips(side).find(chip => ceChipKey(chip) === key));
         }
     }
     renderConstraintPicker();
@@ -2911,7 +2969,7 @@ function syncSlotConstraintChips(index) {
     renderCEConstraintPicker('support');
 }
 
-// 在给定成员集合内，按槽位锁定重新分配位置，取页面结算最高的一种排列
+
 function optimizeTeamSlotPositions(team, userOptions) {
     if (!team || !Array.isArray(team)) return team;
     const slots = new Array(6).fill(null);
