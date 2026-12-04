@@ -252,6 +252,18 @@ export function buildSupportCEPool(userOptions) {
         });
     }
 
+    // 助战 5% 通用礼装（助战只带 1 张）
+    if (userOptions.supportBond5 !== false) {
+        const config = UNIVERSAL_BOND_CES.bond_5_ce;
+        supportCEPool.push({
+            type: 'universal',
+            universalType: 'bond_5_ce',
+            name: config.name,
+            bonusRate: config.bonusRate,
+            cost: config.cost || 12
+        });
+    }
+
     // 助战也可携带 2.5% 通用礼装
     if (userOptions.supportUniversal25 !== false) {
         const config = UNIVERSAL_BOND_CES.universal_2_5;
@@ -301,6 +313,7 @@ export function readUserOptions() {
         ownUniversal25Max,
         supportTea: document.getElementById('support-tea')?.checked ?? true,
         supportLunch: document.getElementById('support-lunch')?.checked ?? true,
+        supportBond5: document.getElementById('support-bond5')?.checked ?? true,
         supportPortrait: document.getElementById('support-portrait')?.checked ?? true,
         supportUniversal25: document.getElementById('support-universal-2_5')?.checked ?? true,
         // 关卡基础羁绊（固定值礼装与取整用）
