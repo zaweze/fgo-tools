@@ -1498,7 +1498,8 @@ function optimize(payload, onProgress) {
                             continue;
                         }
                         if (!entry.upgradable || entry.is15) continue;
-                        const base = entryBasePoints(entry, rateVectorBuffer, contextUniversal, 0);
+                        const extra = eventSelfBonus.get(entry.svtKey) || 0;
+                        const base = entryBasePoints(entry, rateVectorBuffer, contextUniversal, extra);
                         const key = entry.svtKey;
                         if (!candidateMap.has(key) || base > candidateMap.get(key).base) {
                             candidateMap.set(key, {entry, base});
@@ -1612,7 +1613,8 @@ function optimize(payload, onProgress) {
                             const forms = formsBySvt.get(id) || [item.entry];
                             const formMatters = forms.some(other => other.form.k !== item.entry.form.k
                                 && (other.cost !== item.entry.cost
-                                    || entryBasePoints(other, rateVectorBuffer, contextUniversal, 0) !== base));
+                                    || entryBasePoints(other, rateVectorBuffer, contextUniversal,
+                                        eventSelfBonus.get(id) || 0) !== base));
                             chosen.push({entry: item.entry, points, formMatters});
                         }
                         if (duplicate) break;

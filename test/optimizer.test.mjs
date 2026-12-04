@@ -510,3 +510,16 @@ test('DP path honors required/excluded own CE', () => {
     assert.ok(ces.some(ce => ce.universalType === 'chaldea_lunchtime'));
     assert.ok(!ces.some(ce => ce.trait === 'chaoticAndSevenKnights'));
 });
+
+test('DP path applies event self bonus like enumeration', () => {
+    const servants = Array.from({length: 5}, (_, i) => makeServant({id: 40 + i, name: 'dp-event' + i, cost: 8}));
+    const ids = servants.map(servant => servant.id);
+    const currentEvents = [
+        {id: 9, campaigns: [{target: 'questFriendship', calcType: 'addition', value: 5000, targetIds: ids}]}
+    ];
+    const opts = {servants, costLimit: 70, currentEvents, activeEventIds: ['9']};
+    const enumerated = runOptimize(opts);
+    const dp = runOptimize({...opts, algorithm: 'dp'});
+    assert.ok(dp.topResults.length > 0);
+    assert.equal(dp.topResults[0].totalScore, enumerated.topResults[0].totalScore);
+});
