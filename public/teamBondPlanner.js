@@ -1390,7 +1390,7 @@ function calculateOptimalBond() {
 
     try {
         for (let i = 0; i < shardCount; i++) {
-            const worker = new Worker('/optimal-bond-worker.js?v=10', { type: 'module' });
+            const worker = new Worker('/optimal-bond-worker.js?v=12', { type: 'module' });
 
 
 
@@ -2687,8 +2687,12 @@ function renderSlotPlanBadges() {
         slot.classList.toggle('slot-locked', !!(plan.servantId || plan.ce || plan.role !== 'normal'));
         slot.classList.toggle('slot-disabled', plan.role === 'disabled');
         slot.classList.toggle('slot-system', plan.role === 'system');
-        const ceButton = slot.querySelector('.slot-ce-action-btn');
-        if (ceButton) ceButton.hidden = plan.role === 'system' || plan.role === 'disabled';
+        const ceActions = slot.querySelector('.slot-ce-hover-actions');
+        if (ceActions) ceActions.hidden = plan.role === 'system' || plan.role === 'disabled';
+        const clearCEButton = slot.querySelector('.slot-ce-btn-clear');
+        if (clearCEButton) clearCEButton.disabled = !plan.ce;
+        const servantQuickAction = slot.querySelector('[data-slot-quick-action="servant"]');
+        if (servantQuickAction) servantQuickAction.disabled = plan.role === 'support' || plan.role === 'system' || plan.role === 'disabled';
     }
     renderSlotLockMarks();
 }
@@ -2982,49 +2986,51 @@ function initSlotActions() {
         const index = Number(slot.dataset.slot) - 1;
         const servant = slot.querySelector('.slot-servant');
         if (!servant) return;
-        let button = slot.querySelector('.slot-action-btn');
-        if (!button) {
-            button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'slot-action-btn';
-            button.textContent = '操作';
+        slot.querySelectorAll('.slot-action-btn').forEach(button => button.remove());
+        let hoverMenu = servant.querySelector('.slot-hover-menu');
+        if (!hoverMenu) {
+            hoverMenu = document.createElement('div');
+            hoverMenu.className = 'slot-hover-menu';
+            hoverMenu.innerHTML = `
+                <button type="button" data-slot-quick-action="servant">指定从者…</button>
+                <button type="button" data-slot-quick-action="support">设为好友助战位</button>
+                <button type="button" data-slot-quick-action="system">设为系统助战位</button>
+                <button type="button" data-slot-quick-action="disabled">禁用该位置</button>
+                <button type="button" data-slot-quick-action="clear">重置当前位置</button>
+            `;
+            servant.appendChild(hoverMenu);
         }
-        slot.querySelectorAll('.slot-action-btn').forEach(other => { if (other !== button) other.remove(); });
-        if (button.parentElement !== servant) servant.appendChild(button);
-        if (button.dataset.bound !== '1') {
-            button.dataset.bound = '1';
-            button.addEventListener('click', event => {
+        if (hoverMenu.dataset.bound !== '1') {
+            hoverMenu.dataset.bound = '1';
+            hoverMenu.addEventListener('click', event => {
+                const action = event.target.closest('[data-slot-quick-action]')?.dataset.slotQuickAction;
+                if (!action) return;
                 event.stopPropagation();
-                openSlotMenu(index, button);
+                if (action === 'servant') openSlotServantPicker(index);
+                else if (action === 'clear') resetSlotPlan(index);
+                else setSlotRole(index, action);
             });
         }
         const ceArea = slot.querySelector('.slot-ce:not(.slot-ce-extra)');
         if (ceArea) {
-            let ceButton = ceArea.querySelector('.slot-ce-action-btn');
-            if (!ceButton) {
-                ceButton = document.createElement('button');
-                ceButton.type = 'button';
-                ceButton.className = 'slot-ce-action-btn';
-                ceButton.textContent = '指定礼装';
-                ceArea.appendChild(ceButton);
+            ceArea.querySelectorAll('.slot-ce-action-btn').forEach(button => button.remove());
+            let ceActions = ceArea.querySelector('.slot-ce-hover-actions');
+            if (!ceActions) {
+                ceActions = document.createElement('div');
+                ceActions.className = 'slot-ce-hover-actions';
+                ceActions.innerHTML = `<button type="button" class="slot-ce-btn-set">指定</button><button type="button" class="slot-ce-btn-clear">清除</button>`;
+                ceArea.appendChild(ceActions);
             }
-            if (ceButton.dataset.bound !== '1') {
-                ceButton.dataset.bound = '1';
-                ceButton.addEventListener('click', event => {
+            if (ceActions.dataset.bound !== '1') {
+                ceActions.dataset.bound = '1';
+                ceActions.addEventListener('click', event => {
                     event.stopPropagation();
-                    openSlotCEPicker(index);
+                    if (event.target.closest('.slot-ce-btn-set')) openSlotCEPicker(index);
+                    else if (event.target.closest('.slot-ce-btn-clear')) clearSlotCE(index);
                 });
             }
         }
     });
-    if (!window.__slotActionMenuBound) {
-        window.__slotActionMenuBound = true;
-        document.addEventListener('click', event => {
-            if (!event.target.closest('#slot-action-menu') && !event.target.closest('.slot-action-btn') && !event.target.closest('.slot-ce-action-btn')) {
-                closeSlotActionMenu();
-            }
-        });
-    }
     renderSlotPlanBadges();
     for (let i = 0; i < 6; i++) renderSlotPreview(i);
 }
@@ -3181,6 +3187,16 @@ function renderSlotLockMarks() {
             }
         }
     }
+}
+
+function clearSlotCE(index) {
+    const plan = slotPlans[index];
+    if (!plan || !plan.ce) return;
+    cancelSlotCalculation();
+    plan.ce = null;
+    renderSlotPlanBadges();
+    renderSlotPreview(index);
+    syncSlotConstraintChips(index);
 }
 
 function renderSlotPreview(index) {
