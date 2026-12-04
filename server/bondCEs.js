@@ -36,6 +36,36 @@ function normalizeTraitName(name) {
     return CLASS_TRAIT_MAP[name] || name;
 }
 
+// 把 Atlas 的复合特性映射到页面/优化器使用的 trait key
+function toAppTraitKey(traits, matchMode) {
+    const set = new Set(traits);
+    if (set.has('alignmentLawful') && set.has('alignmentGood')) return 'lawfulAndGood';
+    if (set.has('alignmentLawful') && set.has('genderFemale')) return 'lawfulAndFemale';
+    if (set.has('alignmentChaotic') && set.has('standardClassServant')) return 'chaoticAndSevenKnights';
+    if (set.has('alignmentEvil') && set.has('attributeStar')) {
+        return matchMode === 'or' ? 'starOrEvil' : 'alignmentEvilAndStar';
+    }
+    if (traits.length === 1) return traits[0];
+    return traits.join('+');
+}
+
+function collectTraits(func, detail) {
+    let traits = (func.functvals || []).map(item => normalizeTraitName(item.name)).filter(Boolean);
+    // 部分礼装把特性写在 script.overwriteTvals 而不是 functvals（如检查报告/献给幸福的新娘/迦勒底之人）
+    if (traits.length === 0 && func.script && Array.isArray(func.script.overwriteTvals)) {
+        for (const group of func.script.overwriteTvals) {
+            if (!Array.isArray(group) || group.length === 0) continue;
+            const names = group.map(item => normalizeTraitName(item.name)).filter(name => name && name !== 'unknown');
+            if (names.length > 0) {
+                traits = names;
+                break;
+            }
+        }
+    }
+    const matchMode = traits.length <= 1 ? 'single' : (String(detail).includes('或') ? 'or' : 'and');
+    return {traits, matchMode};
+}
+
 function extractBondEffect(ce) {
     let best = null;
     let supportValue = 0;
@@ -48,13 +78,15 @@ function extractBondEffect(ce) {
             const percent = (Number(sval.RateCount) || 0) / 10;
             const direct = Number(sval.AddCount) || 0;
             const score = percent + direct;
-            const traits = (func.functvals || []).map(item => normalizeTraitName(item.name)).filter(Boolean);
+            const {traits, matchMode} = collectTraits(func, detail);
             if (!best || score > best.score) {
                 best = {
                     score,
                     kind: direct > 0 ? 'direct' : 'percent',
                     value: direct > 0 ? direct : percent,
-                    traits
+                    traits,
+                    matchMode,
+                    traitKey: toAppTraitKey(traits, matchMode)
                 };
             }
             // 午茶这类「自己/助战不同数值」：从最大解放说明里补助战档位
@@ -92,7 +124,9 @@ function extractBondCEs(equipList, server) {
             rate: effect.rate || 0,
             direct: effect.direct || 0,
             ...(effect.supportRate ? {supportRate: effect.supportRate} : {}),
-            traits: effect.traits || []
+            traits: effect.traits || [],
+            traitKey: effect.traitKey || '',
+            matchMode: effect.matchMode || 'single'
         });
     }
     return result;
@@ -103,7 +137,8 @@ function buildTypes(ces) {
     for (const ce of ces) {
         const key = [
             ce.server || '',
-            ce.traits.join(','),
+            ce.traitKey || ce.traits.join(','),
+            ce.matchMode || '',
             ce.kind,
             ce.rate,
             ce.direct,
@@ -117,6 +152,10 @@ function buildTypes(ces) {
                 direct: ce.direct,
                 cost: ce.cost,
                 traits: [...ce.traits],
+                traitKey: ce.traitKey || '',
+                matchMode: ce.matchMode || 'single',
+                // 英灵肖像/FSN 这类是「多选一兑换」，同效果只能带一张；通用礼装按不同卡计数
+                maxCount: (ce.traits.length > 0 || ce.direct > 0) ? 1 : undefined,
                 ids: [],
                 names: []
             });
@@ -124,6 +163,10 @@ function buildTypes(ces) {
         const type = map.get(key);
         type.ids.push(ce.id);
         type.names.push(ce.name);
+    }
+    // 多选一兑换（肖像/FSN 等特性或固定值）只能带 1 张；通用礼装按不同卡计数
+    for (const type of map.values()) {
+        type.maxCount = (type.traits.length > 0 || type.direct > 0) ? 1 : type.ids.length;
     }
     return [...map.values()].sort((a, b) =>
         (a.server || '').localeCompare(b.server || '')

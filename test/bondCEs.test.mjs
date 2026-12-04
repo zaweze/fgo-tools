@@ -47,3 +47,26 @@ test('extractBondCEs picks max effect, excludes event/self-only', () => {
     assert.equal(byId.get(5).rate, 2.5);
     assert.equal(byId.get(6).supportRate, 15);
 });
+
+test('extractBondCEs supports overwriteTvals and OR traits', () => {
+    const lawful = equip(11, '检查报告', [skill('秩序且善 20%', [{
+        funcType: 'servantFriendshipUp',
+        funcTargetType: 'ptFull',
+        functvals: [],
+        svals: [{RateCount: 200, EventId: 0}],
+        script: {overwriteTvals: [[{name: 'alignmentLawful'}, {name: 'alignmentGood'}]]}
+    }])]);
+    const starOrEvil = equip(12, '异星之神', [skill('星或恶 20%', [{
+        funcType: 'servantFriendshipUp',
+        funcTargetType: 'ptFull',
+        functvals: [{name: 'alignmentEvil'}, {name: 'attributeStar'}],
+        svals: [{RateCount: 200, EventId: 0}],
+        script: {}
+    }])]);
+    const result = extractBondCEs([lawful, starOrEvil], 'CN');
+    const byId = new Map(result.map(ce => [ce.id, ce]));
+    assert.equal(byId.get(11).traitKey, 'lawfulAndGood');
+    assert.equal(byId.get(11).matchMode, 'and');
+    assert.equal(byId.get(12).traitKey, 'starOrEvil');
+    assert.equal(byId.get(12).matchMode, 'or');
+});

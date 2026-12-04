@@ -141,19 +141,20 @@ export function buildOwnCEPool(userOptions) {
         }
     }
 
-    // 牵绊 2.5% / 20% 通用加成礼装
-    for (const [type, optionKey] of [['universal_2_5', 'ownUniversal25'], ['universal_20', 'ownUniversal20']]) {
-        if (userOptions[optionKey] === false) continue;
-        const config = UNIVERSAL_BOND_CES[type];
-        if (!config) continue;
-        for (let i = 0; i < (config.maxCount || 1); i++) {
-            cePool.push({
-                type: 'universal',
-                universalType: type,
-                name: config.name,
-                bonusRate: config.bonusRate,
-                cost: config.cost || 12
-            });
+    // 2.5% 通用礼装：最多 3 张，页面上可选实际张数
+    if (userOptions.ownUniversal25 !== false) {
+        const config = UNIVERSAL_BOND_CES.universal_2_5;
+        if (config) {
+            const max = Math.max(1, Math.min(config.maxCount || 3, userOptions.ownUniversal25Max || config.maxCount || 3));
+            for (let i = 0; i < max; i++) {
+                cePool.push({
+                    type: 'universal',
+                    universalType: 'universal_2_5',
+                    name: config.name,
+                    bonusRate: config.bonusRate,
+                    cost: config.cost || 12
+                });
+            }
         }
     }
 
@@ -251,18 +252,18 @@ export function buildSupportCEPool(userOptions) {
         });
     }
 
-    // 助战也可携带 2.5% / 20% 通用礼装
-    for (const [type, optionKey] of [['universal_2_5', 'supportUniversal25'], ['universal_20', 'supportUniversal20']]) {
-        if (userOptions[optionKey] === false) continue;
-        const config = UNIVERSAL_BOND_CES[type];
-        if (!config) continue;
-        supportCEPool.push({
-            type: 'universal',
-            universalType: type,
-            name: config.name,
-            bonusRate: config.bonusRate,
-            cost: config.cost || 12
-        });
+    // 助战也可携带 2.5% 通用礼装
+    if (userOptions.supportUniversal25 !== false) {
+        const config = UNIVERSAL_BOND_CES.universal_2_5;
+        if (config) {
+            supportCEPool.push({
+                type: 'universal',
+                universalType: 'universal_2_5',
+                name: config.name,
+                bonusRate: config.bonusRate,
+                cost: config.cost || 12
+            });
+        }
     }
 
     return supportCEPool;
@@ -285,6 +286,10 @@ export function readUserOptions() {
         ownBond5MaxVal = 1;
     }
 
+    // 2.5% 通用礼装最多 3 张
+    let ownUniversal25Max = parseInt(document.getElementById('own-universal-2_5-max')?.value) || 3;
+    ownUniversal25Max = Math.max(1, Math.min(3, ownUniversal25Max));
+
     // 英灵肖像最多只能获得 1 张，这里不再需要数量选项
     return {
         // 礼装选项
@@ -293,12 +298,11 @@ export function readUserOptions() {
         ownBond5Max: ownBond5MaxVal,
         ownPortrait: document.getElementById('own-portrait')?.checked ?? true,
         ownUniversal25: document.getElementById('own-universal-2_5')?.checked ?? true,
-        ownUniversal20: document.getElementById('own-universal-20')?.checked ?? true,
+        ownUniversal25Max,
         supportTea: document.getElementById('support-tea')?.checked ?? true,
         supportLunch: document.getElementById('support-lunch')?.checked ?? true,
         supportPortrait: document.getElementById('support-portrait')?.checked ?? true,
         supportUniversal25: document.getElementById('support-universal-2_5')?.checked ?? true,
-        supportUniversal20: document.getElementById('support-universal-20')?.checked ?? true,
         // 关卡基础羁绊（固定值礼装与取整用）
         baseBond: Math.max(1, parseInt(document.getElementById('base-bond')?.value, 10) || DEFAULT_BASE_BOND),
         // 从者筛选选项

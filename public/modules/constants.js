@@ -32,9 +32,7 @@ export const BOND_CE_TRAIT_MAP = {    'FSNServant': {name: 'Fate/stay night 从�
     'hasCostume': {name: '持有灵衣', bonusRate: 0.2, cost: 12},
     'lawfulAndFemale': {name: '秩序且女性', bonusRate: 0.2, cost: 12},
     'starOrEvil': {name: '星或恶', bonusRate: 0.2, cost: 12},
-    'chaoticAndSevenKnights': {name: '混沌且七骑士', bonusRate: 0.2, cost: 12},
-    // 异星之神：同时满足「恶」与「星」（数据化目录里的 alignmentEvil + attributeStar）
-    'alignmentEvilAndStar': {name: '恶且星', bonusRate: 0.2, cost: 12}
+    'chaoticAndSevenKnights': {name: '混沌且七骑士', bonusRate: 0.2, cost: 12}
 };
 
 // 通用加成礼装配置
@@ -72,15 +70,6 @@ export const UNIVERSAL_BOND_CES = {
         cost: 12,
         maxCount: 3,
         description: '所有从者无条件加成 2.5%'
-    },
-    // 20% 通用礼装（检查报告/献给幸福的新娘/迦勒底之人），最多 3 张
-    'universal_20': {
-        id: 'universal_bond_20',
-        name: '牵绊 20% 通用加成礼装',
-        bonusRate: 0.2,
-        cost: 12,
-        maxCount: 3,
-        description: '所有从者无条件加成 20%'
     },
     // 英灵肖像：固定值羁绊礼装，直接加羁绊点数而不是百分比（4★，Cost 5，最多只能获得 1 张）
     'hero_portrait': {
