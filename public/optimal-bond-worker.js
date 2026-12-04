@@ -438,7 +438,7 @@ function insertTopResult(topResults, entry) {
 // ==================== 主流程 ====================
 function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode) {
     const team = new Array(6).fill(null);
-    team[supportPos] = {
+    if (!CONTEXT.disableFriendSupport) team[supportPos] = {
         servant: {
             id: 'support',
             name: '助战从者',
@@ -651,6 +651,7 @@ function optimize(payload, onProgress) {
         currentEvents = [],
         supportSlot = null,
         inactiveSlots = [],
+        disableFriendSupport = false,
         servantSlotLocks = {},
         ceSlotLocks = {},
         userOptions = {}
@@ -667,14 +668,16 @@ function optimize(payload, onProgress) {
         : [2, 3];
     const inactiveSet = new Set((inactiveSlots || []).map(Number).filter(i => i >= 0 && i < 6));
     const activePositions = [0, 1, 2, 3, 4, 5].filter(i => !inactiveSet.has(i));
-    const possibleSupportPositions = supportPositions.filter(i => activePositions.includes(i));
-    if (possibleSupportPositions.length === 0 && activePositions.length > 0 && !Number.isInteger(supportSlot)) {
+    let possibleSupportPositions = supportPositions.filter(pos => activePositions.includes(pos));
+    if (disableFriendSupport) {
+        possibleSupportPositions = [activePositions.find(pos => pos >= 3) ?? activePositions[activePositions.length - 1]];
+    } else if (possibleSupportPositions.length === 0 && activePositions.length > 0 && !Number.isInteger(supportSlot)) {
         possibleSupportPositions.push(activePositions[Math.min(2, activePositions.length - 1)]);
     }
     if (activePositions.length === 0) {
         return {topResults: [{totalScore: 0, team: new Array(6).fill(null), supportCEs: [], supportPos: 0}], evaluationCount: 1, dupSkipped: 0, cePruned: 0};
     }
-    CONTEXT = {baseBond, inactiveSlots: inactiveSet, ceSlotLocks};
+    CONTEXT = {baseBond, inactiveSlots: inactiveSet, ceSlotLocks, disableFriendSupport: !!disableFriendSupport};
     CONTEXT.servantSlotLocks = {};
     for (const [slot, lock] of Object.entries(servantSlotLocks || {})) {
         if (lock && lock.svtId !== undefined) CONTEXT.servantSlotLocks[String(lock.svtId)] = Number(slot);
@@ -708,7 +711,7 @@ function optimize(payload, onProgress) {
         type: 'none', name: '无礼装', bonusRate: 0, cost: 0
     }];
     const customSupportLock = Object.entries(ceSlotLocks).some(([slot, lock]) => Number(slot) === supportSlot && lock.kind === 'custom');
-    const finalSupportCEPool = customSupportLock
+    const finalSupportCEPool = (disableFriendSupport || customSupportLock)
         ? [{type: 'none', name: '无礼装', bonusRate: 0, cost: 0}]
         : rawSupportPool.filter(ce => ce.type === 'none' || !excludedSupportCEKeys.has(ceConstraintKey(ce)));
 
@@ -948,7 +951,7 @@ function optimize(payload, onProgress) {
             let constrainedEvaluations = 0;
             let constrainedDups = 0;
             const constrainedMultipliers = (supportPos) => {
-                const teamBonus = supportPos < 3 ? 0.04 : 0;
+                const teamBonus = !CONTEXT.disableFriendSupport && supportPos < 3 ? 0.04 : 0;
                 const multipliers = [];
                 for (let i = 0; i < 6 && multipliers.length < 5; i++) {
                     if (i !== supportPos) multipliers.push((i < 3 ? 1.2 : 1.0) + teamBonus);
@@ -1221,7 +1224,7 @@ function optimize(payload, onProgress) {
         const prefixBuf = new Int32Array(MAX_BUCKET_CANDIDATES + 1);
 
         const multipliersFor = (supportPos) => {
-            const teamBonus = supportPos < 3 ? 0.04 : 0;
+            const teamBonus = !CONTEXT.disableFriendSupport && supportPos < 3 ? 0.04 : 0;
             const multipliers = [];
             for (let i = 0; i < 6 && multipliers.length < 5; i++) {
                 if (i !== supportPos) multipliers.push((i < 3 ? 1.2 : 1.0) + teamBonus);

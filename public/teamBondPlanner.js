@@ -202,6 +202,7 @@ function updateTeamDisplay(team) {
 
         const teamMember = team[i];
         const isSupport = teamMember && teamMember.isSupport;
+        slotElement.dataset.calcSupport = isSupport ? '1' : '';
 
         // 更新 header 标签（显示前后排）
         const labelElement = slotElement.querySelector('.slot-label');
@@ -910,7 +911,7 @@ function calculateOptimalBond() {
         stopActiveCalc();
     };
 
-    const fixedSupportSlot = slotPlans.findIndex(plan => plan.role === 'support');
+    const fixedSupportSlot = userOptions.disableFriendSupport ? -1 : slotPlans.findIndex(plan => plan.role === 'support');
     const inactiveSlots = slotPlans
         .map((plan, index) => plan.role === 'system' || plan.role === 'disabled' ? index : -1)
         .filter(index => index >= 0);
@@ -924,6 +925,7 @@ function calculateOptimalBond() {
         costLimit: effectiveCostLimit,
         ceSlotLimit,
         supportSlot: fixedSupportSlot >= 0 ? fixedSupportSlot : null,
+        disableFriendSupport: !!userOptions.disableFriendSupport,
         inactiveSlots,
         servantSlotLocks,
         ceSlotLocks,
@@ -943,7 +945,7 @@ function calculateOptimalBond() {
 
     try {
         for (let i = 0; i < shardCount; i++) {
-            const worker = new Worker('/optimal-bond-worker.js?v=15', { type: 'module' });
+            const worker = new Worker('/optimal-bond-worker.js?v=18', { type: 'module' });
 
 
 
@@ -2240,11 +2242,13 @@ function renderSlotPlanBadges() {
         slot.classList.toggle('slot-locked', !!(plan.servantId || plan.ce || plan.role !== 'normal'));
         slot.classList.toggle('slot-disabled', plan.role === 'disabled');
         slot.classList.toggle('slot-system', plan.role === 'system');
-        slot.classList.toggle('slot-support', plan.role === 'support');
+        slot.classList.toggle('slot-support', plan.role === 'support' || slot.dataset.calcSupport === '1');
         const ceActions = slot.querySelector('.slot-ce-hover-actions');
         if (ceActions) ceActions.hidden = plan.role === 'system' || plan.role === 'disabled';
         const clearCEButton = slot.querySelector('.slot-ce-btn-clear');
         if (clearCEButton) clearCEButton.disabled = !plan.ce;
+        const supportQuickAction = slot.querySelector('[data-slot-quick-action="support"]');
+        if (supportQuickAction) supportQuickAction.disabled = !!readUserOptions().disableFriendSupport;
         const servantQuickAction = slot.querySelector('[data-slot-quick-action="servant"]');
         if (servantQuickAction) servantQuickAction.disabled = plan.role === 'support' || plan.role === 'system' || plan.role === 'disabled';
     }
@@ -2268,6 +2272,7 @@ function resetSlotPlan(index) {
 function setSlotRole(index, role) {
     cancelSlotCalculation();
     const plan = slotPlans[index];
+    if (role === 'support' && readUserOptions().disableFriendSupport) return false;
     if (role === 'support' && plan.role === 'support') return true;
     let movedSupportCE = null;
     let hadOldSupport = false;
@@ -2585,6 +2590,18 @@ function initSlotActions() {
             }
         }
     });
+    const disableFriendSupportChk = document.getElementById('disable-friend-support');
+    if (disableFriendSupportChk && disableFriendSupportChk.dataset.bound !== '1') {
+        disableFriendSupportChk.dataset.bound = '1';
+        disableFriendSupportChk.addEventListener('change', () => {
+            cancelSlotCalculation();
+            if (disableFriendSupportChk.checked) {
+                slotPlans.forEach((plan, i) => { if (plan.role === 'support') resetSlotPlan(i); });
+                document.querySelectorAll('.team-slot').forEach(slot => slot.removeAttribute('data-calc-support'));
+            }
+            renderSlotPlanBadges();
+        });
+    }
     renderSlotPlanBadges();
     for (let i = 0; i < 6; i++) renderSlotPreview(i);
 }
@@ -2757,6 +2774,7 @@ function renderSlotPreview(index) {
     const slot = document.querySelector(`.team-slot[data-slot="${index + 1}"]`);
     if (!slot) return;
     const plan = slotPlans[index];
+    slot.removeAttribute('data-calc-support');
     const servantPlaceholder = slot.querySelector('.slot-servant .slot-placeholder');
     const slotServant = slot.querySelector('.slot-servant');
     const cePlaceholder = slot.querySelector('.slot-ce .slot-placeholder');

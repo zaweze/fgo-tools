@@ -412,6 +412,7 @@ export function readUserOptions() {
         // 从者筛选选项
         servantOwned: document.getElementById('servant-owned')?.checked ?? true,
         servantUpgradable: document.getElementById('servant-upgradable')?.checked ?? true,
+        disableFriendSupport: document.getElementById('disable-friend-support')?.checked ?? false,
         // 活动加成选项 (收集所有当前被勾选的活动 ID)
         // 形态契约：字符串数组。同一个对象既要原样发给优化器，又要喂给结算函数，
         // 不能再是集合，否则调用方必须先在原地把它换掉才能发出去

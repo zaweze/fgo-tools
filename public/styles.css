@@ -3183,3 +3183,6 @@ h1 {
 .team-slot.slot-disabled .slot-servant .slot-placeholder {
     color: #333333 !important;
 }
+.team-slot.slot-support .slot-servant {
+    background-color: #d4edda !important;
+}
