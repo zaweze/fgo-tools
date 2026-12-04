@@ -993,7 +993,7 @@ function optimize(payload, onProgress) {
                                         && (other.cost !== item.entry.cost
                                             || entryBasePoints(other, rateVectorBuffer, contextUniversal,
                                                 partyPercent + (eventSelfBonus.get(id) || 0)) !== base));
-                                    chosen.push({entry: item.entry, points, formMatters});
+                                    chosen.push({entry: item.entry, points, formMatters, zero: !!item.zero});
                                 }
                                 if (duplicate) break;
                                 remainingSlots -= take;
@@ -1008,9 +1008,10 @@ function optimize(payload, onProgress) {
                             const allPoints = [...mandatoryPoints, ...chosen.map(item => item.points)].sort((a, b) => b - a);
                             for (const supportPos of [2, 3]) {
                                 const multipliers = constrainedMultipliers(supportPos);
+                                const directEarnerCount = allPoints.length - chosen.filter(item => item.zero).length;
                                 let total = 0;
                                 for (let i = 0; i < allPoints.length; i++) {
-                                    total += allPoints[i] * multipliers[i] + contextDirect;
+                                    total += allPoints[i] * multipliers[i] + (i < directEarnerCount ? contextDirect : 0);
                                 }
                                 const prev = bestByPos.get(supportPos);
                                 if (!prev || total > prev.total) {
@@ -1256,7 +1257,7 @@ function optimize(payload, onProgress) {
                                 && (other.cost !== item.entry.cost
                                     || entryBasePoints(other, rateVectorBuffer, contextUniversal,
                                         eventSelfBonus.get(id) || 0) !== base));
-                            chosen.push({entry: item.entry, points, formMatters});
+                            chosen.push({entry: item.entry, points, formMatters, zero: !!item.zero});
                         }
                         if (duplicate) break;
                         remainingSlots -= take;
@@ -1292,7 +1293,7 @@ function optimize(payload, onProgress) {
                         const multipliers = multipliersFor(supportPos);
                         let total = 0;
                         for (let i = 0; i < sortedPoints.length; i++) {
-                            total += sortedPoints[i] * multipliers[i] + contextDirect;
+                            total += sortedPoints[i] * multipliers[i] + (chosen[i].zero ? 0 : contextDirect);
                         }
                         const prev = bestByPos.get(supportPos);
                         if (!prev || total > prev.total) {
