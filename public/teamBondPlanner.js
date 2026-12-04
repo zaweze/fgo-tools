@@ -2664,7 +2664,7 @@ function openSlotServantPicker(index) {
         grid.innerHTML = filtered.length === 0
             ? '<div class="picker-empty">没有符合条件的从者</div>'
             : filtered.map(svt => `<div class="picker-servant${selectedSvt && String(selectedSvt.id) === String(svt.id) ? ' is-required' : ''}" data-svt-id="${svt.id}" title="${svt.name || ''}">
-                <img src="${svt.face || ''}" data-fallback="/images/servants/nf_${svt.id}.png" alt="${svt.name || ''}" loading="lazy" onerror="this.onerror=null;this.src=this.dataset.fallback;">
+                <img src="${getConstraintFaceUrl(svt)}" data-fallback="/images/servants/nf_${svt.id}.png" alt="${svt.name || ''}" loading="lazy" onerror="this.onerror=null;this.src=this.dataset.fallback;">
                 <div class="picker-servant-name">${svt.name || svt.id}</div>
             </div>`).join('');
     };
