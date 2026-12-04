@@ -111,7 +111,8 @@ export function filterServantsByUserOptions(allServants, userOptions) {
  * @param {Object} userOptions - 用户选项
  * @returns {Array} 礼装池数组
  */
-export function buildOwnCEPool(userOptions) {
+export function buildOwnCEPool(userOptions, options = {}) {
+    const includeDominated = options.includeDominated === true;
     const cePool = [];
 
     // 添加 Chaldea Lunchtime
@@ -149,7 +150,9 @@ export function buildOwnCEPool(userOptions) {
             const betterCopies = (userOptions.ownLunch !== false ? 1 : 0)
                 + (userOptions.ownBond5 !== false ? (userOptions.ownBond5Max || 4) : 0);
             // 高加成通用礼装已经能填满礼装位时，2.5% 不可能进入最优解，不再送入 DFS
-            const wanted = Math.min(config.maxCount || 3, Math.max(0, slots - betterCopies));
+            const wanted = includeDominated
+                ? (config.maxCount || 3)
+                : Math.min(config.maxCount || 3, Math.max(0, slots - betterCopies));
             const max = Math.max(0, Math.min(config.maxCount || 3, userOptions.ownUniversal25Max || config.maxCount || 3, wanted));
             for (let i = 0; i < max; i++) {
                 cePool.push({
@@ -201,7 +204,8 @@ export function buildOwnCEPool(userOptions) {
  * @param {Object} userOptions - 用户选项
  * @returns {Array} 助战礼装池数组
  */
-export function buildSupportCEPool(userOptions) {
+export function buildSupportCEPool(userOptions, options = {}) {
+    const includeDominated = options.includeDominated === true;
     const supportCEPool = [];
 
     // 添加所有牵绊特性加成礼装（仅添加用户勾选的）
@@ -263,7 +267,7 @@ export function buildSupportCEPool(userOptions) {
 
     // 助战 5% 通用礼装（助战只带 1 张；午茶/午餐已覆盖全部助战位时跳过）
     let supportBond5Added = false;
-    if (userOptions.supportBond5 !== false && supportBetterCopies < supportSlots) {
+    if (userOptions.supportBond5 !== false && (includeDominated || supportBetterCopies < supportSlots)) {
         const config = UNIVERSAL_BOND_CES.bond_5_ce;
         supportCEPool.push({
             type: 'universal',
@@ -277,7 +281,7 @@ export function buildSupportCEPool(userOptions) {
 
     // 助战也可携带 2.5% 通用礼装
     if (userOptions.supportUniversal25 !== false
-        && supportBetterCopies + (supportBond5Added ? 1 : 0) < supportSlots) {
+        && (includeDominated || supportBetterCopies + (supportBond5Added ? 1 : 0) < supportSlots)) {
         const config = UNIVERSAL_BOND_CES.universal_2_5;
         if (config) {
             supportCEPool.push({

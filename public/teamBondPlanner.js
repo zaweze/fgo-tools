@@ -709,8 +709,12 @@ function generateOptimizedRandomTeam() {
 
         // 3. 构建礼装池（在戴冠战下，ownBond5Max 可以在 readUserOptions 里是 5，因此 cePool 数量比平时多 1）
         // 约束：先剔除「排除」礼装，再保证「必选」礼装一定入队
-        const cePool = filterConstraintCEPool(buildOwnCEPool(userOptions), constraints.ownCE.excluded);
-        const rawSupportCEPool = filterConstraintCEPool(buildSupportCEPool(userOptions), constraints.supportCE.excluded);
+        const cePool = filterConstraintCEPool(buildOwnCEPool(userOptions, {
+            includeDominated: (constraints.ownCE.required || []).length > 0 || (constraints.ownCE.excluded || []).length > 0
+        }), constraints.ownCE.excluded);
+        const rawSupportCEPool = filterConstraintCEPool(buildSupportCEPool(userOptions, {
+            includeDominated: (constraints.supportCE.required || []).length > 0 || (constraints.supportCE.excluded || []).length > 0
+        }), constraints.supportCE.excluded);
         const supportCEPool = rawSupportCEPool.length > 0 ? rawSupportCEPool : [{
             type: 'none',
             name: '无礼装',
@@ -940,8 +944,12 @@ function generateOptimizedRandomTeam() {
     ];
 
     // 礼装约束：先剔除排除项，再保证必选项入队
-    const cePool = filterConstraintCEPool(buildOwnCEPool(userOptions), constraints.ownCE.excluded);
-    const rawSupportCEPool = filterConstraintCEPool(buildSupportCEPool(userOptions), constraints.supportCE.excluded);
+    const cePool = filterConstraintCEPool(buildOwnCEPool(userOptions, {
+        includeDominated: (constraints.ownCE.required || []).length > 0 || (constraints.ownCE.excluded || []).length > 0
+    }), constraints.ownCE.excluded);
+    const rawSupportCEPool = filterConstraintCEPool(buildSupportCEPool(userOptions, {
+        includeDominated: (constraints.supportCE.required || []).length > 0 || (constraints.supportCE.excluded || []).length > 0
+    }), constraints.supportCE.excluded);
     const supportCEPool = rawSupportCEPool.length > 0 ? rawSupportCEPool : [{
         type: 'none',
         name: '无礼装',
@@ -1864,7 +1872,9 @@ function ceConstraintKeyOf(ce) {
 // ==================== 礼装约束：chip 输入框 + 下拉 ====================
 function getCEConstraintPool(side) {
     const userOptions = readUserOptions();
-    const pool = side === 'support' ? buildSupportCEPool(userOptions) : buildOwnCEPool(userOptions);
+    const pool = side === 'support'
+        ? buildSupportCEPool(userOptions, {includeDominated: true})
+        : buildOwnCEPool(userOptions, {includeDominated: true});
     const seen = new Set();
     const result = [];
     for (const ce of pool) {
