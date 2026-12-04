@@ -340,7 +340,8 @@ function updateTeamDisplay(team) {
                 }
             } else {
                 // 没有从者（空位），显示占位符 - 灰色背景
-                servantPlaceholder.textContent = '未设置';
+                const emptySlotRole = slotPlans[i]?.role;
+                servantPlaceholder.textContent = emptySlotRole === 'system' ? '系统助战' : (emptySlotRole === 'disabled' ? '禁用' : (emptySlotRole === 'support' ? '好友助战' : '未设置'));
                 servantPlaceholder.style.setProperty('display', 'flex', 'important');
                 servantPlaceholder.style.color = '#999'; // 灰色文字
                 slotServant.style.backgroundImage = 'none';
@@ -2520,25 +2521,14 @@ function renderSlotPlanBadges() {
     for (let i = 0; i < 6; i++) {
         const slot = document.querySelector(`.team-slot[data-slot="${i + 1}"]`);
         if (!slot) continue;
-        const header = slot.querySelector('.slot-header');
-        if (!header) continue;
-        let badge = header.querySelector('.slot-lock-badge');
-        const label = slotPlanLabel(slotPlans[i]);
-        if (label) {
-            if (!badge) {
-                badge = document.createElement('span');
-                badge.className = 'slot-lock-badge';
-                header.appendChild(badge);
-            }
-            badge.textContent = label;
-            badge.dataset.role = slotPlans[i].role;
-        } else if (badge) {
-            badge.remove();
-        }
-        slot.classList.toggle('slot-locked', !!label);
-        slot.classList.toggle('slot-disabled', slotPlans[i].role === 'disabled');
-        slot.classList.toggle('slot-system', slotPlans[i].role === 'system');
+        // 位置状态不再显示在操作按钮后：禁用/助战显示在从者标题，固定项用锁标记
+        slot.querySelector('.slot-lock-badge')?.remove();
+        const plan = slotPlans[i];
+        slot.classList.toggle('slot-locked', !!(plan.servantId || plan.ce || plan.role !== 'normal'));
+        slot.classList.toggle('slot-disabled', plan.role === 'disabled');
+        slot.classList.toggle('slot-system', plan.role === 'system');
     }
+    renderSlotLockMarks();
 }
 
 function resetSlotPlan(index) {
@@ -2658,28 +2648,28 @@ function openSlotServantPicker(index) {
     const grid = modal.querySelector('#slot-picker-grid');
     const classRow = modal.querySelector('#slot-filter-class');
     const rarityRow = modal.querySelector('#slot-filter-rarity');
-    const classes = new Set();
-    const rarities = new Set();
+    let selectedClass = 'all';
+    let selectedRarity = 'all';
     let selectedSvt = null;
     let selectedFormKey = null;
 
     const renderFilters = () => {
         classRow.innerHTML = [
-            `<button type="button" class="constraint-filter-btn${classes.size === 0 ? ' active' : ''}" data-class-filter="all">全部职阶</button>`,
-            ...CONSTRAINT_CLASS_FILTERS.map(filter => `<button type="button" class="constraint-filter-btn${classes.has(filter.key) ? ' active' : ''}" data-class-filter="${filter.key}">${filter.label}</button>`)
+            `<button type="button" class="constraint-filter-btn${selectedClass === 'all' ? ' active' : ''}" data-class-filter="all">全部职阶</button>`,
+            ...CONSTRAINT_CLASS_FILTERS.map(filter => `<button type="button" class="constraint-filter-btn${selectedClass === filter.key ? ' active' : ''}" data-class-filter="${filter.key}">${filter.label}</button>`)
         ].join('');
         const present = [...new Set(pool.map(svt => String(svt.rarity ?? 0)))].sort((a, b) => Number(b) - Number(a));
         rarityRow.innerHTML = [
-            `<button type="button" class="constraint-filter-btn${rarities.size === 0 ? ' active' : ''}" data-rarity-filter="all">全部星级</button>`,
-            ...present.map(rarity => `<button type="button" class="constraint-filter-btn${rarities.has(rarity) ? ' active' : ''}" data-rarity-filter="${rarity}">${rarity}★</button>`)
+            `<button type="button" class="constraint-filter-btn${selectedRarity === 'all' ? ' active' : ''}" data-rarity-filter="all">全部星级</button>`,
+            ...present.map(rarity => `<button type="button" class="constraint-filter-btn${selectedRarity === rarity ? ' active' : ''}" data-rarity-filter="${rarity}">${rarity}★</button>`)
         ].join('');
     };
 
     const renderGrid = () => {
         const query = String(search.value || '').trim().toLowerCase();
         const filtered = pool
-            .filter(svt => classes.size === 0 || CONSTRAINT_CLASS_FILTERS.some(filter => classes.has(filter.key) && matchesConstraintClassFilter(svt, filter.key)))
-            .filter(svt => rarities.size === 0 || rarities.has(String(svt.rarity ?? 0)))
+            .filter(svt => selectedClass === 'all' || matchesConstraintClassFilter(svt, selectedClass))
+            .filter(svt => selectedRarity === 'all' || selectedRarity === String(svt.rarity ?? 0))
             .filter(svt => !query
                 || String(svt.name || '').toLowerCase().includes(query)
                 || String(svt.id).includes(query)
@@ -2711,9 +2701,7 @@ function openSlotServantPicker(index) {
         const button = event.target.closest('[data-class-filter]');
         if (!button) return;
         const value = button.dataset.classFilter;
-        if (value === 'all') classes.clear();
-        else if (classes.has(value)) classes.delete(value);
-        else classes.add(value);
+        selectedClass = value;
         renderFilters();
         renderGrid();
     });
@@ -2721,9 +2709,7 @@ function openSlotServantPicker(index) {
         const button = event.target.closest('[data-rarity-filter]');
         if (!button) return;
         const value = button.dataset.rarityFilter;
-        if (value === 'all') rarities.clear();
-        else if (rarities.has(value)) rarities.delete(value);
-        else rarities.add(value);
+        selectedRarity = value;
         renderFilters();
         renderGrid();
     });
