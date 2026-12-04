@@ -1,4 +1,3 @@
-// 组队牵绊规划功能
 // Team Bond Planner - FGO 从者组队牵绊规划工具
 
 import { UNIVERSAL_BOND_CES, BOND_CE_TRAIT_MAP, MIN_COST_LIMIT } from './modules/constants.js';
@@ -576,6 +575,7 @@ function updateTeamDisplay(team) {
         console.warn('[Team Planner] 队伍结构校验未通过:', validation.error);
     }
 
+    renderSlotLockMarks();
     updateTeamStats(team);
 }
 
@@ -2544,6 +2544,7 @@ function renderSlotPlanBadges() {
 function resetSlotPlan(index) {
     slotPlans[index] = {role: 'normal', servantId: null, formKey: null, ce: null};
     renderSlotPlanBadges();
+    renderSlotPreview(index);
 }
 
 function setSlotRole(index, role) {
@@ -2562,6 +2563,7 @@ function setSlotRole(index, role) {
     } else if (role === 'support') {
         plan.servantId = null;
         plan.formKey = null;
+        plan.ce = null;
     }
     const error = validateSlotPlans();
     if (error) {
@@ -2571,6 +2573,7 @@ function setSlotRole(index, role) {
         return false;
     }
     renderSlotPlanBadges();
+    renderSlotPreview(index);
     return true;
 }
 
@@ -2603,15 +2606,16 @@ function openSlotMenu(index, anchor) {
     const menu = ensureSlotActionMenu();
     const plan = slotPlans[index];
     const role = plan.role;
-    const canLockContent = role !== 'system' && role !== 'disabled';
+    const canLockCE = role !== 'system' && role !== 'disabled';
+    const canLockServant = canLockCE && role !== 'support';
     menu.innerHTML = `
         <div class="slot-menu-title">位置 ${index + 1}</div>
-        <button type="button" data-slot-action="servant" ${canLockContent ? '' : 'disabled'}>指定从者…</button>
-        <button type="button" data-slot-action="ce" ${canLockContent ? '' : 'disabled'}>指定礼装…</button>
+        <button type="button" data-slot-action="servant" ${canLockServant ? '' : 'disabled'}>指定从者…</button>
+        <button type="button" data-slot-action="ce" ${canLockCE ? '' : 'disabled'}>指定礼装…</button>
         <button type="button" data-slot-action="support">设为好友助战位</button>
         <button type="button" data-slot-action="system">设为系统助战位</button>
         <button type="button" data-slot-action="disabled">禁用该位置</button>
-        <button type="button" data-slot-action="clear">清除本槽设置</button>
+        <button type="button" data-slot-action="clear">重置当前位置</button>
     `;
     const rect = anchor.getBoundingClientRect();
     menu.style.display = 'block';
@@ -2635,41 +2639,75 @@ function openSlotServantPicker(index) {
     modal.className = 'slot-picker-overlay';
     const pool = (allServants || []).filter(svt => svt && !isNpcOnlyServant(svt));
     modal.innerHTML = `
-        <div class="slot-picker-panel">
+        <div class="slot-picker-panel slot-servant-picker-panel">
             <div class="slot-picker-title">指定从者 · 位置 ${index + 1}</div>
-            <select id="slot-picker-svt">
-                <option value="">请选择从者</option>
-                ${pool.map(svt => `<option value="${svt.id}">${svt.name || svt.id}</option>`).join('')}
-            </select>
-            <select id="slot-picker-form"></select>
+            <input type="text" id="slot-picker-search" class="constraint-inline-input" placeholder="搜索从者名称/ID" autocomplete="off">
+            <div class="constraint-picker-grid" id="slot-picker-grid"></div>
+            <select id="slot-picker-form" class="slot-picker-form" style="display:none;"></select>
             <div class="slot-picker-actions">
                 <button type="button" data-picker-cancel>取消</button>
                 <button type="button" data-picker-confirm>确定</button>
             </div>
         </div>`;
     document.body.appendChild(modal);
-    const svtSelect = modal.querySelector('#slot-picker-svt');
+    const search = modal.querySelector('#slot-picker-search');
+    const grid = modal.querySelector('#slot-picker-grid');
     const formSelect = modal.querySelector('#slot-picker-form');
-    const fillForms = () => {
-        const svt = pool.find(item => String(item.id) === String(svtSelect.value));
-        formSelect.innerHTML = svt
-            ? getServantForms(svt).map(form => `<option value="${form.k}">${form.n}</option>`).join('')
-            : '';
+    let selectedSvt = null;
+
+    const renderGrid = () => {
+        const query = String(search.value || '').trim().toLowerCase();
+        const filtered = pool.filter(svt => !query
+            || String(svt.name || '').toLowerCase().includes(query)
+            || String(svt.id).includes(query)
+            || String(svt.collectionNo ?? '').includes(query));
+        grid.innerHTML = filtered.length === 0
+            ? '<div class="picker-empty">没有符合条件的从者</div>'
+            : filtered.map(svt => `<div class="picker-servant${selectedSvt && String(selectedSvt.id) === String(svt.id) ? ' is-required' : ''}" data-svt-id="${svt.id}" title="${svt.name || ''}">
+                <img src="${svt.face || ''}" data-fallback="/images/servants/nf_${svt.id}.png" alt="${svt.name || ''}" loading="lazy" onerror="this.onerror=null;this.src=this.dataset.fallback;">
+                <div class="picker-servant-name">${svt.name || svt.id}</div>
+            </div>`).join('');
     };
-    svtSelect.addEventListener('change', fillForms);
+
+    const selectServant = (svt) => {
+        selectedSvt = svt;
+        renderGrid();
+        const forms = getServantForms(svt);
+        if (forms.length > 1) {
+            formSelect.style.display = '';
+            formSelect.innerHTML = forms.map(form => `<option value="${form.k}">${form.n}</option>`).join('');
+        } else {
+            formSelect.style.display = 'none';
+            formSelect.innerHTML = '';
+        }
+    };
+
+    search.addEventListener('input', renderGrid);
+    grid.addEventListener('click', event => {
+        const card = event.target.closest('.picker-servant');
+        if (!card) return;
+        const svt = pool.find(item => String(item.id) === String(card.dataset.svtId));
+        if (svt) selectServant(svt);
+    });
     modal.addEventListener('click', event => {
         if (event.target === modal || event.target.closest('[data-picker-cancel]')) {
             modal.remove();
             return;
         }
         if (!event.target.closest('[data-picker-confirm]')) return;
-        const svtId = svtSelect.value;
-        if (!svtId) return;
-        clearSameServantOtherSlots(index, svtId);
-        slotPlans[index] = {role: 'normal', servantId: svtId, formKey: formSelect.value || null, ce: slotPlans[index].ce};
+        if (!selectedSvt) return;
+        clearSameServantOtherSlots(index, selectedSvt.id);
+        slotPlans[index] = {
+            role: 'normal',
+            servantId: String(selectedSvt.id),
+            formKey: formSelect.style.display === 'none' ? null : (formSelect.value || null),
+            ce: slotPlans[index].ce
+        };
         renderSlotPlanBadges();
+        renderSlotPreview(index);
         modal.remove();
     });
+    renderGrid();
 }
 
 function openSlotCEPicker(index) {
@@ -2711,6 +2749,7 @@ function openSlotCEPicker(index) {
             : (Number.isFinite(customCost) ? {kind: 'custom', cost: customCost} : null);
         modal.remove();
         renderSlotPlanBadges();
+        renderSlotPreview(index);
     });
 }
 
@@ -2738,6 +2777,7 @@ function initSlotActions() {
         });
     }
     renderSlotPlanBadges();
+    for (let i = 0; i < 6; i++) renderSlotPreview(i);
 }
 
 // 在给定成员集合内，按槽位锁定重新分配位置，取页面结算最高的一种排列
@@ -2814,4 +2854,119 @@ function optimizeTeamSlotPositions(team, userOptions) {
     };
     permute(0, remainingMembers);
     return bestTeam;
+}
+
+function slotCEFromPlan(index) {
+    const plan = slotPlans[index];
+    if (!plan || !plan.ce) return null;
+    if (plan.ce.kind === 'custom') {
+        return {type: 'none', name: '自定义礼装', cost: Number(plan.ce.cost) || 0, custom: true};
+    }
+    const side = plan.role === 'support' ? 'support' : 'own';
+    const pool = getCEConstraintPool(side);
+    return pool.find(ce => ceConstraintKeyOf(ce) === plan.ce.key) || null;
+}
+
+function renderSlotLockMarks() {
+    for (let i = 0; i < 6; i++) {
+        const slot = document.querySelector(`.team-slot[data-slot="${i + 1}"]`);
+        if (!slot) continue;
+        const plan = slotPlans[i];
+        const servantArea = slot.querySelector('.slot-servant');
+        const ceArea = slot.querySelector('.slot-ce');
+        const servantHasLock = !!(plan.servantId && plan.role !== 'support');
+        const ceHasLock = !!plan.ce;
+        for (const [area, active] of [[servantArea, servantHasLock], [ceArea, ceHasLock]]) {
+            if (!area) continue;
+            let mark = area.querySelector('.slot-lock-mark');
+            if (active) {
+                if (!mark) {
+                    mark = document.createElement('span');
+                    mark.className = 'slot-lock-mark';
+                    mark.textContent = '🔒';
+                    area.appendChild(mark);
+                }
+            } else if (mark) {
+                mark.remove();
+            }
+        }
+    }
+}
+
+function renderSlotPreview(index) {
+    const slot = document.querySelector(`.team-slot[data-slot="${index + 1}"]`);
+    if (!slot) return;
+    const plan = slotPlans[index];
+    const servantPlaceholder = slot.querySelector('.slot-servant .slot-placeholder');
+    const slotServant = slot.querySelector('.slot-servant');
+    const cePlaceholder = slot.querySelector('.slot-ce .slot-placeholder');
+    const bonusDetails = slot.querySelector('.bonus-details');
+    const bonusRate = slot.querySelector('.slot-bonus-rate');
+    if (bonusDetails) bonusDetails.innerHTML = '';
+    if (bonusRate) bonusRate.textContent = '+0%';
+
+    if (plan.role === 'system' || plan.role === 'disabled') {
+        if (servantPlaceholder) {
+            servantPlaceholder.textContent = plan.role === 'system' ? '系统助战位' : '禁用';
+            servantPlaceholder.style.setProperty('display', 'flex', 'important');
+            servantPlaceholder.style.color = '#999';
+        }
+        if (slotServant) {
+            slotServant.style.backgroundImage = 'none';
+            slotServant.style.backgroundColor = '#666';
+        }
+        if (cePlaceholder) {
+            cePlaceholder.textContent = '—';
+            cePlaceholder.style.color = '#999';
+        }
+        renderSlotLockMarks();
+        return;
+    }
+
+    if (plan.role === 'support') {
+        if (servantPlaceholder) {
+            servantPlaceholder.textContent = '好友助战';
+            servantPlaceholder.style.setProperty('display', 'flex', 'important');
+            servantPlaceholder.style.color = '';
+        }
+        if (slotServant) {
+            slotServant.style.backgroundImage = 'none';
+            slotServant.style.backgroundColor = '#87CEEB';
+        }
+    } else if (plan.servantId) {
+        const svt = allServants.find(item => String(item.id) === String(plan.servantId));
+        if (svt) {
+            if (servantPlaceholder) {
+                servantPlaceholder.textContent = svt.name || svt.id;
+                servantPlaceholder.style.setProperty('display', 'flex', 'important');
+                servantPlaceholder.style.color = '';
+            }
+            if (slotServant) {
+                const forms = getServantForms(svt);
+                const form = forms.find(item => item.k === plan.formKey) || forms[0];
+                slotServant.style.backgroundImage = form?.img ? `url('${form.img}')` : 'none';
+                slotServant.style.backgroundColor = form?.img ? '' : '#ccc';
+            }
+            const cost = slot.querySelector('.slot-servant .slot-cost');
+            if (cost) {
+                const forms = getServantForms(svt);
+                const form = forms.find(item => item.k === plan.formKey) || forms[0];
+                cost.textContent = String(form?.c ?? svt.cost ?? 0);
+            }
+        }
+    }
+
+    const ce = slotCEFromPlan(index);
+    if (cePlaceholder) {
+        if (ce) {
+            cePlaceholder.textContent = ce.custom ? `自定义礼装（${ce.cost} Cost）` : getCETeamLabel(ce);
+            cePlaceholder.style.color = '';
+        } else {
+            cePlaceholder.textContent = '未设置';
+            cePlaceholder.style.color = '#999';
+        }
+    }
+    const ceCost = slot.querySelector('.slot-ce .slot-cost');
+    if (ceCost) ceCost.textContent = ce ? String(ce.cost ?? 0) : '0';
+    renderSlotLockMarks();
 }
