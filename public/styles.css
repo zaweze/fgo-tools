@@ -1869,14 +1869,6 @@ h1 {
     box-shadow: 0 2px 4px rgba(0, 123, 255, 0.2);
 }
 
-#btn-generate-random {
-    background-color: #28a745; /* 绿色 - 生成队伍 */
-}
-
-#btn-generate-random:hover {
-    background-color: #218838;
-}
-
 #btn-calculate-optimal {
     background-color: #ffc107; /* 黄色 - 计算最优 */
     color: #212529; /* 深色文字 */
@@ -3127,4 +3119,15 @@ h1 {
 }
 .slot-ce .slot-cost {
     z-index: 1;
+}
+.slot-ce-hover-actions {
+    top: 50%;
+    transform: translateY(-50%);
+    align-items: center;
+    z-index: 30;
+}
+.slot-ce-hover-actions button {
+    background: #fff;
+    z-index: 31;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, .18);
 }
