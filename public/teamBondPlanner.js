@@ -2955,6 +2955,40 @@ function renderSlotPreview(index) {
     const cePlaceholder = slot.querySelector('.slot-ce .slot-placeholder');
     const bonusDetails = slot.querySelector('.bonus-details');
     const bonusRate = slot.querySelector('.slot-bonus-rate');
+    if (bonusRate) bonusRate.textContent = '+0%';
+    if (bonusDetails) bonusDetails.innerHTML = '';
+    // 任何操作都先回到最初始空槽，再按锁定角色/从者/礼装重新显示
+    if (slotServant) {
+        slotServant.style.backgroundImage = 'none';
+        slotServant.style.backgroundColor = '#666';
+        slotServant.removeAttribute('data-no-image');
+    }
+    if (servantPlaceholder) {
+        servantPlaceholder.textContent = '未设置';
+        servantPlaceholder.style.setProperty('display', 'flex', 'important');
+        servantPlaceholder.style.color = '#999';
+    }
+    slot.querySelector('.slot-servant .slot-cost')?.textContent = '0';
+    slotServant?.querySelectorAll('.grand-badge, .form-badge, .planner-mark-btn, .slot-lock-mark').forEach(el => el.remove());
+
+    const resetCE = slot.querySelector('.slot-ce:not(.slot-ce-extra)');
+    if (resetCE) {
+        resetCE.querySelector('.slot-placeholder')?.textContent = '未设置';
+        const cePh = resetCE.querySelector('.slot-placeholder');
+        if (cePh) cePh.style.color = '#999';
+        resetCE.querySelector('.slot-cost')?.textContent = '0';
+        resetCE.querySelector('.slot-bonus-rate')?.textContent = '+0%';
+        resetCE.querySelector('.slot-lock-mark')?.remove();
+    }
+    slot.querySelector('.slot-ce-extra')?.remove();
+    const alternatives = slot.querySelector('.slot-alternatives');
+    if (alternatives) {
+        alternatives.innerHTML = '';
+        alternatives.style.display = 'none';
+    }
+    const supportBadge = slot.querySelector('.support-badge');
+    if (supportBadge) supportBadge.style.display = 'none';
+
     if (bonusDetails) bonusDetails.innerHTML = '';
     if (bonusRate) bonusRate.textContent = '+0%';
 
@@ -3033,5 +3067,7 @@ function renderSlotPreview(index) {
     }
     const ceCost = slot.querySelector('.slot-ce .slot-cost');
     if (ceCost) ceCost.textContent = ce ? String(ce.cost ?? 0) : '0';
+    const finalSupportBadge = slot.querySelector('.support-badge');
+    if (finalSupportBadge) finalSupportBadge.style.display = plan.role === 'support' ? 'block' : 'none';
     renderSlotLockMarks();
 }
