@@ -554,6 +554,7 @@ function optimize(payload, onProgress) {
         mode = 'normal',
         grandServants = [],
         currentEvents = [],
+        supportSlot = null,
         userOptions = {}
     } = payload;
 
@@ -563,6 +564,9 @@ function optimize(payload, onProgress) {
 
     const baseBond = Math.max(1, Number(payload.baseBond ?? userOptions.baseBond) || 1000);
     const activeIds = new Set(Array.from(userOptions.activeEventIds || []).map(String));
+    const supportPositions = Number.isInteger(supportSlot) && supportSlot >= 0 && supportSlot < 6
+        ? [supportSlot]
+        : [2, 3];
     CONTEXT = {baseBond};
 
     // ==================== 搜索约束 ====================
@@ -1027,7 +1031,7 @@ function optimize(payload, onProgress) {
                                 return entryBasePoints(entry, rateVectorBuffer, contextUniversal, extra) + radiation;
                             });
                             const allPoints = [...mandatoryPoints, ...chosen.map(item => item.points)].sort((a, b) => b - a);
-                            for (const supportPos of [2, 3]) {
+                            for (const supportPos of supportPositions) {
                                 const multipliers = constrainedMultipliers(supportPos);
                                 const directEarnerCount = allPoints.length - chosen.filter(item => item.zero).length;
                                 let total = 0;
@@ -1315,7 +1319,7 @@ function optimize(payload, onProgress) {
 
                     chosen.sort((a, b) => b.points - a.points);
                     const sortedPoints = chosen.map(item => item.points);
-                    for (const supportPos of [2, 3]) {
+                        for (const supportPos of supportPositions) {
                         const multipliers = multipliersFor(supportPos);
                         let total = 0;
                         for (let i = 0; i < sortedPoints.length; i++) {

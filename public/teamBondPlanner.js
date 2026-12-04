@@ -176,6 +176,14 @@ console.log('Team Bond Planner loaded');
 // 状态管理：当前组队面板的数据缓存
 let currentTeamData = null;
 
+// 6 个队伍槽位的锁定状态：role = normal / support / system / disabled
+const slotPlans = Array.from({length: 6}, () => ({
+    role: 'normal',
+    servantId: null,
+    formKey: null,
+    ce: null
+}));
+
 /**
  * 更新组队面板显示
  * @param {Array} team - 队伍数组，每个元素结构：{ servant: {...}, ce: {...}, isSupport: boolean }
@@ -1153,6 +1161,43 @@ function calculateOptimalBond() {
 
     const userOptions = readUserOptions();
     const constraints = collectSearchConstraints();
+
+    // 槽位锁定与搜索约束联动：指定从者/礼装进入必选集合
+    const lockedServantIds = [];
+    const lockedFormOverrides = {};
+    const lockedOwnCEs = [];
+    const lockedSupportCEs = [];
+    const customCEs = [];
+    const ceFromKey = (key) => {
+        const [kind, id] = String(key || '').split(':');
+        if (kind === 'universal') return {type: 'universal', universalType: id};
+        if (kind === 'trait') return {type: 'trait', trait: id};
+        return null;
+    };
+    slotPlans.forEach((plan, index) => {
+        if (plan.servantId && plan.role !== 'support' && plan.role !== 'system' && plan.role !== 'disabled') {
+            lockedServantIds.push(String(plan.servantId));
+            if (plan.formKey) lockedFormOverrides[String(plan.servantId)] = plan.formKey;
+        }
+        if (plan.ce && plan.role !== 'system' && plan.role !== 'disabled') {
+            if (plan.ce.kind === 'bond') {
+                const ce = ceFromKey(plan.ce.key);
+                if (ce) (plan.role === 'support' ? lockedSupportCEs : lockedOwnCEs).push(ce);
+            } else if (plan.ce.kind === 'custom') {
+                customCEs.push({
+                    type: 'none',
+                    name: `自定义礼装 ${index + 1}`,
+                    bonusRate: 0,
+                    cost: Number(plan.ce.cost) || 0,
+                    custom: true
+                });
+            }
+        }
+    });
+    constraints.requiredServantIds = [...new Set([...(constraints.requiredServantIds || []), ...lockedServantIds])];
+    Object.assign(constraints.formOverrides, lockedFormOverrides);
+    constraints.ownCE.required.push(...lockedOwnCEs);
+    constraints.supportCE.required.push(...lockedSupportCEs);
     // 先终止可能还在跑的上一轮任务，避免两份结果互相覆盖
     stopActiveCalc();
     clearTopResults();
@@ -1210,6 +1255,7 @@ function calculateOptimalBond() {
 
     const costLimit = getCostLimit();
     const cePool = buildOwnCEPool(userOptions);
+    cePool.push(...customCEs);
     const supportCEPool = buildSupportCEPool(userOptions);
     const btnCalculate = document.getElementById('btn-calculate-optimal');
     const originalText = btnCalculate ? btnCalculate.innerHTML : '';
@@ -1290,8 +1336,10 @@ function calculateOptimalBond() {
         stopActiveCalc();
     };
 
+    const fixedSupportSlot = slotPlans.findIndex(plan => plan.role === 'support');
     const basePayload = {
         costLimit: costLimit,
+        supportSlot: fixedSupportSlot >= 0 ? fixedSupportSlot : null,
         supportCEPool: [...supportCEPool], // 发送全量助战礼装池
         servantPool: filteredServants,     // 从者带上 forms，由 Worker 按形态建候选
         cePool: cePool,
@@ -2234,6 +2282,7 @@ if (document.readyState === 'loading') {
         initGrandClassSelector();
         initPlannerMarkBtnEvents();
         initConstraintUI();
+        initSlotActions();
     });
 } else {
     initTraitCEOptions();
@@ -2427,3 +2476,249 @@ window.initPlannerEventsUI = function() {
         campaignContainer.innerHTML = '<div style="font-size: 12px; color: #999;">暂无加成活动</div>';
     }
 };
+
+// ==================== 槽位操作：指定从者/好友助战/系统助战/禁用/指定礼装 ====================
+function slotPlanLabel(plan) {
+    if (!plan) return '';
+    if (plan.role === 'support') return '好友助战';
+    if (plan.role === 'system') return '系统助战';
+    if (plan.role === 'disabled') return '禁用';
+    if (plan.servantId) return '指定从者';
+    if (plan.ce) return '指定礼装';
+    return '';
+}
+
+function validateSlotPlans() {
+    const disabled = slotPlans.map((plan, index) => plan.role === 'disabled' ? index : -1).filter(index => index >= 0);
+    if (disabled.length === 6) return '不能把 6 个位置全部禁用';
+    if (disabled.length > 0) {
+        const first = Math.min(...disabled);
+        for (let i = first; i < 6; i++) {
+            if (slotPlans[i].role !== 'disabled') return '禁用位只能从后往前连续占用';
+        }
+    }
+    const supportCount = slotPlans.filter(plan => plan.role === 'support').length;
+    if (supportCount > 1) return '好友助战位只能有一个';
+    return '';
+}
+
+function renderSlotPlanBadges() {
+    for (let i = 0; i < 6; i++) {
+        const slot = document.querySelector(`.team-slot[data-slot="${i + 1}"]`);
+        if (!slot) continue;
+        const header = slot.querySelector('.slot-header');
+        if (!header) continue;
+        let badge = header.querySelector('.slot-lock-badge');
+        const label = slotPlanLabel(slotPlans[i]);
+        if (label) {
+            if (!badge) {
+                badge = document.createElement('span');
+                badge.className = 'slot-lock-badge';
+                header.appendChild(badge);
+            }
+            badge.textContent = label;
+            badge.dataset.role = slotPlans[i].role;
+        } else if (badge) {
+            badge.remove();
+        }
+        slot.classList.toggle('slot-locked', !!label);
+        slot.classList.toggle('slot-disabled', slotPlans[i].role === 'disabled');
+        slot.classList.toggle('slot-system', slotPlans[i].role === 'system');
+    }
+}
+
+function resetSlotPlan(index) {
+    slotPlans[index] = {role: 'normal', servantId: null, formKey: null, ce: null};
+    renderSlotPlanBadges();
+}
+
+function setSlotRole(index, role) {
+    if (role === 'support') {
+        // 好友助战唯一：其他位置如果已经设为好友助战，先重置
+        slotPlans.forEach((plan, i) => {
+            if (i !== index && plan.role === 'support') resetSlotPlan(i);
+        });
+    }
+    const plan = slotPlans[index];
+    plan.role = role;
+    if (role === 'system' || role === 'disabled') {
+        plan.servantId = null;
+        plan.formKey = null;
+        plan.ce = null;
+    }
+    const error = validateSlotPlans();
+    if (error) {
+        alert(error);
+        plan.role = 'normal';
+        renderSlotPlanBadges();
+        return false;
+    }
+    renderSlotPlanBadges();
+    return true;
+}
+
+function clearSameServantOtherSlots(index, svtId) {
+    slotPlans.forEach((plan, i) => {
+        if (i !== index && plan.servantId && String(plan.servantId) === String(svtId)) {
+            resetSlotPlan(i);
+        }
+    });
+}
+
+function ensureSlotActionMenu() {
+    let menu = document.getElementById('slot-action-menu');
+    if (!menu) {
+        menu = document.createElement('div');
+        menu.id = 'slot-action-menu';
+        menu.className = 'slot-action-menu';
+        menu.style.display = 'none';
+        document.body.appendChild(menu);
+    }
+    return menu;
+}
+
+function closeSlotActionMenu() {
+    const menu = document.getElementById('slot-action-menu');
+    if (menu) menu.style.display = 'none';
+}
+
+function openSlotMenu(index, anchor) {
+    const menu = ensureSlotActionMenu();
+    const plan = slotPlans[index];
+    const role = plan.role;
+    const canLockContent = role !== 'system' && role !== 'disabled';
+    menu.innerHTML = `
+        <div class="slot-menu-title">位置 ${index + 1}</div>
+        <button type="button" data-slot-action="servant" ${canLockContent ? '' : 'disabled'}>指定从者…</button>
+        <button type="button" data-slot-action="ce" ${canLockContent ? '' : 'disabled'}>指定礼装…</button>
+        <button type="button" data-slot-action="support">设为好友助战位</button>
+        <button type="button" data-slot-action="system">设为系统助战位</button>
+        <button type="button" data-slot-action="disabled">禁用该位置</button>
+        <button type="button" data-slot-action="clear">清除本槽设置</button>
+    `;
+    const rect = anchor.getBoundingClientRect();
+    menu.style.display = 'block';
+    menu.style.left = `${Math.min(window.innerWidth - 210, rect.left)}px`;
+    menu.style.top = `${rect.bottom + 4}px`;
+    menu.onclick = (event) => {
+        const action = event.target.closest('[data-slot-action]')?.dataset.slotAction;
+        if (!action) return;
+        closeSlotActionMenu();
+        if (action === 'support') setSlotRole(index, 'support');
+        else if (action === 'system') setSlotRole(index, 'system');
+        else if (action === 'disabled') setSlotRole(index, 'disabled');
+        else if (action === 'clear') resetSlotPlan(index);
+        else if (action === 'servant') openSlotServantPicker(index);
+        else if (action === 'ce') openSlotCEPicker(index);
+    };
+}
+
+function openSlotServantPicker(index) {
+    const modal = document.createElement('div');
+    modal.className = 'slot-picker-overlay';
+    const pool = (allServants || []).filter(svt => svt && !isNpcOnlyServant(svt));
+    modal.innerHTML = `
+        <div class="slot-picker-panel">
+            <div class="slot-picker-title">指定从者 · 位置 ${index + 1}</div>
+            <select id="slot-picker-svt">
+                <option value="">请选择从者</option>
+                ${pool.map(svt => `<option value="${svt.id}">${svt.name || svt.id}</option>`).join('')}
+            </select>
+            <select id="slot-picker-form"></select>
+            <div class="slot-picker-actions">
+                <button type="button" data-picker-cancel>取消</button>
+                <button type="button" data-picker-confirm>确定</button>
+            </div>
+        </div>`;
+    document.body.appendChild(modal);
+    const svtSelect = modal.querySelector('#slot-picker-svt');
+    const formSelect = modal.querySelector('#slot-picker-form');
+    const fillForms = () => {
+        const svt = pool.find(item => String(item.id) === String(svtSelect.value));
+        formSelect.innerHTML = svt
+            ? getServantForms(svt).map(form => `<option value="${form.k}">${form.n}</option>`).join('')
+            : '';
+    };
+    svtSelect.addEventListener('change', fillForms);
+    modal.addEventListener('click', event => {
+        if (event.target === modal || event.target.closest('[data-picker-cancel]')) {
+            modal.remove();
+            return;
+        }
+        if (!event.target.closest('[data-picker-confirm]')) return;
+        const svtId = svtSelect.value;
+        if (!svtId) return;
+        clearSameServantOtherSlots(index, svtId);
+        slotPlans[index] = {role: 'normal', servantId: svtId, formKey: formSelect.value || null, ce: slotPlans[index].ce};
+        renderSlotPlanBadges();
+        modal.remove();
+    });
+}
+
+function openSlotCEPicker(index) {
+    const side = slotPlans[index].role === 'support' ? 'support' : 'own';
+    const pool = getCEConstraintPool(side);
+    const modal = document.createElement('div');
+    modal.className = 'slot-picker-overlay';
+    modal.innerHTML = `
+        <div class="slot-picker-panel">
+            <div class="slot-picker-title">指定礼装 · 位置 ${index + 1}</div>
+            <select id="slot-picker-ce">
+                <option value="">不指定羁绊加成礼装</option>
+                ${pool.map(ce => {
+                    const key = ceConstraintKeyOf(ce);
+                    return `<option value="${key}">${getCEDisplayName(ce)}</option>`;
+                }).join('')}
+            </select>
+            <div class="slot-picker-custom">
+                <span>非羁绊礼装 Cost：</span>
+                <input id="slot-picker-ce-cost" type="number" min="0" max="99" placeholder="留空表示不指定">
+            </div>
+            <div class="slot-picker-actions">
+                <button type="button" data-picker-cancel>取消</button>
+                <button type="button" data-picker-confirm>确定</button>
+            </div>
+        </div>`;
+    document.body.appendChild(modal);
+    modal.addEventListener('click', event => {
+        if (event.target === modal || event.target.closest('[data-picker-cancel]')) {
+            modal.remove();
+            return;
+        }
+        if (!event.target.closest('[data-picker-confirm]')) return;
+        const key = modal.querySelector('#slot-picker-ce').value;
+        const customCost = parseInt(modal.querySelector('#slot-picker-ce-cost').value, 10);
+        const plan = slotPlans[index];
+        plan.ce = key
+            ? {kind: 'bond', key}
+            : (Number.isFinite(customCost) ? {kind: 'custom', cost: customCost} : null);
+        modal.remove();
+        renderSlotPlanBadges();
+    });
+}
+
+function initSlotActions() {
+    document.querySelectorAll('.team-slot').forEach(slot => {
+        const index = Number(slot.dataset.slot) - 1;
+        const header = slot.querySelector('.slot-header');
+        if (!header || header.querySelector('.slot-action-btn')) return;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'slot-action-btn';
+        button.textContent = '操作';
+        button.addEventListener('click', event => {
+            event.stopPropagation();
+            openSlotMenu(index, button);
+        });
+        header.appendChild(button);
+    });
+    if (!window.__slotActionMenuBound) {
+        window.__slotActionMenuBound = true;
+        document.addEventListener('click', event => {
+            if (!event.target.closest('#slot-action-menu') && !event.target.closest('.slot-action-btn')) {
+                closeSlotActionMenu();
+            }
+        });
+    }
+    renderSlotPlanBadges();
+}
