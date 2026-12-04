@@ -2303,6 +2303,7 @@ if (document.readyState === 'loading') {
     initGrandClassSelector();
     initPlannerMarkBtnEvents();
     initConstraintUI();
+    initSlotActions();
 }
 
 /**
