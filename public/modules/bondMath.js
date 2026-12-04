@@ -111,8 +111,9 @@ export function filterServantsByUserOptions(allServants, userOptions) {
  * @param {Object} userOptions - 用户选项
  * @returns {Array} 礼装池数组
  */
-export function buildOwnCEPool(userOptions, options = {}) {
-    const includeDominated = options.includeDominated === true;
+export function buildOwnCEPool(userOptions) {
+    // 这里只负责「用户勾选后有哪些礼装」，不做优化剪枝；
+    // 被支配的低加成礼装由 Worker 在计算开始时整池剔除。
     const cePool = [];
 
     // 添加 Chaldea Lunchtime
@@ -146,14 +147,7 @@ export function buildOwnCEPool(userOptions, options = {}) {
     if (userOptions.ownUniversal25 !== false) {
         const config = UNIVERSAL_BOND_CES.universal_2_5;
         if (config) {
-            const slots = (typeof window !== 'undefined' && window.currentTeamMode === 'grand') ? 6 : 5;
-            const betterCopies = (userOptions.ownLunch !== false ? 1 : 0)
-                + (userOptions.ownBond5 !== false ? (userOptions.ownBond5Max || 4) : 0);
-            // 高加成通用礼装已经能填满礼装位时，2.5% 不可能进入最优解，不再送入 DFS
-            const wanted = includeDominated
-                ? (config.maxCount || 3)
-                : Math.min(config.maxCount || 3, Math.max(0, slots - betterCopies));
-            const max = Math.max(0, Math.min(config.maxCount || 3, userOptions.ownUniversal25Max || config.maxCount || 3, wanted));
+            const max = Math.max(1, Math.min(config.maxCount || 3, userOptions.ownUniversal25Max || config.maxCount || 3));
             for (let i = 0; i < max; i++) {
                 cePool.push({
                     type: 'universal',
@@ -204,8 +198,8 @@ export function buildOwnCEPool(userOptions, options = {}) {
  * @param {Object} userOptions - 用户选项
  * @returns {Array} 助战礼装池数组
  */
-export function buildSupportCEPool(userOptions, options = {}) {
-    const includeDominated = options.includeDominated === true;
+export function buildSupportCEPool(userOptions) {
+    // 同上：这里只描述可选礼装，不做优化剪枝。
     const supportCEPool = [];
 
     // 添加所有牵绊特性加成礼装（仅添加用户勾选的）
@@ -261,13 +255,8 @@ export function buildSupportCEPool(userOptions, options = {}) {
         });
     }
 
-    const supportSlots = (typeof window !== 'undefined' && window.currentTeamMode === 'grand') ? 2 : 1;
-    const supportBetterCopies = (userOptions.supportTea !== false ? 1 : 0)
-        + (userOptions.supportLunch !== false ? 1 : 0);
-
-    // 助战 5% 通用礼装（助战只带 1 张；午茶/午餐已覆盖全部助战位时跳过）
-    let supportBond5Added = false;
-    if (userOptions.supportBond5 !== false && (includeDominated || supportBetterCopies < supportSlots)) {
+    // 助战 5% 通用礼装（助战只带 1 张）
+    if (userOptions.supportBond5 !== false) {
         const config = UNIVERSAL_BOND_CES.bond_5_ce;
         supportCEPool.push({
             type: 'universal',
@@ -276,12 +265,10 @@ export function buildSupportCEPool(userOptions, options = {}) {
             bonusRate: config.bonusRate,
             cost: config.cost || 12
         });
-        supportBond5Added = true;
     }
 
     // 助战也可携带 2.5% 通用礼装
-    if (userOptions.supportUniversal25 !== false
-        && (includeDominated || supportBetterCopies + (supportBond5Added ? 1 : 0) < supportSlots)) {
+    if (userOptions.supportUniversal25 !== false) {
         const config = UNIVERSAL_BOND_CES.universal_2_5;
         if (config) {
             supportCEPool.push({
