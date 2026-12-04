@@ -10,6 +10,7 @@ import { markServantBond, unmarkServantBond, confirmThenRun } from './modules/fr
 
 // 组队面板槽位只显示礼装效果/名称，不重复显示加成倍率
 function getCETeamLabel(ce) {
+    if (ce && ce.custom) return '自定义礼装';
     if (!ce) return '概念礼装';
     if (ce.directBonus || ce.universalType === 'hero_portrait') return '英灵肖像';
     if (ce.trait) return BOND_CE_TRAIT_MAP[ce.trait]?.name || ce.trait;
@@ -25,6 +26,7 @@ function getCETeamLabel(ce) {
 
 // 页面先按「效果」显示礼装，只有午餐/午茶保留礼装名
 function getCEDisplayName(ce) {
+    if (ce && ce.custom) return '自定义礼装';
     if (!ce) return '概念礼装';
     if (ce.directBonus || ce.universalType === 'hero_portrait') {
         const direct = ce.directBonus ?? UNIVERSAL_BOND_CES.hero_portrait?.directBonus ?? 50;
@@ -3280,7 +3282,7 @@ function renderSlotPreview(index) {
     const ce = slotCEFromPlan(index);
     if (cePlaceholder) {
         if (ce) {
-            cePlaceholder.textContent = ce.custom ? `自定义礼装（${ce.cost} Cost）` : getCETeamLabel(ce);
+            cePlaceholder.textContent = ce.custom ? '自定义礼装' : getCETeamLabel(ce);
             cePlaceholder.style.color = '';
         } else {
             cePlaceholder.textContent = '未设置';
