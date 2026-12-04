@@ -3022,3 +3022,41 @@ h1 {
     font-size: 9px;
     line-height: 1.4;
 }
+.slot-servant .slot-action-btn {
+    position: absolute;
+    top: 33%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    display: none;
+    z-index: 5;
+    padding: 3px 12px;
+    font-size: 15px;
+    font-weight: 600;
+}
+.slot-servant:hover .slot-action-btn {
+    display: block;
+}
+.slot-ce .slot-ce-action-btn {
+    position: absolute;
+    top: 30px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: none;
+    z-index: 5;
+    padding: 2px 9px;
+    font-size: 14px;
+    border: 1px solid rgba(0, 0, 0, .18);
+    border-radius: 6px;
+    background: rgba(255, 255, 255, .92);
+    cursor: pointer;
+}
+.slot-ce:hover .slot-ce-action-btn {
+    display: block;
+}
+.slot-ce-action-btn[hidden] {
+    display: none !important;
+}
+.slot-ce .slot-ce-action-btn {
+    white-space: nowrap;
+    line-height: 1.4;
+}

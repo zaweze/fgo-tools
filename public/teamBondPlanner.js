@@ -1390,7 +1390,7 @@ function calculateOptimalBond() {
 
     try {
         for (let i = 0; i < shardCount; i++) {
-            const worker = new Worker('/optimal-bond-worker.js?v=9', { type: 'module' });
+            const worker = new Worker('/optimal-bond-worker.js?v=10', { type: 'module' });
 
 
 
@@ -2687,6 +2687,8 @@ function renderSlotPlanBadges() {
         slot.classList.toggle('slot-locked', !!(plan.servantId || plan.ce || plan.role !== 'normal'));
         slot.classList.toggle('slot-disabled', plan.role === 'disabled');
         slot.classList.toggle('slot-system', plan.role === 'system');
+        const ceButton = slot.querySelector('.slot-ce-action-btn');
+        if (ceButton) ceButton.hidden = plan.role === 'system' || plan.role === 'disabled';
     }
     renderSlotLockMarks();
 }
@@ -2780,7 +2782,6 @@ function openSlotMenu(index, anchor) {
     menu.innerHTML = `
         <div class="slot-menu-title">位置 ${index + 1}</div>
         <button type="button" data-slot-action="servant" ${canLockServant ? '' : 'disabled'}>指定从者…</button>
-        <button type="button" data-slot-action="ce" ${canLockCE ? '' : 'disabled'}>指定礼装…</button>
         <button type="button" data-slot-action="support">设为好友助战位</button>
         <button type="button" data-slot-action="system">设为系统助战位</button>
         <button type="button" data-slot-action="disabled">禁用该位置</button>
@@ -2979,22 +2980,47 @@ function openSlotCEPicker(index) {
 function initSlotActions() {
     document.querySelectorAll('.team-slot').forEach(slot => {
         const index = Number(slot.dataset.slot) - 1;
-        const header = slot.querySelector('.slot-header');
-        if (!header || header.querySelector('.slot-action-btn')) return;
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'slot-action-btn';
-        button.textContent = '操作';
-        button.addEventListener('click', event => {
-            event.stopPropagation();
-            openSlotMenu(index, button);
-        });
-        header.appendChild(button);
+        const servant = slot.querySelector('.slot-servant');
+        if (!servant) return;
+        let button = slot.querySelector('.slot-action-btn');
+        if (!button) {
+            button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'slot-action-btn';
+            button.textContent = '操作';
+        }
+        slot.querySelectorAll('.slot-action-btn').forEach(other => { if (other !== button) other.remove(); });
+        if (button.parentElement !== servant) servant.appendChild(button);
+        if (button.dataset.bound !== '1') {
+            button.dataset.bound = '1';
+            button.addEventListener('click', event => {
+                event.stopPropagation();
+                openSlotMenu(index, button);
+            });
+        }
+        const ceArea = slot.querySelector('.slot-ce:not(.slot-ce-extra)');
+        if (ceArea) {
+            let ceButton = ceArea.querySelector('.slot-ce-action-btn');
+            if (!ceButton) {
+                ceButton = document.createElement('button');
+                ceButton.type = 'button';
+                ceButton.className = 'slot-ce-action-btn';
+                ceButton.textContent = '指定礼装';
+                ceArea.appendChild(ceButton);
+            }
+            if (ceButton.dataset.bound !== '1') {
+                ceButton.dataset.bound = '1';
+                ceButton.addEventListener('click', event => {
+                    event.stopPropagation();
+                    openSlotCEPicker(index);
+                });
+            }
+        }
     });
     if (!window.__slotActionMenuBound) {
         window.__slotActionMenuBound = true;
         document.addEventListener('click', event => {
-            if (!event.target.closest('#slot-action-menu') && !event.target.closest('.slot-action-btn')) {
+            if (!event.target.closest('#slot-action-menu') && !event.target.closest('.slot-action-btn') && !event.target.closest('.slot-ce-action-btn')) {
                 closeSlotActionMenu();
             }
         });
