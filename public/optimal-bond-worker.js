@@ -408,7 +408,7 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
         alternatives: []
     };
 
-    const availableSlots = [0, 1, 2, 3, 4, 5].filter(i => i !== supportPos);
+    const availableSlots = [0, 1, 2, 3, 4, 5].filter(i => i !== supportPos && !(CONTEXT.inactiveSlots && CONTEXT.inactiveSlots.has(i)));
     const radiation = Math.floor(CONTEXT.baseBond * 25 * (result.best.P || 0) / 100);
     const bucketByCost = new Map((result.buckets || []).map(bucket => [bucket.cost, bucket]));
 
@@ -555,6 +555,7 @@ function optimize(payload, onProgress) {
         grandServants = [],
         currentEvents = [],
         supportSlot = null,
+        inactiveSlots = [],
         userOptions = {}
     } = payload;
 
@@ -567,7 +568,14 @@ function optimize(payload, onProgress) {
     const supportPositions = Number.isInteger(supportSlot) && supportSlot >= 0 && supportSlot < 6
         ? [supportSlot]
         : [2, 3];
-    CONTEXT = {baseBond};
+    const inactiveSet = new Set((inactiveSlots || []).map(Number).filter(i => i >= 0 && i < 6));
+    const activePositions = [0, 1, 2, 3, 4, 5].filter(i => !inactiveSet.has(i));
+    const possibleSupportPositions = supportPositions.filter(i => activePositions.includes(i));
+    if (possibleSupportPositions.length === 0 && activePositions.length > 0 && !Number.isInteger(supportSlot)) {
+        possibleSupportPositions.push(activePositions[Math.min(2, activePositions.length - 1)]);
+    }
+    CONTEXT = {baseBond, inactiveSlots: inactiveSet};
+
 
     // ==================== 搜索约束 ====================
     const constraints = payload.constraints || {};
@@ -944,11 +952,12 @@ function optimize(payload, onProgress) {
 
                         const bestByPos = new Map();
                         const baseBudget = costLimit - ceCost - mandatoryCost;
-                        for (let q = 0; q <= uniqueProviders.length && mandatory.length + q <= 5; q++) {
+                        const activeOwnSlots = Math.max(0, activePositions.length - 1);
+                        for (let q = 0; q <= uniqueProviders.length && mandatory.length + q <= activeOwnSlots; q++) {
                             const providers = uniqueProviders.slice(0, q);
                             const providerCost = providers.reduce((sum, entry) => sum + entry.cost, 0);
                             const earnerBudget = baseBudget - providerCost;
-                            const earnerSlots = 5 - mandatory.length - q;
+                            const earnerSlots = activeOwnSlots - mandatory.length - q;
                             if (earnerBudget < 0 || earnerSlots < 0) break;
                             const usedProviderIds = new Set(providers.map(entry => entry.svtKey));
                             const totalProviders = mandatoryFull + q;
@@ -1031,7 +1040,7 @@ function optimize(payload, onProgress) {
                                 return entryBasePoints(entry, rateVectorBuffer, contextUniversal, extra) + radiation;
                             });
                             const allPoints = [...mandatoryPoints, ...chosen.map(item => item.points)].sort((a, b) => b - a);
-                            for (const supportPos of supportPositions) {
+                            for (const supportPos of possibleSupportPositions) {
                                 const multipliers = constrainedMultipliers(supportPos);
                                 const directEarnerCount = allPoints.length - chosen.filter(item => item.zero).length;
                                 let total = 0;
@@ -1196,12 +1205,13 @@ function optimize(payload, onProgress) {
                 const remainingBudget = costLimit - ceCost;
                 // 复用 runDPOptimize 开头预分配的 DP 表
                 const stride = dpStride;
-                for (let P = 0; P <= 5; P++) {
+                const activeOwnSlots = Math.max(0, activePositions.length - 1);
+                for (let P = 0; P <= activeOwnSlots; P++) {
                     const providers = uniqueProviders.slice(0, P);
                     if (providers.length < P) break;
                     const providerCost = providers.reduce((sum, entry) => sum + entry.cost, 0);
                     const earnerBudget = remainingBudget - providerCost;
-                    const earnerSlots = 5 - P;
+                    const earnerSlots = activeOwnSlots - P;
                     if (earnerBudget < 0 || earnerSlots < 0) continue;
                     const usedProviderIds = new Set(providers.map(entry => entry.svtKey));
                     const radiation = Math.floor(CONTEXT.baseBond * 25 * P / 100);
@@ -1319,7 +1329,7 @@ function optimize(payload, onProgress) {
 
                     chosen.sort((a, b) => b.points - a.points);
                     const sortedPoints = chosen.map(item => item.points);
-                        for (const supportPos of supportPositions) {
+                        for (const supportPos of possibleSupportPositions) {
                         const multipliers = multipliersFor(supportPos);
                         let total = 0;
                         for (let i = 0; i < sortedPoints.length; i++) {

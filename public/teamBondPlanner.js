@@ -1337,9 +1337,13 @@ function calculateOptimalBond() {
     };
 
     const fixedSupportSlot = slotPlans.findIndex(plan => plan.role === 'support');
+    const inactiveSlots = slotPlans
+        .map((plan, index) => plan.role === 'system' || plan.role === 'disabled' ? index : -1)
+        .filter(index => index >= 0);
     const basePayload = {
         costLimit: costLimit,
         supportSlot: fixedSupportSlot >= 0 ? fixedSupportSlot : null,
+        inactiveSlots,
         supportCEPool: [...supportCEPool], // 发送全量助战礼装池
         servantPool: filteredServants,     // 从者带上 forms，由 Worker 按形态建候选
         cePool: cePool,
@@ -2545,6 +2549,9 @@ function setSlotRole(index, role) {
         plan.servantId = null;
         plan.formKey = null;
         plan.ce = null;
+    } else if (role === 'support') {
+        plan.servantId = null;
+        plan.formKey = null;
     }
     const error = validateSlotPlans();
     if (error) {
