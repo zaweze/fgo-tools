@@ -942,7 +942,7 @@ function calculateOptimalBond() {
 
     try {
         for (let i = 0; i < shardCount; i++) {
-            const worker = new Worker('/optimal-bond-worker.js?v=13', { type: 'module' });
+            const worker = new Worker('/optimal-bond-worker.js?v=14', { type: 'module' });
 
 
 
@@ -2239,6 +2239,7 @@ function renderSlotPlanBadges() {
         slot.classList.toggle('slot-locked', !!(plan.servantId || plan.ce || plan.role !== 'normal'));
         slot.classList.toggle('slot-disabled', plan.role === 'disabled');
         slot.classList.toggle('slot-system', plan.role === 'system');
+        slot.classList.toggle('slot-support', plan.role === 'support');
         const ceActions = slot.querySelector('.slot-ce-hover-actions');
         if (ceActions) ceActions.hidden = plan.role === 'system' || plan.role === 'disabled';
         const clearCEButton = slot.querySelector('.slot-ce-btn-clear');
