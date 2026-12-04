@@ -9,7 +9,8 @@
 import { matchesBondCETrait, getCEBonusValue, getUniversalCEBonusValue, getTraitCEBonusRate, getCEDirectValue } from './modules/bondBonusRules.js';
 import { getExclusiveGroup } from './modules/servantExclusion.js';
 import { getServantForms } from './modules/servantForms.js';
-import { isServantUpgradable } from './modules/bondMath.js';
+import { isServantUpgradable, calculateTeamBondGain } from './modules/bondMath.js';
+
 
 const OPTIMIZE_LIMIT = 5;
 const MAX_PARTY_STATES = 16;
@@ -462,11 +463,22 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
     };
 
     // 按点数降序落位，保证前排拿到高收益成员；DP 回溯顺序不一定按点数
-    const sortedChosen = [...result.best.chosen].sort((a, b) => b.points - a.points);
-    for (const item of sortedChosen) place(item.entry, item.points, item.formMatters);
-    for (const entry of result.best.providerEntries) place(entry, -Infinity);
+    const placements = [];
+    for (const item of result.best.chosen) {
+        placements.push({entry: item.entry, points: item.points, formMatters: item.formMatters, reserved: false});
+    }
+    for (const entry of result.reserved || []) {
+        placements.push({entry, points: result.reservedPoints?.get(entry) ?? -Infinity, formMatters: false, reserved: true});
+    }
+    for (const entry of result.best.providerEntries) {
+        placements.push({entry, points: -Infinity, formMatters: false, reserved: true});
+    }
+    // 同分时必选/冠位优先落前排，保证页面重算的站位与 Worker 的倍率分配一致
+    placements.sort((a, b) => (b.points - a.points) || (Number(b.reserved) - Number(a.reserved)));
+    for (const item of placements) place(item.entry, item.points, item.formMatters);
+
     // 没有收益但仍要占位的从者（必选但已满绊/待开放、冠位/活动 provider 等）
-    for (const entry of result.reserved) place(entry, -Infinity);
+
 
     // 礼装按顺序发放（只影响展示，不影响分数）
     const ownSlots = availableSlots.filter(slot => team[slot]);
@@ -541,6 +553,10 @@ function optimize(payload, onProgress) {
         currentEvents = [],
         userOptions = {}
     } = payload;
+
+    // 与页面结算函数共用同一份当前活动数据（Worker 里没有 window）
+    if (typeof window === 'undefined') globalThis.window = {};
+    globalThis.window.currentEvents = currentEvents;
 
     const baseBond = Math.max(1, Number(payload.baseBond ?? userOptions.baseBond) || 1000);
     const activeIds = new Set(Array.from(userOptions.activeEventIds || []).map(String));
@@ -1022,7 +1038,8 @@ function optimize(payload, onProgress) {
                                         P: totalProviders,
                                         chosen,
                                         providers: [...providers],
-                                        mandatory: [...mandatory]
+                                        mandatory: [...mandatory],
+                                        mandatoryPointsById: new Map(mandatoryEarners.map((entry, index) => [entry, mandatoryPoints[index]]))
                                     });
                                 }
                             }
@@ -1038,12 +1055,16 @@ function optimize(payload, onProgress) {
                                     providerEntries: best.providers
                                 },
                                 buckets: bucketsForPlan.filter(bucket => !bucket.dummy),
-                                reserved: best.mandatory
+                                reserved: best.mandatory,
+                                reservedPoints: best.mandatoryPointsById
                             };
                             const team = buildTeamPlan(result, ces, supportCEs, supportPos,
                                 dpGrandEntry, dpGrandEntry ? 'grand' : 'normal');
+                            const exactScore = mode === 'grand'
+                                ? calculateTeamBondGain(team, userOptions).totalPoints
+                                : best.total;
                             const inserted = insertTopResult(constrainedResults, {
-                                totalScore: best.total,
+                                totalScore: exactScore,
                                 team,
                                 supportCEs,
                                 supportPos
@@ -1323,8 +1344,11 @@ function optimize(payload, onProgress) {
                     };
                     const team = buildTeamPlan(result, ces, supportCEs, supportPos,
                         dpGrandEntry, dpGrandEntry ? 'grand' : 'normal');
+                    const exactScore = mode === 'grand'
+                        ? calculateTeamBondGain(team, userOptions).totalPoints
+                        : best.total;
                     const inserted = insertTopResult(topResults, {
-                        totalScore: best.total,
+                        totalScore: exactScore,
                         team,
                         supportCEs,
                         supportPos

@@ -1265,6 +1265,14 @@ function calculateOptimalBond() {
 
 
 
+
+
+
+
+
+
+
+
             activeWorkers.push(worker);
             worker.onmessage = (e) => {
                 const data = e.data || {};
