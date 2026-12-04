@@ -214,7 +214,54 @@ function expandSupportCECombos(pool, slotCount, options = {}) {
     return combos;
 }
 
-// ==================== 候选与评分 ====================
+// 位置级精确选人：在给定 Cost 桶候选下，选出 totalSlots 人并指定 frontSlots 人吃前排倍率，
+// 返回预算内的最大加权点数。用于槽位锁定后的精确搜索。
+function solveExactPositionAssignment(buckets, totalSlots, frontSlots, budget, frontMultiplier, backMultiplier) {
+    const NEG = -Infinity;
+    let dp = Array.from({length: totalSlots + 1}, () =>
+        Array.from({length: frontSlots + 1}, () => new Float64Array(budget + 1).fill(NEG)));
+    dp[0][0][0] = 0;
+
+    for (const bucket of buckets) {
+        const cost = Number(bucket.cost) || 0;
+        const points = [...(bucket.points || [])].sort((a, b) => b - a);
+        const prefix = [0];
+        for (const point of points) prefix.push(prefix[prefix.length - 1] + point);
+
+        const next = Array.from({length: totalSlots + 1}, () =>
+            Array.from({length: frontSlots + 1}, () => new Float64Array(budget + 1).fill(NEG)));
+        for (let used = 0; used <= totalSlots; used++) {
+            for (let front = 0; front <= frontSlots; front++) {
+                for (let spent = 0; spent <= budget; spent++) {
+                    const value = dp[used][front][spent];
+                    if (value === NEG) continue;
+                    const maxTake = Math.min(points.length, totalSlots - used);
+                    for (let take = 0; take <= maxTake; take++) {
+                        const newCost = spent + take * cost;
+                        if (newCost > budget) break;
+                        const maxFront = Math.min(take, frontSlots - front);
+                        for (let addFront = 0; addFront <= maxFront; addFront++) {
+                            const frontSum = prefix[addFront];
+                            const backSum = prefix[take] - frontSum;
+                            const newValue = value + frontSum * frontMultiplier + backSum * backMultiplier;
+                            if (newValue > next[used + take][front + addFront][newCost]) {
+                                next[used + take][front + addFront][newCost] = newValue;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        dp = next;
+    }
+
+    let best = NEG;
+    for (let spent = 0; spent <= budget; spent++) {
+        if (dp[totalSlots][frontSlots][spent] > best) best = dp[totalSlots][frontSlots][spent];
+    }
+    return best;
+}
+
 function isTruthyFlag(value) {
     return value === true || value === 'true' || value === 1 || value === '1';
 }
@@ -1497,4 +1544,4 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
     };
 }
 
-export {optimize, buildEntries, buildCEDominance, comboIsDominated};
+export {optimize, buildEntries, buildCEDominance, comboIsDominated, solveExactPositionAssignment};

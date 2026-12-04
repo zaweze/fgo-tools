@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { optimize, buildCEDominance, comboIsDominated } from '../public/optimal-bond-worker.js';
+import { optimize, buildCEDominance, comboIsDominated, solveExactPositionAssignment } from '../public/optimal-bond-worker.js';
 import { computeServantPoints } from '../public/modules/teamBondScore.js';
 import { matchesBondCETrait, getTraitCEBonusRate } from '../public/modules/bondBonusRules.js';
 
@@ -740,4 +740,23 @@ test('系统/禁用位减少可用槽位，全系统位返回空队', () => {
     });
     assert.equal(empty.topResults[0].totalScore, 0);
     assert.equal(empty.topResults[0].team.filter(Boolean).length, 0);
+});
+
+test('位置级精确选人 DP 与暴力枚举一致', () => {
+    const buckets = [
+        {cost: 12, points: [100, 90, 80]},
+        {cost: 13, points: [95, 85]}
+    ];
+    const got = solveExactPositionAssignment(buckets, 2, 1, 25, 1.2, 1.0);
+    const candidates = [];
+    buckets.forEach(bucket => bucket.points.forEach(point => candidates.push({cost: bucket.cost, point})));
+    let best = -Infinity;
+    for (let i = 0; i < candidates.length; i++) {
+        for (let j = i + 1; j < candidates.length; j++) {
+            if (candidates[i].cost + candidates[j].cost > 25) continue;
+            const pair = [candidates[i].point, candidates[j].point].sort((a, b) => b - a);
+            best = Math.max(best, pair[0] * 1.2 + pair[1] * 1.0);
+        }
+    }
+    assert.equal(got, best);
 });
