@@ -1767,7 +1767,7 @@ function ensureConstraintPicker() {
         if (action) {
             const card = action.closest('.picker-servant');
             const svt = allServants.find(item => String(item.id) === String(card?.dataset.svtId));
-            if (svt) addConstraintServantChip(action.dataset.pickAction, svt);
+            if (svt) { addConstraintServantChip(action.dataset.pickAction, svt); reconcileSlotPlansWithConstraints(); }
         }
     });
 }
@@ -1915,7 +1915,7 @@ function ensureConstraintFormPicker() {
         if (formButton) {
             const card = formButton.closest('.picker-servant');
             const svt = allServants.find(item => String(item.id) === String(card?.dataset.svtId));
-            if (svt) addConstraintFormChip(svt, formButton.dataset.formKey);
+            if (svt) { addConstraintFormChip(svt, formButton.dataset.formKey); reconcileSlotPlansWithConstraints(); }
         }
     });
 }
@@ -2098,7 +2098,7 @@ function ensureCEConstraintPicker(side) {
         const ce = kind === 'universal'
             ? {type: 'universal', universalType: row.dataset.ceId}
             : {type: 'trait', trait: row.dataset.ceId};
-        addCEConstraintChip(side, ce, action.dataset.ceAction);
+        addCEConstraintChip(side, ce, action.dataset.ceAction); reconcileSlotPlansWithConstraints();
     });
 }
 
@@ -2215,6 +2215,7 @@ function initConstraintUI() {
         const chip = event.target.closest('.constraint-form-chip');
         if (chip) chip.dataset.formKey = event.target.value;
         renderConstraintFormPicker();
+        reconcileSlotPlansWithConstraints();
     });
     document.addEventListener('mousedown', event => {
         if (!event.target.closest('#constraint-form-box')) closeConstraintFormPicker();
@@ -2267,6 +2268,7 @@ function initConstraintUI() {
                     renderSlotPreview(Number(slotSource));
                 }
             }
+            reconcileSlotPlansWithConstraints();
             renderConstraintPicker();
             renderConstraintFormPicker();
             renderCEConstraintPicker('own');
@@ -2559,14 +2561,18 @@ function onSlotChipExcluded(chip, state) {
     if (chip.classList.contains('constraint-servant-chip')) {
         plan.servantId = null;
         plan.formKey = null;
+        document.querySelectorAll('.constraint-form-chip').forEach(formChip => {
+            if (formChip.dataset.slotSource === String(index)) formChip.remove();
+        });
     } else if (chip.classList.contains('constraint-ce-chip')) {
         plan.ce = null;
     }
     chip.classList.remove('slot-source-chip');
     delete chip.dataset.slotSource;
-    syncSlotConstraintChips(index);
+    renderSlotPlanBadges();
     renderSlotPreview(index);
 }
+
 
 function getSlotCEMaxCount(ce, side) {
     if (!ce || ce.custom) return Infinity;
@@ -2608,6 +2614,59 @@ function enforceSlotCEMax(index) {
         renderSlotPreview(otherIndex);
         syncSlotConstraintChips(otherIndex);
         count--;
+    }
+}
+
+function reconcileSlotPlansWithConstraints() {
+    const servantChips = getConstraintServantChips();
+    const servantState = new Map(servantChips.map(chip => [String(chip.dataset.svtId), chip.dataset.state]));
+    const formChips = getConstraintFormChips();
+    const formBySvt = new Map(formChips.map(chip => {
+        const select = chip.querySelector('select');
+        return [String(chip.dataset.svtId), select?.value || chip.dataset.formKey || null];
+    }));
+    const ceState = (side) => {
+        const map = new Map();
+        for (const chip of getCEConstraintChips(side)) map.set(ceChipKey(chip), chip.dataset.state);
+        return map;
+    };
+    const ownCE = ceState('own');
+    const supportCE = ceState('support');
+    let changed = false;
+
+    slotPlans.forEach((plan, index) => {
+        if (plan.servantId) {
+            const sid = String(plan.servantId);
+            if (servantState.get(sid) !== 'required') {
+                plan.servantId = null;
+                plan.formKey = null;
+                document.querySelectorAll('.constraint-form-chip').forEach(chip => {
+                    if (String(chip.dataset.svtId) === sid && chip.dataset.slotSource === String(index)) chip.remove();
+                });
+                changed = true;
+            } else {
+                const nextForm = formBySvt.get(sid) || null;
+                if (plan.formKey !== nextForm) {
+                    plan.formKey = nextForm;
+                    changed = true;
+                }
+            }
+        }
+        if (plan.ce && plan.ce.kind === 'bond') {
+            const side = plan.role === 'support' ? 'support' : 'own';
+            const map = side === 'support' ? supportCE : ownCE;
+            const key = plan.ce.key;
+            if (map.get(key) !== 'required') {
+                plan.ce = null;
+                changed = true;
+            }
+        }
+        if (changed) renderSlotPreview(index);
+    });
+
+    if (changed) {
+        cancelSlotCalculation();
+        renderSlotPlanBadges();
     }
 }
 
