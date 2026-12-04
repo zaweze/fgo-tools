@@ -461,7 +461,9 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
         };
     };
 
-    for (const item of result.best.chosen) place(item.entry, item.points, item.formMatters);
+    // 按点数降序落位，保证前排拿到高收益成员；DP 回溯顺序不一定按点数
+    const sortedChosen = [...result.best.chosen].sort((a, b) => b.points - a.points);
+    for (const item of sortedChosen) place(item.entry, item.points, item.formMatters);
     for (const entry of result.best.providerEntries) place(entry, -Infinity);
     // 没有收益但仍要占位的从者（必选但已满绊/待开放、冠位/活动 provider 等）
     for (const entry of result.reserved) place(entry, -Infinity);

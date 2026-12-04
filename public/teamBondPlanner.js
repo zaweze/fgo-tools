@@ -1199,7 +1199,14 @@ function calculateOptimalBond() {
                 if (!previous || item.totalScore > previous.totalScore) bySignature.set(signature, item);
             }
         }
-        const topResults = [...bySignature.values()]
+        // 页面最终展示/排序以页面结算函数为准：Worker 的 total 只用于候选生成，
+        // 避免戴冠战人数/站位差异导致 Worker 分数高于页面实际结算。
+        const candidates = [...bySignature.values()];
+        for (const item of candidates) {
+            item.workerScore = item.totalScore;
+            item.totalScore = calculateTeamBondGain(item.team, userOptions).totalPoints;
+        }
+        const topResults = candidates
             .sort((a, b) => b.totalScore - a.totalScore)
             .slice(0, 5);
         const elapsedMs = Math.round(performance.now() - calcStartedAt);
@@ -1209,8 +1216,8 @@ function calculateOptimalBond() {
             // 一致性检查：优化器分数与页面结算函数必须给出同一个数，否则说明两处公式已经漂移
             const mismatches = topResults.map((result, index) => ({
                 index: index,
-                workerScore: result.totalScore,
-                pageScore: calculateTeamBondGain(result.team, userOptions).totalPoints
+                workerScore: result.workerScore,
+                pageScore: result.totalScore
             })).filter(item => Math.abs(item.workerScore - item.pageScore) > 1e-6);
 
             window.__scoreMismatch = mismatches.length > 0 ? mismatches : null;
@@ -1253,6 +1260,10 @@ function calculateOptimalBond() {
     try {
         for (let i = 0; i < shardCount; i++) {
             const worker = new Worker('/optimal-bond-worker.js', { type: 'module' });
+
+
+
+
 
             activeWorkers.push(worker);
             worker.onmessage = (e) => {
