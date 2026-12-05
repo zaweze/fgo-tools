@@ -3189,3 +3189,7 @@ h1 {
 .slot-ce-extra {
     margin-top: 4px !important;
 }
+.team-slot[draggable="true"] { cursor: grab; }
+.slot-dragging { opacity: .55; }
+.slot-drag-over { outline: 2px dashed #007bff; outline-offset: -3px; }
+.slot-ce-dragging { opacity: .55; }
