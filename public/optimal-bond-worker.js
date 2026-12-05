@@ -559,7 +559,11 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
             } else if (lock.kind === 'bond') {
                 const idx = supportCEs.findIndex(ce => ceConstraintKey(ce) === lock.key);
                 if (idx >= 0) {
+                    const previousMain = team[slot].ce;
                     team[slot].ce = supportCEs[idx];
+                    if (team[slot].extraCE === team[slot].ce) {
+                        team[slot].extraCE = previousMain && previousMain !== team[slot].ce ? previousMain : null;
+                    }
                     lockedCESlots.add(slot);
                 }
             }
@@ -571,6 +575,10 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
                     if (extraIdx >= 0) team[slot].extraCE = supportCEs[extraIdx];
                 }
                 lockedCESlots.add(slot);
+            }
+            if (team[slot].ce && team[slot].extraCE && ceConstraintKey(team[slot].ce) === ceConstraintKey(team[slot].extraCE)) {
+                const singleCopy = team[slot].ce.type === 'trait' || team[slot].ce.universalType === 'chaldea_lunchtime' || team[slot].ce.universalType === 'chaldea_teatime' || team[slot].ce.universalType === 'hero_portrait';
+                if (singleCopy) team[slot].extraCE = null;
             }
             continue;
         }
