@@ -955,7 +955,7 @@ function calculateOptimalBond() {
 
     try {
         for (let i = 0; i < shardCount; i++) {
-            const worker = new Worker('/optimal-bond-worker.js?v=20', { type: 'module' });
+            const worker = new Worker('/optimal-bond-worker.js?v=21', { type: 'module' });
 
 
 
@@ -2792,6 +2792,7 @@ function ensureGrandSupportExtraCE(index) {
     if (!extra) {
         extra = document.createElement('div');
         extra.className = 'slot-ce slot-ce-extra';
+        extra.style.marginTop = '4px';
         extra.innerHTML = `
             <div class="slot-placeholder">未设置</div>
             <div class="slot-cost">0</div>

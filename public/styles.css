@@ -3186,3 +3186,6 @@ h1 {
 .team-slot.slot-support .slot-servant {
     background-color: #d4edda !important;
 }
+.slot-ce-extra {
+    margin-top: 4px !important;
+}
