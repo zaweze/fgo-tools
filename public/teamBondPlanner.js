@@ -751,16 +751,18 @@ function calculateOptimalBond() {
             lockedServantIds.push(String(plan.servantId));
             if (plan.formKey) lockedFormOverrides[String(plan.servantId)] = plan.formKey;
         }
-        if (plan.ce && plan.role !== 'system' && plan.role !== 'disabled') {
-            if (plan.ce.kind === 'bond') {
-                const ce = ceFromKey(plan.ce.key);
+        for (const field of ['ce', 'ce2']) {
+            const lock = plan[field];
+            if (!lock || plan.role === 'system' || plan.role === 'disabled') continue;
+            if (lock.kind === 'bond') {
+                const ce = ceFromKey(lock.key);
                 if (ce) (plan.role === 'support' ? lockedSupportCEs : lockedOwnCEs).push(ce);
-            } else if (plan.ce.kind === 'custom') {
+            } else if (lock.kind === 'custom') {
                 customCEs.push({
                     type: 'none',
-                    name: `自定义礼装 ${index + 1}`,
+                    name: `自定义礼装 ${index + 1}` ,
                     bonusRate: 0,
-                    cost: Number(plan.ce.cost) || 0,
+                    cost: Number(lock.cost) || 0,
                     custom: true
                 });
                 if (plan.role !== 'support') customOwnCECount++;
@@ -955,7 +957,7 @@ function calculateOptimalBond() {
 
     try {
         for (let i = 0; i < shardCount; i++) {
-            const worker = new Worker('/optimal-bond-worker.js?v=23', { type: 'module' });
+            const worker = new Worker('/optimal-bond-worker.js?v=24', { type: 'module' });
 
 
 
