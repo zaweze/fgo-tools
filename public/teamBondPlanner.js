@@ -964,7 +964,7 @@ function calculateOptimalBond() {
 
     try {
         for (let i = 0; i < shardCount; i++) {
-            const worker = new Worker('/optimal-bond-worker.js?v=28', { type: 'module' });
+            const worker = new Worker('/optimal-bond-worker.js?v=29', { type: 'module' });
 
 
 
@@ -2333,10 +2333,10 @@ function setSlotRole(index, role) {
 }
 
 function clearSameServantOtherSlots(index, svtId) {
-    let moved = {found: false, ce: null};
+    let moved = {found: false, ce: null, ce2: null};
     slotPlans.forEach((plan, i) => {
         if (i !== index && plan.servantId && String(plan.servantId) === String(svtId)) {
-            if (!moved.found) moved = {found: true, ce: plan.ce};
+            if (!moved.found) moved = {found: true, ce: plan.ce, ce2: plan.ce2 || null};
             resetSlotPlan(i);
         }
     });
@@ -2507,7 +2507,8 @@ function openSlotServantPicker(index) {
             role: 'normal',
             servantId: String(selectedSvt.id),
             formKey: selectedFormKey,
-            ce: movedServantLock.found ? movedServantLock.ce : slotPlans[index].ce
+            ce: movedServantLock.found ? movedServantLock.ce : slotPlans[index].ce,
+            ce2: movedServantLock.found ? movedServantLock.ce2 : slotPlans[index].ce2
         };
         renderSlotPlanBadges();
         renderSlotPreview(index);
