@@ -2265,6 +2265,9 @@ function renderSlotPlanBadges() {
         slot.classList.toggle('slot-disabled', plan.role === 'disabled');
         slot.classList.toggle('slot-system', plan.role === 'system');
         slot.classList.toggle('slot-support', plan.role === 'support' || slot.dataset.calcSupport === '1');
+        slot.classList.toggle('slot-servant-locked', !!plan.servantId);
+        slot.classList.toggle('slot-ce-locked', !!plan.ce);
+        slot.classList.toggle('slot-ce2-locked', !!plan.ce2);
         slot.draggable = plan.role !== 'disabled';
         const ceActions = slot.querySelector('.slot-ce-hover-actions');
         if (ceActions) ceActions.hidden = plan.role === 'system' || plan.role === 'disabled';

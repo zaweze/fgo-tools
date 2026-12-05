@@ -3193,3 +3193,26 @@ h1 {
 .slot-dragging { opacity: .55; }
 .slot-drag-over { outline: 2px dashed #007bff; outline-offset: -3px; }
 .slot-ce-dragging { opacity: .55; }
+.team-slot.slot-disabled,
+.team-slot.slot-system {
+    border-style: solid;
+    border-width: 2px;
+}
+.team-slot.slot-system {
+    border-color: #4a7fb5;
+}
+.team-slot.slot-disabled {
+    border-color: #1f1f1f;
+}
+.team-slot.slot-servant-locked .slot-servant {
+    border: 2px solid #495057;
+}
+.team-slot.slot-support .slot-servant {
+    border: 2px solid #3c8f4e;
+}
+.team-slot.slot-ce-locked .slot-ce:not(.slot-ce-extra) {
+    border: 2px solid #6c757d;
+}
+.team-slot.slot-ce2-locked .slot-ce-extra {
+    border: 2px solid #6c757d;
+}
