@@ -964,7 +964,7 @@ function calculateOptimalBond() {
 
     try {
         for (let i = 0; i < shardCount; i++) {
-            const worker = new Worker('/optimal-bond-worker.js?v=27', { type: 'module' });
+            const worker = new Worker('/optimal-bond-worker.js?v=28', { type: 'module' });
 
 
 
@@ -2967,6 +2967,19 @@ function renderSlotPreview(index) {
                 previewFormBadge.style.display = 'block';
             } else if (previewFormBadge) {
                 previewFormBadge.remove();
+            }
+            const previewGrand = currentTeamMode === 'grand' && (svt.isGrandSvt === true || svt.isGrandSvt === 'true' || svt.isGrandSvt === 1 || svt.isGrandSvt === '1');
+            let previewGrandBadge = slotServant.querySelector('.grand-badge');
+            if (previewGrand) {
+                if (!previewGrandBadge) {
+                    previewGrandBadge = document.createElement('div');
+                    previewGrandBadge.className = 'grand-badge';
+                    previewGrandBadge.textContent = '冠位从者';
+                    slotServant.appendChild(previewGrandBadge);
+                }
+                previewGrandBadge.style.display = 'block';
+            } else if (previewGrandBadge) {
+                previewGrandBadge.remove();
             }
         }
     } else {
