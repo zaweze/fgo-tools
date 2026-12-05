@@ -2274,6 +2274,12 @@ function renderSlotPlanBadges() {
         if (supportQuickAction) supportQuickAction.disabled = !!readUserOptions().disableFriendSupport;
         const servantQuickAction = slot.querySelector('[data-slot-quick-action="servant"]');
         if (servantQuickAction) servantQuickAction.disabled = plan.role === 'support' || plan.role === 'system' || plan.role === 'disabled';
+        const lockQuickAction = slot.querySelector('[data-slot-quick-action="lock-current"]');
+        if (lockQuickAction) {
+            const lockState = getQuickLockState(i);
+            lockQuickAction.hidden = !lockState.show;
+            lockQuickAction.textContent = lockState.support ? '锁定好友助战位和礼装' : '锁定当前位置从者和礼装';
+        }
     }
     renderSlotLockMarks();
 }
@@ -2733,6 +2739,59 @@ function initSlotDrag() {
     });
 }
 
+function ceToPlanLock(ce) {
+    if (!ce) return null;
+    if (ce.custom) return {kind: 'custom', cost: Number(ce.cost) || 0};
+    const key = ceConstraintKeyOf(ce);
+    return key ? {kind: 'bond', key} : null;
+}
+
+function getQuickLockState(index) {
+    if (!Array.isArray(currentTeamData)) return {show: false, support: false};
+    const member = currentTeamData[index];
+    if (!member) return {show: false, support: false};
+    const plan = slotPlans[index];
+    if (member.isSupport) {
+        const show = plan.role !== 'support'
+            || (!!member.ce && !plan.ce)
+            || (!!member.extraCE && !plan.ce2);
+        return {show, support: true};
+    }
+    if (plan.role === 'system' || plan.role === 'disabled') return {show: false, support: false};
+    const show = !plan.servantId
+        || (!!member.formKey && plan.formKey !== member.formKey)
+        || (!!member.ce && !plan.ce)
+        || (!!member.extraCE && !plan.ce2);
+    return {show, support: false};
+}
+
+function lockCurrentCalculatedSlot(index) {
+    if (!Array.isArray(currentTeamData)) return;
+    const member = currentTeamData[index];
+    if (!member) return;
+    const plan = slotPlans[index];
+    const nextCE = ceToPlanLock(member.ce);
+    const nextCE2 = ceToPlanLock(member.extraCE);
+    cancelSlotCalculation();
+    if (member.isSupport) {
+        slotPlans.forEach((other, i) => {
+            if (i !== index && other.role === 'support') resetSlotPlan(i);
+        });
+        Object.assign(plan, {role: 'support', servantId: null, formKey: null, ce: nextCE, ce2: nextCE2});
+    } else {
+        Object.assign(plan, {
+            role: 'normal',
+            servantId: String(member.servant.id),
+            formKey: member.formKey || null,
+            ce: nextCE,
+            ce2: nextCE2
+        });
+    }
+    renderSlotPlanBadges();
+    renderSlotPreview(index);
+    syncSlotConstraintChips(index);
+}
+
 function initSlotActions() {
     document.querySelectorAll('.team-slot').forEach(slot => {
         const index = Number(slot.dataset.slot) - 1;
@@ -2744,6 +2803,7 @@ function initSlotActions() {
             hoverMenu = document.createElement('div');
             hoverMenu.className = 'slot-hover-menu';
             hoverMenu.innerHTML = `
+                <button type="button" data-slot-quick-action="lock-current" class="slot-quick-lock">锁定当前位置从者和礼装</button>
                 <button type="button" data-slot-quick-action="servant">指定从者…</button>
                 <button type="button" data-slot-quick-action="support">设为好友助战位</button>
                 <button type="button" data-slot-quick-action="system">设为系统助战位</button>
@@ -2758,7 +2818,8 @@ function initSlotActions() {
                 const action = event.target.closest('[data-slot-quick-action]')?.dataset.slotQuickAction;
                 if (!action) return;
                 event.stopPropagation();
-                if (action === 'servant') openSlotServantPicker(index);
+                if (action === 'lock-current') lockCurrentCalculatedSlot(index);
+                else if (action === 'servant') openSlotServantPicker(index);
                 else if (action === 'clear') resetSlotPlan(index);
                 else setSlotRole(index, action);
             });
