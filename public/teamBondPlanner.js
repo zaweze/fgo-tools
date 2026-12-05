@@ -957,7 +957,7 @@ function calculateOptimalBond() {
 
     try {
         for (let i = 0; i < shardCount; i++) {
-            const worker = new Worker('/optimal-bond-worker.js?v=24', { type: 'module' });
+            const worker = new Worker('/optimal-bond-worker.js?v=25', { type: 'module' });
 
 
 
@@ -2161,32 +2161,34 @@ function getSlotCEMaxCount(ce, side) {
     return config?.maxCount || 1;
 }
 
-function enforceSlotCEMax(index) {
+function enforceSlotCEMax(index, field = 'ce') {
     const plan = slotPlans[index];
-    if (!plan || !plan.ce) return;
+    if (!plan || !plan[field]) return;
     const side = plan.role === 'support' ? 'support' : 'own';
-    const current = slotCEFromPlan(index);
+    const current = slotCEFromPlan(index, field);
     if (!current) return;
     const key = ceConstraintKeyOf(current);
     if (!key) return;
     const max = getSlotCEMaxCount(current, side);
     if (!Number.isFinite(max)) return;
-    let count = 0;
-    const duplicates = [];
+    const entries = [];
     slotPlans.forEach((other, otherIndex) => {
-        if (!other.ce) return;
-        const otherSide = other.role === 'support' ? 'support' : 'own';
-        if (otherSide !== side) return;
-        const otherCE = slotCEFromPlan(otherIndex);
-        if (!otherCE || ceConstraintKeyOf(otherCE) !== key) return;
-        count++;
-        if (otherIndex !== index) duplicates.push(otherIndex);
+        for (const otherField of ['ce', 'ce2']) {
+            if (!other[otherField]) continue;
+            const otherSide = other.role === 'support' ? 'support' : 'own';
+            if (otherSide !== side) continue;
+            const otherCE = slotCEFromPlan(otherIndex, otherField);
+            if (!otherCE || ceConstraintKeyOf(otherCE) !== key) continue;
+            if (otherIndex === index && otherField === field) continue;
+            entries.push({index: otherIndex, field: otherField});
+        }
     });
-    for (const otherIndex of duplicates) {
+    let count = entries.length + 1;
+    for (const entry of entries) {
         if (count <= max) break;
-        slotPlans[otherIndex].ce = null;
-        renderSlotPreview(otherIndex);
-        syncSlotConstraintChips(otherIndex);
+        slotPlans[entry.index][entry.field] = null;
+        renderSlotPreview(entry.index);
+        syncSlotConstraintChips(entry.index);
         count--;
     }
 }
@@ -2544,10 +2546,15 @@ function openSlotCEPicker(index, field = 'ce') {
         const customCost = parseInt(modal.querySelector('#slot-picker-ce-cost').value, 10);
         cancelSlotCalculation();
         const plan = slotPlans[index];
+        const otherField = field === 'ce' ? 'ce2' : 'ce';
+        if (key && plan[otherField]?.kind === 'bond' && plan[otherField].key === key) {
+            alert('同一槽位不能重复指定同一张礼装');
+            return;
+        }
         plan[field] = key
             ? {kind: 'bond', key}
             : (Number.isFinite(customCost) ? {kind: 'custom', cost: customCost} : null);
-        if (field === 'ce') enforceSlotCEMax(index);
+        enforceSlotCEMax(index, field);
         modal.remove();
         renderSlotPlanBadges();
         renderSlotPreview(index);
