@@ -964,7 +964,7 @@ function calculateOptimalBond() {
 
     try {
         for (let i = 0; i < shardCount; i++) {
-            const worker = new Worker('/optimal-bond-worker.js?v=34', { type: 'module' });
+            const worker = new Worker('/optimal-bond-worker.js?v=35', { type: 'module' });
 
 
 
@@ -2193,7 +2193,7 @@ function enforceSlotCEMax(index, field = 'ce', previousCE = null) {
     let count = entries.length + 1;
     for (const entry of entries) {
         if (count <= max) break;
-        const previousKey = previousCE ? ceConstraintKeyOf(previousCE) : null;
+        const previousKey = previousCE ? (previousCE.key || ceConstraintKeyOf(previousCE)) : null;
         slotPlans[entry.index][entry.field] = (previousKey && previousKey !== key) ? previousCE : null;
         renderSlotPreview(entry.index);
         syncSlotConstraintChips(entry.index);
