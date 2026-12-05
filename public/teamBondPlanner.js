@@ -964,7 +964,7 @@ function calculateOptimalBond() {
 
     try {
         for (let i = 0; i < shardCount; i++) {
-            const worker = new Worker('/optimal-bond-worker.js?v=33', { type: 'module' });
+            const worker = new Worker('/optimal-bond-worker.js?v=34', { type: 'module' });
 
 
 
@@ -2168,7 +2168,7 @@ function getSlotCEMaxCount(ce, side) {
     return config?.maxCount || 1;
 }
 
-function enforceSlotCEMax(index, field = 'ce') {
+function enforceSlotCEMax(index, field = 'ce', previousCE = null) {
     const plan = slotPlans[index];
     if (!plan || !plan[field]) return;
     const side = plan.role === 'support' ? 'support' : 'own';
@@ -2193,7 +2193,8 @@ function enforceSlotCEMax(index, field = 'ce') {
     let count = entries.length + 1;
     for (const entry of entries) {
         if (count <= max) break;
-        slotPlans[entry.index][entry.field] = null;
+        const previousKey = previousCE ? ceConstraintKeyOf(previousCE) : null;
+        slotPlans[entry.index][entry.field] = (previousKey && previousKey !== key) ? previousCE : null;
         renderSlotPreview(entry.index);
         syncSlotConstraintChips(entry.index);
         count--;
@@ -2556,6 +2557,7 @@ function openSlotCEPicker(index, field = 'ce') {
         cancelSlotCalculation();
         const plan = slotPlans[index];
         const otherField = field === 'ce' ? 'ce2' : 'ce';
+        const previousCE = plan[field] || null;
         if (key && plan[otherField]?.kind === 'bond' && plan[otherField].key === key) {
             const otherCE = slotCEFromPlan(index, otherField);
             const otherMax = otherCE ? getSlotCEMaxCount(otherCE, plan.role === 'support' ? 'support' : 'own') : 1;
@@ -2564,7 +2566,7 @@ function openSlotCEPicker(index, field = 'ce') {
         plan[field] = key
             ? {kind: 'bond', key}
             : (Number.isFinite(customCost) ? {kind: 'custom', cost: customCost} : null);
-        enforceSlotCEMax(index, field);
+        enforceSlotCEMax(index, field, previousCE);
         modal.remove();
         renderSlotPlanBadges();
         renderSlotPreview(index);
@@ -3001,7 +3003,10 @@ function ensureGrandSupportExtraCE(index) {
     }
     const ce2 = slotCEFromPlan(index, 'ce2');
     const ph = extra.querySelector('.slot-placeholder');
-    if (ph) ph.textContent = ce2 ? (ce2.custom ? '自定义礼装' : getCETeamLabel(ce2)) : '未设置';
+    if (ph) {
+        ph.textContent = ce2 ? (ce2.custom ? '自定义礼装' : getCETeamLabel(ce2)) : '未设置';
+        ph.style.color = ce2 ? '' : '#999';
+    }
     const cost = extra.querySelector('.slot-cost');
     if (cost) cost.textContent = ce2 ? String(ce2.cost || 0) : '0';
     const clear = extra.querySelector('.slot-ce-btn-clear');
