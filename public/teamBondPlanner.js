@@ -957,7 +957,7 @@ function calculateOptimalBond() {
 
     try {
         for (let i = 0; i < shardCount; i++) {
-            const worker = new Worker('/optimal-bond-worker.js?v=25', { type: 'module' });
+            const worker = new Worker('/optimal-bond-worker.js?v=26', { type: 'module' });
 
 
 
@@ -2548,8 +2548,7 @@ function openSlotCEPicker(index, field = 'ce') {
         const plan = slotPlans[index];
         const otherField = field === 'ce' ? 'ce2' : 'ce';
         if (key && plan[otherField]?.kind === 'bond' && plan[otherField].key === key) {
-            alert('同一槽位不能重复指定同一张礼装');
-            return;
+            plan[otherField] = null;
         }
         plan[field] = key
             ? {kind: 'bond', key}
