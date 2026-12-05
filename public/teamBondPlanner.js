@@ -964,7 +964,7 @@ function calculateOptimalBond() {
 
     try {
         for (let i = 0; i < shardCount; i++) {
-            const worker = new Worker('/optimal-bond-worker.js?v=31', { type: 'module' });
+            const worker = new Worker('/optimal-bond-worker.js?v=33', { type: 'module' });
 
 
 
@@ -2581,10 +2581,62 @@ function refreshSlotsAfterSwap(indices) {
     renderSlotPlanBadges();
 }
 
+function bindCEsForSlot(slot, index) {
+    const ceAreas = [
+        {element: slot.querySelector('.slot-ce:not(.slot-ce-extra)'), field: 'ce'},
+        {element: slot.querySelector('.slot-ce-extra'), field: 'ce2'}
+    ].filter(item => item.element);
+    for (const {element, field} of ceAreas) {
+        if (element.dataset.ceDragBound === '1') continue;
+        element.dataset.ceDragBound = '1';
+        element.draggable = true;
+        element.addEventListener('dragstart', event => {
+            event.stopPropagation();
+            if (!slotPlans[index][field]) {
+                event.preventDefault();
+                return;
+            }
+            event.dataTransfer.effectAllowed = 'move';
+            event.dataTransfer.setData('text/plain', JSON.stringify({kind: 'ce', index, field}));
+            element.classList.add('slot-ce-dragging');
+        });
+        element.addEventListener('dragend', () => element.classList.remove('slot-ce-dragging'));
+        element.addEventListener('dragover', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            element.classList.add('slot-drag-over');
+        });
+        element.addEventListener('dragleave', () => element.classList.remove('slot-drag-over'));
+        element.addEventListener('drop', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            element.classList.remove('slot-drag-over');
+            let payload;
+            try { payload = JSON.parse(event.dataTransfer.getData('text/plain')); } catch { return; }
+            if (!payload || payload.kind !== 'ce') return;
+            const sourcePlan = slotPlans[payload.index];
+            const targetPlan = slotPlans[index];
+            if (!sourcePlan || !targetPlan) return;
+            if (sourcePlan.role === 'disabled' || targetPlan.role === 'disabled') return;
+            const sourceSupport = sourcePlan.role === 'support';
+            const targetSupport = targetPlan.role === 'support';
+            if (sourceSupport !== targetSupport) return;
+            if (!sourceSupport && (!targetPlan.servantId || targetPlan.role !== 'normal')) return;
+            if (!sourcePlan[payload.field]) return;
+            const sourceCE = sourcePlan[payload.field];
+            const targetCE = targetPlan[field];
+            sourcePlan[payload.field] = targetCE;
+            targetPlan[field] = sourceCE;
+            refreshSlotsAfterSwap([payload.index, index]);
+        });
+    }
+}
+
 function initSlotDrag() {
     document.querySelectorAll('.team-slot').forEach(slot => {
         const index = Number(slot.dataset.slot) - 1;
         const plan = slotPlans[index];
+        bindCEsForSlot(slot, index);
         if (plan.role === 'disabled') {
             slot.draggable = false;
             return;
@@ -2937,6 +2989,7 @@ function ensureGrandSupportExtraCE(index) {
                 <button type="button" class="slot-ce-btn-clear">清除</button>
             </div>`;
         mainCE.after(extra);
+        initSlotDrag();
         extra.querySelector('.slot-ce-btn-set').addEventListener('click', event => {
             event.stopPropagation();
             openSlotCEPicker(index, 'ce2');
