@@ -772,11 +772,14 @@ function calculateOptimalBond() {
     constraints.requiredServantIds = [...new Set([...(constraints.requiredServantIds || []), ...lockedServantIds])];
     Object.assign(constraints.formOverrides, lockedFormOverrides);
     const dedupeRequiredCEs = (list) => {
-        const seen = new Set();
+        const counts = new Map();
         return list.filter(ce => {
             const key = ceConstraintKeyOf(ce);
-            if (!key || seen.has(key)) return false;
-            seen.add(key);
+            if (!key) return false;
+            const maxCopies = key.includes('bond_5_ce') || key.includes('universal_2_5') ? 4 : 1;
+            const count = counts.get(key) || 0;
+            if (count >= maxCopies) return false;
+            counts.set(key, count + 1);
             return true;
         });
     };
@@ -843,6 +846,10 @@ function calculateOptimalBond() {
     const ceSlotLimit = Math.max(0, (currentTeamMode === 'grand' ? 6 : 5) - customOwnCECount);
     const cePool = buildOwnCEPool(userOptions);
     const supportCEPool = buildSupportCEPool(userOptions);
+    for (const supportKey of ['universal:bond_5_ce', 'universal:universal_2_5']) {
+        const base = supportCEPool.find(ce => ceConstraintKeyOf(ce) === supportKey);
+        if (base) supportCEPool.push({...base});
+    }
     const btnCalculate = document.getElementById('btn-calculate-optimal');
     const originalText = btnCalculate ? btnCalculate.innerHTML : '';
     if (btnCalculate) {
@@ -957,7 +964,7 @@ function calculateOptimalBond() {
 
     try {
         for (let i = 0; i < shardCount; i++) {
-            const worker = new Worker('/optimal-bond-worker.js?v=26', { type: 'module' });
+            const worker = new Worker('/optimal-bond-worker.js?v=27', { type: 'module' });
 
 
 
@@ -2153,10 +2160,10 @@ function getSlotCEMaxCount(ce, side) {
     if (ce.type === 'trait') return 1;
     const config = ce.universalType ? UNIVERSAL_BOND_CES[ce.universalType] : null;
     if (ce.universalType === 'bond_5_ce') {
-        return side === 'support' ? 1 : (readUserOptions().ownBond5Max || 4);
+        return side === 'support' ? 2 : (readUserOptions().ownBond5Max || 4);
     }
     if (ce.universalType === 'universal_2_5') {
-        return side === 'support' ? 1 : (readUserOptions().ownUniversal25Max || 3);
+        return side === 'support' ? 2 : (readUserOptions().ownUniversal25Max || 3);
     }
     return config?.maxCount || 1;
 }
@@ -2548,7 +2555,9 @@ function openSlotCEPicker(index, field = 'ce') {
         const plan = slotPlans[index];
         const otherField = field === 'ce' ? 'ce2' : 'ce';
         if (key && plan[otherField]?.kind === 'bond' && plan[otherField].key === key) {
-            plan[otherField] = null;
+            const otherCE = slotCEFromPlan(index, otherField);
+            const otherMax = otherCE ? getSlotCEMaxCount(otherCE, plan.role === 'support' ? 'support' : 'own') : 1;
+            if (otherMax <= 1) plan[otherField] = null;
         }
         plan[field] = key
             ? {kind: 'bond', key}
