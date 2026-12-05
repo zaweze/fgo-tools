@@ -3236,7 +3236,11 @@ h1 {
     border: 0;
     --servant-frame-color: #495057;
 }
-.team-slot.slot-support .slot-servant {
+.team-slot.slot-support-locked .slot-servant {
     border: 0;
     --servant-frame-color: #3c8f4e;
+}
+.team-slot.slot-support:not(.slot-support-locked) .slot-servant {
+    border: 0;
+    --servant-frame-color: transparent;
 }
