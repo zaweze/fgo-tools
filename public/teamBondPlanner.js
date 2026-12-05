@@ -955,7 +955,7 @@ function calculateOptimalBond() {
 
     try {
         for (let i = 0; i < shardCount; i++) {
-            const worker = new Worker('/optimal-bond-worker.js?v=22', { type: 'module' });
+            const worker = new Worker('/optimal-bond-worker.js?v=23', { type: 'module' });
 
 
 
@@ -2285,11 +2285,13 @@ function setSlotRole(index, role) {
     if (role === 'support' && readUserOptions().disableFriendSupport) return false;
     if (role === 'support' && plan.role === 'support') return true;
     let movedSupportCE = null;
+    let movedSupportCE2 = null;
     let hadOldSupport = false;
     if (role === 'support') {
         slotPlans.forEach((other, i) => {
             if (i !== index && other.role === 'support') {
                 movedSupportCE = other.ce;
+                movedSupportCE2 = other.ce2 || null;
                 hadOldSupport = true;
                 resetSlotPlan(i);
             }
