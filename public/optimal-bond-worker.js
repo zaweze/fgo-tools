@@ -840,6 +840,17 @@ function optimize(payload, onProgress) {
         supportCombos = supportCombos.filter(combo => !comboIsDominated(combo, supportCEDominance));
         cePruned += before - supportCombos.length;
     }
+    supportCombos = supportCombos.filter(combo => {
+        const seen = new Set();
+        for (const ce of combo) {
+            const singleCopy = ce.type === 'trait' || ce.universalType === 'chaldea_lunchtime' || ce.universalType === 'chaldea_teatime' || ce.universalType === 'hero_portrait';
+            if (!singleCopy) continue;
+            const key = ceConstraintKey(ce);
+            if (seen.has(key)) return false;
+            seen.add(key);
+        }
+        return true;
+    });
     if (supportCombos.length === 0) return reject('助战礼装约束下没有可用组合');
 
     const formsBySvt = new Map();

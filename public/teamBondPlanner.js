@@ -2771,7 +2771,10 @@ function lockCurrentCalculatedSlot(index) {
     if (!member) return;
     const plan = slotPlans[index];
     const nextCE = ceToPlanLock(member.ce);
-    const nextCE2 = ceToPlanLock(member.extraCE);
+    let nextCE2 = ceToPlanLock(member.extraCE);
+    if (nextCE?.key && nextCE2?.key === nextCE.key && (nextCE.key.startsWith('trait:') || nextCE.key.includes('chaldea_lunchtime') || nextCE.key.includes('chaldea_teatime') || nextCE.key.includes('hero_portrait'))) {
+        nextCE2 = null;
+    }
     cancelSlotCalculation();
     if (member.isSupport) {
         slotPlans.forEach((other, i) => {
