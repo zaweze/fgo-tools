@@ -587,11 +587,23 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
                 lockedCESlots.add(slot);
             }
         }
+        if (lock.extra) {
+            if (lock.extra.kind === 'custom') {
+                team[slot].extraCE = {name: '自定义礼装', cost: Number(lock.extra.cost) || 0, custom: true};
+                lockedCESlots.add(slot);
+            } else if (lock.extra.kind === 'bond') {
+                const extraIdx = ownCEPool.findIndex(ce => ceConstraintKey(ce) === lock.extra.key);
+                if (extraIdx >= 0) {
+                    team[slot].extraCE = ownCEPool.splice(extraIdx, 1)[0];
+                    lockedCESlots.add(slot);
+                }
+            }
+        }
     }
 
     if (mode === 'grand' && grandEntry && ownCEPool.length > 0) {
         const grandSlot = ownSlots.find(slot => String(team[slot].servant.id) === String(grandEntry.svt.id));
-        if (grandSlot !== undefined) {
+        if (grandSlot !== undefined && !team[grandSlot].extraCE) {
             let bestIdx = 0;
             for (let idx = 1; idx < ownCEPool.length; idx++) {
                 if ((ownCEPool[idx].cost || 12) > (ownCEPool[bestIdx].cost || 12)) bestIdx = idx;

@@ -955,7 +955,7 @@ function calculateOptimalBond() {
 
     try {
         for (let i = 0; i < shardCount; i++) {
-            const worker = new Worker('/optimal-bond-worker.js?v=21', { type: 'module' });
+            const worker = new Worker('/optimal-bond-worker.js?v=22', { type: 'module' });
 
 
 
@@ -2752,10 +2752,12 @@ function renderSlotLockMarks() {
         if (!slot) continue;
         const plan = slotPlans[i];
         const servantArea = slot.querySelector('.slot-servant');
-        const ceArea = slot.querySelector('.slot-ce');
+        const ceArea = slot.querySelector('.slot-ce:not(.slot-ce-extra)');
+        const ceExtraArea = slot.querySelector('.slot-ce-extra');
         const servantHasLock = plan.role === 'support' || !!(plan.servantId && plan.role !== 'support');
         const ceHasLock = !!plan.ce;
-        for (const [area, active] of [[servantArea, servantHasLock], [ceArea, ceHasLock]]) {
+        const ce2HasLock = !!plan.ce2;
+        for (const [area, active] of [[servantArea, servantHasLock], [ceArea, ceHasLock], [ceExtraArea, ce2HasLock]]) {
             if (!area) continue;
             let mark = area.querySelector('.slot-lock-mark');
             if (active) {
@@ -2783,7 +2785,11 @@ function clearSlotCE(index, field = 'ce') {
 }
 
 function ensureGrandSupportExtraCE(index) {
-    if (currentTeamMode !== 'grand' || slotPlans[index]?.role !== 'support') return;
+    const plan = slotPlans[index];
+    if (currentTeamMode !== 'grand' || !plan) return;
+    const svt = plan.servantId ? allServants.find(item => String(item.id) === String(plan.servantId)) : null;
+    const isGrand = plan.role === 'support' || (svt && (svt.isGrandSvt === true || svt.isGrandSvt === 'true' || svt.isGrandSvt === 1 || svt.isGrandSvt === '1'));
+    if (!isGrand) return;
     const slot = document.querySelector(`.team-slot[data-slot="${index + 1}"]`);
     if (!slot) return;
     const mainCE = slot.querySelector('.slot-ce:not(.slot-ce-extra)');
