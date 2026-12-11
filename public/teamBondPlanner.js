@@ -771,20 +771,39 @@ function calculateOptimalBond() {
     });
     constraints.requiredServantIds = [...new Set([...(constraints.requiredServantIds || []), ...lockedServantIds])];
     Object.assign(constraints.formOverrides, lockedFormOverrides);
-    const dedupeRequiredCEs = (list) => {
+    // 必选礼装张数合并：搜索约束 chip 的语义是「至少 1 张」，槽位锁定的语义是「这些槽各自固定一张」。
+    // ce 锁会自动生成 required chip（syncSlotConstraintChips），所以两边必须逐 key 取 max——
+    // 相加会把每张 ce 锁都算成 2 张（5%/2.5% 的去重上限是 4，重复项不会被丢掉，会真的传给 Worker）；
+    // ce2 锁不生成 chip，取 max 后仍按锁定张数计入。
+    // 张数上限不在这里截断：与池子（全局约束）不符时在建池之后统一报错。
+    const countCEByKey = (list) => {
         const counts = new Map();
-        return list.filter(ce => {
+        for (const ce of list || []) {
             const key = ceConstraintKeyOf(ce);
-            if (!key) return false;
-            const maxCopies = key.includes('bond_5_ce') || key.includes('universal_2_5') ? 4 : 1;
-            const count = counts.get(key) || 0;
-            if (count >= maxCopies) return false;
-            counts.set(key, count + 1);
-            return true;
-        });
+            if (!key) continue;
+            const entry = counts.get(key);
+            if (entry) entry.count++;
+            else counts.set(key, {count: 1, sample: ce});
+        }
+        return counts;
     };
-    constraints.ownCE.required = dedupeRequiredCEs([...constraints.ownCE.required, ...lockedOwnCEs]);
-    constraints.supportCE.required = dedupeRequiredCEs([...constraints.supportCE.required, ...lockedSupportCEs]);
+    const mergeRequiredCEs = (chipList, lockList) => {
+        const chips = countCEByKey(chipList);
+        const locks = countCEByKey(lockList);
+        const merged = [];
+        for (const key of new Set([...chips.keys(), ...locks.keys()])) {
+            const chip = chips.get(key);
+            const lock = locks.get(key);
+            const need = Math.max(chip?.count || 0, lock?.count || 0);
+            const sample = lock?.sample || chip.sample;
+            for (let i = 0; i < need; i++) merged.push(sample);
+        }
+        return merged;
+    };
+    constraints.ownCE.required = mergeRequiredCEs(constraints.ownCE.required, lockedOwnCEs);
+    constraints.supportCE.required = mergeRequiredCEs(constraints.supportCE.required, lockedSupportCEs);
+    // 与 Worker 口径一致：必选优先于排除。页面侧的礼装池不做排除过滤（Worker 会先剔除排除项、
+    // 再把必选键从排除集合里删掉），所以这里不用也不能动 excluded 列表。
     // 先终止可能还在跑的上一轮任务，避免两份结果互相覆盖
     stopActiveCalc();
     clearTopResults();
@@ -849,6 +868,39 @@ function calculateOptimalBond() {
     for (const supportKey of ['universal:bond_5_ce', 'universal:universal_2_5']) {
         const base = supportCEPool.find(ce => ceConstraintKeyOf(ce) === supportKey);
         if (base) supportCEPool.push({...base});
+    }
+
+    // 必选礼装必须真的在池子里：池子由全局约束（勾选 + 张数）决定。约束无解时在这里就报错，
+    // 不要等 Worker 抛「不在当前礼装池中」，更不能像旧版那样按硬编码上限静默丢弃必选项。
+    const validateRequiredCEs = (requiredList, poolList, sideLabel) => {
+        const required = countCEByKey(requiredList);
+        const pool = countCEByKey(poolList);
+        let total = 0;
+        for (const [key, info] of required) {
+            total += info.count;
+            const poolInfo = pool.get(key);
+            const have = poolInfo?.count || 0;
+            if (have >= info.count) continue;
+            const name = getCEDisplayName(poolInfo?.sample || info.sample);
+            alert(have === 0
+                ? `${sideLabel}必选礼装「${name}」当前未启用（全局约束里未勾选或张数为 0），无法满足必选要求`
+                : `${sideLabel}必选礼装「${name}」需要 ${info.count} 张，但当前全局约束最多允许 ${have} 张`);
+            return null;
+        }
+        return total;
+    };
+    const requiredOwnTotal = validateRequiredCEs(constraints.ownCE.required, cePool, '己方');
+    if (requiredOwnTotal === null) return null;
+    if (requiredOwnTotal > ceSlotLimit) {
+        alert(`必选己方礼装共 ${requiredOwnTotal} 张，超过礼装位上限 ${ceSlotLimit} 张`);
+        return null;
+    }
+    const supportSlots = currentTeamMode === 'grand' ? 2 : 1;
+    const requiredSupportTotal = validateRequiredCEs(constraints.supportCE.required, supportCEPool, '助战');
+    if (requiredSupportTotal === null) return null;
+    if (requiredSupportTotal > supportSlots) {
+        alert(`必选助战礼装共 ${requiredSupportTotal} 张，超过助战礼装位 ${supportSlots} 个`);
+        return null;
     }
     const btnCalculate = document.getElementById('btn-calculate-optimal');
     const originalText = btnCalculate ? btnCalculate.innerHTML : '';
