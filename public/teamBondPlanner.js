@@ -964,20 +964,9 @@ function calculateOptimalBond() {
 
     try {
         for (let i = 0; i < shardCount; i++) {
-            const worker = new Worker('/optimal-bond-worker.js?v=35', { type: 'module' });
-
-
-
-
-
-
-
-
-
-
-
-
-
+            // Worker 与页面资源共用 config.js 的 assetVersion（由 index.html 注入 window.__ASSET_VERSION__），
+            // 以后只改 config.js 一处即可让 Worker 一起换新，避免版本号对不上
+            const worker = new Worker(`/optimal-bond-worker.js?v=${window.__ASSET_VERSION__ || '0'}`, { type: 'module' });
             activeWorkers.push(worker);
             worker.onmessage = (e) => {
                 const data = e.data || {};

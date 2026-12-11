@@ -712,6 +712,20 @@ function optimize(payload, onProgress) {
         if (lock && lock.svtId !== undefined) CONTEXT.servantSlotLocks[String(lock.svtId)] = Number(slot);
     }
 
+    // 进度上报：每次评估计一次，每满 1024 次检查一次时间，≥250ms 才回调，
+    // 避免高频 postMessage 刷爆页面（按钮显示「计算中 (N)」）
+    let progressTicks = 0;
+    let lastProgressMs = 0;
+    const tickProgress = () => {
+        if (typeof onProgress !== 'function') return;
+        progressTicks++;
+        if ((progressTicks & 1023) !== 0) return;
+        const now = Date.now();
+        if (now - lastProgressMs < 250) return;
+        lastProgressMs = now;
+        onProgress(progressTicks);
+    };
+
 
     // ==================== 搜索约束 ====================
     const constraints = payload.constraints || {};
@@ -1240,6 +1254,7 @@ function optimize(payload, onProgress) {
                             if (inserted === 'dup') constrainedDups++;
                         }
                         constrainedEvaluations++;
+                        tickProgress();
                         }
                     }
                 }
@@ -1525,6 +1540,7 @@ function optimize(payload, onProgress) {
                     if (inserted === 'dup') dupSkipped++;
                 }
                 evaluationCount++;
+                tickProgress();
             }
         }
 
