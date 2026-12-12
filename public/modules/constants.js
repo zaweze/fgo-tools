@@ -71,6 +71,16 @@ export const UNIVERSAL_BOND_CES = {
         maxCount: 3,
         description: '所有从者无条件加成 2.5%'
     },
+    // 2% 通用礼装（英灵极点系列，国服已实装 21 张、Cost 9）：可重复获得；
+    // 上限按模式取值——普通 6 张、戴冠战 12 张（6 槽 × 2），maxCount 存的是上限 12
+    'bond_2_ce': {
+        id: 'universal_bond_2_ce',
+        name: '牵绊 2% 通用加成礼装',
+        bonusRate: 0.02,
+        cost: 9,
+        maxCount: 12,
+        description: '所有从者无条件加成 2%'
+    },
     // 英灵肖像：固定值羁绊礼装，直接加羁绊点数而不是百分比（4★，Cost 5，最多只能获得 1 张）
     'hero_portrait': {
         id: 'universal_hero_portrait',

@@ -609,6 +609,8 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
         }
     }
 
+    // 冠位从者的额外礼装槽：当前固定 1 个己方冠位（grandEntry 单个）；
+    // 后续支持多个冠位时这里要按冠位从者逐个发第二张礼装
     if (mode === 'grand' && grandEntry && ownCEPool.length > 0) {
         const grandSlot = ownSlots.find(slot => String(team[slot].servant.id) === String(grandEntry.svt.id));
         if (grandSlot !== undefined && !team[grandSlot].extraCE) {
@@ -749,9 +751,12 @@ function optimize(payload, onProgress) {
     for (const key of requiredSupportCECounts.keys()) excludedSupportCEKeys.delete(key);
 
     const reject = (reason) => ({topResults: [], evaluationCount: 0, dupSkipped: 0, constraintError: reason});
+    // 每个己方冠位从者额外多一个礼装槽；当前戴冠战固定 1 个己方冠位从者，
+    // 后续支持多冠位/不限职阶时只改 grandOwnCount（页面侧 ceSlotLimit 同步）
+    const grandOwnCount = mode === 'grand' ? 1 : 0;
     const ownCESlotLimit = Number.isInteger(ceSlotLimit)
-        ? Math.max(0, Math.min(mode === 'grand' ? 7 : 6, ceSlotLimit))
-        : (mode === 'grand' ? 7 : 6);
+        ? Math.max(0, Math.min(ownServantSlots + grandOwnCount, ceSlotLimit))
+        : (ownServantSlots + grandOwnCount);
     if (requiredSvtIds.size > ownServantSlots) return reject('必选从者超过可用己方位置数，无法组队');
 
     // 礼装池先剔除「排除」项；必选/排除同时勾选时以必选为准（页面侧也会互斥）

@@ -826,14 +826,16 @@ function calculateOptimalBond() {
     const customCECostTotal = customCEs.reduce((sum, ce) => sum + (Number(ce.cost) || 0), 0);
     const effectiveCostLimit = Math.max(0, costLimit - customCECostTotal);
     // 己方可用从者位 = 6 − 不可用位（系统助战/禁用）− 好友助战位（0 或 1）
-    // 己方礼装位   = 己方从者位 + 冠位从者的额外礼装位（仅戴冠战）
+    // 己方礼装位   = 己方从者位 + 每个己方冠位从者的额外礼装位
+    //                当前戴冠战固定 1 个己方冠位从者；后续支持多冠位/不限职阶时只改 grandOwnCount
     const inactiveSlotCount = slotPlans.filter(plan => plan.role === 'system' || plan.role === 'disabled').length;
     const supportSlotCount = userOptions.disableFriendSupport ? 0 : 1;
     const ownServantSlots = Math.max(0, 6 - inactiveSlotCount - supportSlotCount);
-    const ceSlotLimit = Math.max(0, ownServantSlots + (currentTeamMode === 'grand' ? 1 : 0) - customOwnCECount);
+    const grandOwnCount = currentTeamMode === 'grand' ? 1 : 0;
+    const ceSlotLimit = Math.max(0, ownServantSlots + grandOwnCount - customOwnCECount);
     const cePool = buildOwnCEPool(userOptions);
     const supportCEPool = buildSupportCEPool(userOptions);
-    for (const supportKey of ['universal:bond_5_ce', 'universal:universal_2_5']) {
+    for (const supportKey of ['universal:bond_5_ce', 'universal:universal_2_5', 'universal:bond_2_ce']) {
         const base = supportCEPool.find(ce => ceConstraintKeyOf(ce) === supportKey);
         if (base) supportCEPool.push({...base});
     }
@@ -1128,6 +1130,7 @@ function initModeToggle() {
 
             // 根据选中的模式显示/隐藏戴冠战出战职阶设定行，保留其它面板区域一致共用
             const ownBond5MaxInput = document.getElementById('own-bond5-max');
+            const ownBond2MaxInput = document.getElementById('own-bond-2-max');
             if (currentTeamMode === 'grand') {
                 toggleContainer.classList.add('grand-active');
                 if (grandClassSection) grandClassSection.style.display = 'block';
@@ -1136,6 +1139,8 @@ function initModeToggle() {
                     ownBond5MaxInput.max = 5;
                     ownBond5MaxInput.value = 5;
                 }
+                // 2% 通用礼装：戴冠战每个冠位从者多一个礼装槽，上限 12（6 槽 × 2）
+                if (ownBond2MaxInput) ownBond2MaxInput.max = 12;
             } else {
                 toggleContainer.classList.remove('grand-active');
                 if (grandClassSection) grandClassSection.style.display = 'none';
@@ -1143,6 +1148,12 @@ function initModeToggle() {
                     ownBond5MaxInput.max = 5;
                     if (parseInt(ownBond5MaxInput.value) > 5) {
                         ownBond5MaxInput.value = 5;
+                    }
+                }
+                if (ownBond2MaxInput) {
+                    ownBond2MaxInput.max = 6;
+                    if (parseInt(ownBond2MaxInput.value) > 6) {
+                        ownBond2MaxInput.value = 6;
                     }
                 }
             }
@@ -1185,7 +1196,8 @@ function initGrandClassSelector() {
 }
 
 // ==================== 搜索约束 UI ====================
-const CONSTRAINT_CE_OPTION_IDS = ['own-lunch', 'own-bond5', 'own-portrait', 'support-tea', 'support-lunch', 'support-portrait'];
+const CONSTRAINT_CE_OPTION_IDS = ['own-lunch', 'own-bond5', 'own-universal-2_5', 'own-bond-2', 'own-portrait',
+    'support-tea', 'support-lunch', 'support-bond5', 'support-universal-2_5', 'support-bond-2', 'support-portrait'];
 
 // 从者候选池：默认只列已拥有从者；未勾选「只选择已拥有从者」时列全部。
 // 图鉴 NPC 不可编入队伍，始终排除。
@@ -2246,6 +2258,9 @@ function getSlotCEMaxCount(ce, side) {
     }
     if (ce.universalType === 'universal_2_5') {
         return side === 'support' ? 2 : (readUserOptions().ownUniversal25Max || 3);
+    }
+    if (ce.universalType === 'bond_2_ce') {
+        return side === 'support' ? 2 : (readUserOptions().ownBond2Max || 6);
     }
     return config?.maxCount || 1;
 }

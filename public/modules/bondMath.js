@@ -160,6 +160,23 @@ export function buildOwnCEPool(userOptions) {
         }
     }
 
+    // 2% 通用礼装（英灵极点系列）：最多 12 张，页面上可选实际张数
+    if (userOptions.ownBond2 !== false) {
+        const config = UNIVERSAL_BOND_CES.bond_2_ce;
+        if (config) {
+            const max = Math.max(1, Math.min(config.maxCount || 12, userOptions.ownBond2Max || 6));
+            for (let i = 0; i < max; i++) {
+                cePool.push({
+                    type: 'universal',
+                    universalType: 'bond_2_ce',
+                    name: config.name,
+                    bonusRate: config.bonusRate,
+                    cost: config.cost || 9
+                });
+            }
+        }
+    }
+
     // 英灵肖像：固定 +50 羁绊点，最多只能获得 1 张
     if (userOptions.ownPortrait !== false) {
         const portraitConfig = UNIVERSAL_BOND_CES.hero_portrait;
@@ -267,6 +284,9 @@ export function buildSupportCEPool(userOptions) {
             } else if (rate === 2.5) {
                 if (userOptions.supportUniversal25 === false) continue;
                 universalType = 'universal_2_5';
+            } else if (rate === 2) {
+                if (userOptions.supportBond2 === false) continue;
+                universalType = 'bond_2_ce';
             } else {
                 universalType = `catalog_${type.ids?.[0] || rate}`;
             }
@@ -368,6 +388,20 @@ export function buildSupportCEPool(userOptions) {
         }
     }
 
+    // 助战也可携带 2% 通用礼装（英灵极点系列）
+    if (userOptions.supportBond2 !== false) {
+        const config = UNIVERSAL_BOND_CES.bond_2_ce;
+        if (config) {
+            supportCEPool.push({
+                type: 'universal',
+                universalType: 'bond_2_ce',
+                name: config.name,
+                bonusRate: config.bonusRate,
+                cost: config.cost || 9
+            });
+        }
+    }
+
     for (const ce of supportCEPool) ce.cost = 0;
     return supportCEPool;
 }
@@ -392,6 +426,11 @@ export function readUserOptions() {
     let ownUniversal25Max = parseInt(document.getElementById('own-universal-2_5-max')?.value) || 3;
     ownUniversal25Max = Math.max(1, Math.min(3, ownUniversal25Max));
 
+    // 2% 通用礼装（英灵极点系列）：普通模式最多 6 张，戴冠战（每个冠位从者多一个礼装槽）最多 12 张
+    const bond2ModeMax = (window.currentTeamMode === 'grand') ? 12 : 6;
+    let ownBond2Max = parseInt(document.getElementById('own-bond-2-max')?.value) || 6;
+    ownBond2Max = Math.max(1, Math.min(bond2ModeMax, ownBond2Max));
+
     // 英灵肖像最多只能获得 1 张，这里不再需要数量选项
     return {
         // 礼装选项
@@ -401,11 +440,14 @@ export function readUserOptions() {
         ownPortrait: document.getElementById('own-portrait')?.checked ?? true,
         ownUniversal25: document.getElementById('own-universal-2_5')?.checked ?? true,
         ownUniversal25Max,
+        ownBond2: document.getElementById('own-bond-2')?.checked ?? true,
+        ownBond2Max,
         supportTea: document.getElementById('support-tea')?.checked ?? true,
         supportLunch: document.getElementById('support-lunch')?.checked ?? true,
         supportBond5: document.getElementById('support-bond5')?.checked ?? true,
         supportPortrait: document.getElementById('support-portrait')?.checked ?? true,
         supportUniversal25: document.getElementById('support-universal-2_5')?.checked ?? true,
+        supportBond2: document.getElementById('support-bond-2')?.checked ?? true,
         // 关卡基础羁绊（固定值礼装与取整用）
         baseBond: Math.max(1, parseInt(document.getElementById('base-bond')?.value, 10) || DEFAULT_BASE_BOND),
         // 从者筛选选项
