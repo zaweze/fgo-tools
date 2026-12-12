@@ -84,43 +84,6 @@ function pickServantsRespectingExclusion(pool, count, preselected = []) {
     return picked;
 }
 
-// ==================== 随机组队的约束应用 ====================
-// 礼装池剔除「排除」项（必选/排除同时存在时以必选为准由调用方处理）
-function filterConstraintCEPool(pool, excludedList) {
-    const excludedKeys = new Set((excludedList || []).map(ceConstraintKeyOf).filter(Boolean));
-    return (pool || []).filter(ce => !excludedKeys.has(ceConstraintKeyOf(ce)));
-}
-
-// 从池子里取出必选礼装（按 key 去重；同一张礼装只取一张）
-function pickRequiredConstraintCEs(pool, requiredList) {
-    const picked = [];
-    const pickedKeys = new Set();
-    for (const required of requiredList || []) {
-        const key = ceConstraintKeyOf(required);
-        if (!key || pickedKeys.has(key)) continue;
-        const match = (pool || []).find(ce => ceConstraintKeyOf(ce) === key);
-        if (match) {
-            picked.push(match);
-            pickedKeys.add(key);
-        }
-    }
-    return {picked, pickedKeys};
-}
-
-// 指定形态：把 formKey/formName 写到队伍成员上，页面结算与 Cost 都会跟着用该形态
-function applyConstraintFormToMember(member, formOverrides) {
-    if (!member || !member.servant || !formOverrides) return member;
-    const formKey = formOverrides[String(member.servant.id)];
-    if (!formKey) return member;
-    const form = getServantForms(member.servant).find(item => item.k === formKey);
-    if (form) {
-        member.formKey = form.k;
-        member.formName = form.n;
-        // 用户指定的形态是有意义的，显示形态徽章
-        member.formMatters = true;
-    }
-    return member;
-}
 // 移除对 './app.js' 的直接导入以防止模块被浏览器二次实例化导致两套隔离状态副本的 Bug
 // 使用 Proxy 动态代理到共享的全局 window.allServants
 const allServants = new Proxy([], {
@@ -870,6 +833,17 @@ function calculateOptimalBond() {
         if (base) supportCEPool.push({...base});
     }
 
+    // 传给 Worker 前先把「排除」应用到礼装池：必选/槽位锁定优先（与 Worker 同口径），
+    // 后面的可行性校验和 payload 用的都是同一份已应用约束的池子。
+    const requiredOwnKeys = countCEByKey(constraints.ownCE.required);
+    const requiredSupportKeys = countCEByKey(constraints.supportCE.required);
+    constraints.ownCE.excluded = (constraints.ownCE.excluded || []).filter(ce => !requiredOwnKeys.has(ceConstraintKeyOf(ce)));
+    constraints.supportCE.excluded = (constraints.supportCE.excluded || []).filter(ce => !requiredSupportKeys.has(ceConstraintKeyOf(ce)));
+    const excludedOwnKeys = new Set((constraints.ownCE.excluded || []).map(ceConstraintKeyOf).filter(Boolean));
+    const excludedSupportKeys = new Set((constraints.supportCE.excluded || []).map(ceConstraintKeyOf).filter(Boolean));
+    const effectiveCePool = cePool.filter(ce => !excludedOwnKeys.has(ceConstraintKeyOf(ce)));
+    const effectiveSupportCEPool = supportCEPool.filter(ce => !excludedSupportKeys.has(ceConstraintKeyOf(ce)));
+
     // 必选礼装必须真的在池子里：池子由全局约束（勾选 + 张数）决定。约束无解时在这里就报错，
     // 不要等 Worker 抛「不在当前礼装池中」，更不能像旧版那样按硬编码上限静默丢弃必选项。
     const validateRequiredCEs = (requiredList, poolList, sideLabel) => {
@@ -889,14 +863,14 @@ function calculateOptimalBond() {
         }
         return total;
     };
-    const requiredOwnTotal = validateRequiredCEs(constraints.ownCE.required, cePool, '己方');
+    const requiredOwnTotal = validateRequiredCEs(constraints.ownCE.required, effectiveCePool, '己方');
     if (requiredOwnTotal === null) return null;
     if (requiredOwnTotal > ceSlotLimit) {
         alert(`必选己方礼装共 ${requiredOwnTotal} 张，超过礼装位上限 ${ceSlotLimit} 张`);
         return null;
     }
     const supportSlots = currentTeamMode === 'grand' ? 2 : 1;
-    const requiredSupportTotal = validateRequiredCEs(constraints.supportCE.required, supportCEPool, '助战');
+    const requiredSupportTotal = validateRequiredCEs(constraints.supportCE.required, effectiveSupportCEPool, '助战');
     if (requiredSupportTotal === null) return null;
     if (requiredSupportTotal > supportSlots) {
         alert(`必选助战礼装共 ${requiredSupportTotal} 张，超过助战礼装位 ${supportSlots} 个`);
@@ -1000,9 +974,9 @@ function calculateOptimalBond() {
         inactiveSlots,
         servantSlotLocks,
         ceSlotLocks,
-        supportCEPool: [...supportCEPool], // 发送全量助战礼装池
+        supportCEPool: [...effectiveSupportCEPool], // 已应用排除的助战礼装池
         servantPool: filteredServants,     // 从者带上 forms，由 Worker 按形态建候选
-        cePool: cePool,
+        cePool: effectiveCePool,           // 已应用排除的己方礼装池
         baseBond: userOptions.baseBond,
         mode: currentTeamMode,
         selectedClass: currentGrandClass,
@@ -1651,7 +1625,7 @@ function ceChipKey(chip) {
     return `${chip.dataset.ceKind}:${chip.dataset.ceId}`;
 }
 
-function setCEConstraintChipState(chip, state) {
+function setCEConstraintChipState(chip, state, side) {
     chip.dataset.state = state;
     chip.classList.toggle('is-required', state === 'required');
     chip.classList.toggle('is-excluded', state === 'excluded');
@@ -1659,7 +1633,7 @@ function setCEConstraintChipState(chip, state) {
     if (mark) mark.innerHTML = state === 'required' ? CONSTRAINT_ICON_REQUIRED : CONSTRAINT_ICON_EXCLUDED;
     const name = chip.querySelector('.constraint-chip-name')?.textContent || '';
     chip.title = `${state === 'required' ? '必选' : '排除'}：${name}`;
-    onSlotChipExcluded(chip, state);
+    onSlotChipExcluded(chip, state, side);
 }
 
 // 礼装 chip：必选在前、排除在后
@@ -1675,7 +1649,7 @@ function sortCEConstraintChips(side) {
     for (const chip of ordered) box.insertBefore(chip, input);
 }
 
-function addCEConstraintChip(side, ce, state) {
+function addCEConstraintChip(side, ce, state, source = 'user') {
     const box = document.getElementById(`constraint-${side}-ce-box`);
     const input = document.getElementById(`constraint-${side}-ce-input`);
     if (!box || !input || !ce) return;
@@ -1685,8 +1659,9 @@ function addCEConstraintChip(side, ce, state) {
     const key = `${kind}:${id}`;
     const existing = getCEConstraintChips(side).find(chip => ceChipKey(chip) === key);
     if (existing) {
+        if (source === 'user') existing.dataset.userConstraint = '1';
         if (existing.dataset.state !== state) {
-            setCEConstraintChipState(existing, state);
+            setCEConstraintChipState(existing, state, side);
             sortCEConstraintChips(side);
             renderCEConstraintPicker(side);
         }
@@ -1698,9 +1673,10 @@ function addCEConstraintChip(side, ce, state) {
     chip.className = 'constraint-chip constraint-ce-chip';
     chip.dataset.ceKind = kind;
     chip.dataset.ceId = id;
+    if (source === 'user') chip.dataset.userConstraint = '1';
     chip.innerHTML = `<span class="constraint-chip-mark"></span><span class="constraint-chip-name">${name}</span>
         <button type="button" class="constraint-chip-remove" title="移除">×</button>`;
-    setCEConstraintChipState(chip, state);
+    setCEConstraintChipState(chip, state, side);
     box.insertBefore(chip, input);
     sortCEConstraintChips(side);
     renderCEConstraintPicker(side);
@@ -1873,8 +1849,40 @@ function initConstraintUI() {
             if (!remove) return;
             const chip = remove.closest('.constraint-chip');
             const slotSource = chip?.dataset.slotSource;
+            const isCEChip = !!chip?.classList.contains('constraint-ce-chip');
+            const chipState = chip?.dataset.state;
+            const chipKey = isCEChip ? ceChipKey(chip) : null;
+            const chipSide = isCEChip
+                ? (chip.closest('#constraint-own-ce-box') ? 'own' : 'support')
+                : null;
             chip?.remove();
-            if (slotSource !== undefined) {
+            if (isCEChip) {
+                // 删除「必选」chip = 解除该侧所有槽位上同 key 的主/第二礼装锁定
+                if (chipState === 'required') {
+                    let anyChanged = false;
+                    slotPlans.forEach((plan, index) => {
+                        const planSide = plan.role === 'support' ? 'support' : 'own';
+                        if (planSide !== chipSide) return;
+                        let slotChanged = false;
+                        if (plan.ce && plan.ce.kind === 'bond' && plan.ce.key === chipKey) {
+                            plan.ce = null;
+                            slotChanged = true;
+                        }
+                        if (plan.ce2 && plan.ce2.kind === 'bond' && plan.ce2.key === chipKey) {
+                            plan.ce2 = null;
+                            slotChanged = true;
+                        }
+                        if (slotChanged) {
+                            anyChanged = true;
+                            renderSlotPreview(index);
+                        }
+                    });
+                    if (anyChanged) {
+                        cancelSlotCalculation();
+                        renderSlotPlanBadges();
+                    }
+                }
+            } else if (slotSource !== undefined) {
                 cancelSlotCalculation();
                 const plan = slotPlans[Number(slotSource)];
                 if (plan) {
@@ -1883,8 +1891,6 @@ function initConstraintUI() {
                         plan.formKey = null;
                     } else if (chip.classList.contains('constraint-form-chip')) {
                         plan.formKey = null;
-                    } else if (chip.classList.contains('constraint-ce-chip')) {
-                        plan.ce = null;
                     }
                     renderSlotPlanBadges();
                     renderSlotPreview(Number(slotSource));
@@ -2156,7 +2162,7 @@ function slotPlanLabel(plan) {
     if (plan.role === 'system') return '系统助战';
     if (plan.role === 'disabled') return '禁用';
     if (plan.servantId) return '指定从者';
-    if (plan.ce) return '指定礼装';
+    if (plan.ce || plan.ce2) return '指定礼装';
     return '';
 }
 
@@ -2174,8 +2180,39 @@ function validateSlotPlans() {
     return '';
 }
 
-function onSlotChipExcluded(chip, state) {
-    if (state !== 'excluded' || chip.dataset.slotSource === undefined) return;
+function onSlotChipExcluded(chip, state, side) {
+    if (state !== 'excluded') return;
+    // 礼装：排除以「用户最后选择」为准，该侧所有槽位上锁定的同 key 主/第二礼装一并解除
+    if (chip.classList.contains('constraint-ce-chip')) {
+        const key = ceChipKey(chip);
+        const chipSide = side || (chip.closest('#constraint-own-ce-box') ? 'own' : 'support');
+        let anyChanged = false;
+        slotPlans.forEach((plan, index) => {
+            const planSide = plan.role === 'support' ? 'support' : 'own';
+            if (planSide !== chipSide) return;
+            let slotChanged = false;
+            if (plan.ce && plan.ce.kind === 'bond' && plan.ce.key === key) {
+                plan.ce = null;
+                slotChanged = true;
+            }
+            if (plan.ce2 && plan.ce2.kind === 'bond' && plan.ce2.key === key) {
+                plan.ce2 = null;
+                slotChanged = true;
+            }
+            if (slotChanged) {
+                anyChanged = true;
+                renderSlotPreview(index);
+            }
+        });
+        chip.classList.remove('slot-source-chip');
+        delete chip.dataset.slotSource;
+        if (anyChanged) {
+            cancelSlotCalculation();
+            renderSlotPlanBadges();
+        }
+        return;
+    }
+    if (chip.dataset.slotSource === undefined) return;
     const index = Number(chip.dataset.slotSource);
     const plan = slotPlans[index];
     if (!plan) return;
@@ -2186,8 +2223,6 @@ function onSlotChipExcluded(chip, state) {
         document.querySelectorAll('.constraint-form-chip').forEach(formChip => {
             if (formChip.dataset.slotSource === String(index)) formChip.remove();
         });
-    } else if (chip.classList.contains('constraint-ce-chip')) {
-        plan.ce = null;
     }
     chip.classList.remove('slot-source-chip');
     delete chip.dataset.slotSource;
@@ -2277,15 +2312,18 @@ function reconcileSlotPlansWithConstraints() {
                 }
             }
         }
-        if (plan.ce && plan.ce.kind === 'bond') {
-            const side = plan.role === 'support' ? 'support' : 'own';
-            const map = side === 'support' ? supportCE : ownCE;
-            const key = plan.ce.key;
-            if (map.get(key) !== 'required') {
-                plan.ce = null;
-                changed = true;
-            }
+        const ceSide = plan.role === 'support' ? 'support' : 'own';
+        const ceStateMap = ceSide === 'support' ? supportCE : ownCE;
+        let ceChanged = false;
+        if (plan.ce && plan.ce.kind === 'bond' && ceStateMap.get(plan.ce.key) !== 'required') {
+            plan.ce = null;
+            ceChanged = true;
         }
+        if (plan.ce2 && plan.ce2.kind === 'bond' && ceStateMap.get(plan.ce2.key) !== 'required') {
+            plan.ce2 = null;
+            ceChanged = true;
+        }
+        if (ceChanged) changed = true;
         if (changed) renderSlotPreview(index);
     });
 
@@ -2302,7 +2340,7 @@ function renderSlotPlanBadges() {
         // 位置状态不再显示在操作按钮后：禁用/助战显示在从者标题，固定项用锁标记
         slot.querySelector('.slot-lock-badge')?.remove();
         const plan = slotPlans[i];
-        slot.classList.toggle('slot-locked', !!(plan.servantId || plan.ce || plan.role !== 'normal'));
+        slot.classList.toggle('slot-locked', !!(plan.servantId || plan.ce || plan.ce2 || plan.role !== 'normal'));
         slot.classList.toggle('slot-disabled', plan.role === 'disabled');
         slot.classList.toggle('slot-system', plan.role === 'system');
         slot.classList.toggle('slot-support', plan.role === 'support' || slot.dataset.calcSupport === '1');
@@ -2313,8 +2351,10 @@ function renderSlotPlanBadges() {
         slot.draggable = plan.role !== 'disabled';
         const ceActions = slot.querySelector('.slot-ce-hover-actions');
         if (ceActions) ceActions.hidden = plan.role === 'system' || plan.role === 'disabled';
-        const clearCEButton = slot.querySelector('.slot-ce-btn-clear');
+        const clearCEButton = slot.querySelector('.slot-ce:not(.slot-ce-extra) .slot-ce-btn-clear');
         if (clearCEButton) clearCEButton.disabled = !plan.ce;
+        const clearCE2Button = slot.querySelector('.slot-ce-extra .slot-ce-btn-clear');
+        if (clearCE2Button) clearCE2Button.disabled = !plan.ce2;
         const supportQuickAction = slot.querySelector('[data-slot-quick-action="support"]');
         if (supportQuickAction) supportQuickAction.disabled = !!readUserOptions().disableFriendSupport;
         const servantQuickAction = slot.querySelector('[data-slot-quick-action="servant"]');
@@ -2366,6 +2406,7 @@ function setSlotRole(index, role) {
         plan.servantId = null;
         plan.formKey = null;
         plan.ce = null;
+        plan.ce2 = null;
     } else if (role === 'support') {
         plan.servantId = null;
         plan.formKey = null;
@@ -2912,7 +2953,45 @@ function initSlotActions() {
 
 function removeSlotSourceChips(index) {
     const source = String(index);
-    document.querySelectorAll(`[data-slot-source="${source}"]`).forEach(chip => chip.remove());
+    document.querySelectorAll(`[data-slot-source="${source}"]`).forEach(chip => {
+        // 礼装 chip 每个 key 只有一个、可能被多个槽共享，交给 rebuildSlotCEChips 统一重建
+        if (chip.classList.contains('constraint-ce-chip')) return;
+        chip.remove();
+    });
+}
+
+// 礼装 chip 每 (side, key) 只有一个，可能同时被多个槽的 ce 与 ce2 锁定：
+// 按当前全部槽位重建「来自槽位固定」的必选 chip，避免清掉一个槽时把另一个槽仍在用的 chip 一起删掉。
+function rebuildSlotCEChips() {
+    document.querySelectorAll('.constraint-ce-chip.slot-source-chip').forEach(chip => {
+        if (chip.dataset.userConstraint === '1') {
+            // 用户自己在约束里加的必选：解除槽位来源标记，但保留 chip 本身
+            chip.classList.remove('slot-source-chip');
+            delete chip.dataset.slotSource;
+            const name = chip.querySelector('.constraint-chip-name')?.textContent || '';
+            chip.title = `必选：${name}`;
+            return;
+        }
+        chip.remove();
+    });
+    slotPlans.forEach((plan, index) => {
+        for (const field of ['ce', 'ce2']) {
+            const lock = plan[field];
+            if (!lock || lock.kind !== 'bond') continue;
+            const side = plan.role === 'support' ? 'support' : 'own';
+            const ce = slotCEFromPlan(index, field);
+            if (!ce) continue;
+            const key = ceConstraintKeyOf(ce);
+            if (!key) continue;
+            addCEConstraintChip(side, ce, 'required', 'slot');
+            const chip = getCEConstraintChips(side).find(item => ceChipKey(item) === key);
+            if (chip) {
+                chip.dataset.slotSource = String(index);
+                chip.classList.add('slot-source-chip');
+                chip.title = '来自组队槽位固定';
+            }
+        }
+    });
 }
 function syncSlotConstraintChips(index) {
     const plan = slotPlans[index];
@@ -2935,15 +3014,8 @@ function syncSlotConstraintChips(index) {
             }
         }
     }
-    if (plan.ce && plan.ce.kind === 'bond') {
-        const side = plan.role === 'support' ? 'support' : 'own';
-        const ce = slotCEFromPlan(index);
-        if (ce) {
-            const key = ceConstraintKeyOf(ce);
-            addCEConstraintChip(side, ce, 'required');
-            markChip(getCEConstraintChips(side).find(chip => ceChipKey(chip) === key));
-        }
-    }
+    // ce 与 ce2 统一在这里按全部槽位重建（单个槽的同步函数只负责从者/形态 chip）
+    rebuildSlotCEChips();
     renderConstraintPicker();
     renderConstraintFormPicker();
     renderCEConstraintPicker('own');
@@ -2964,7 +3036,7 @@ function optimizeTeamSlotPositions(team, userOptions) {
         }
         if (plan.role === 'support') fixedSlots.add(index);
         if (plan.servantId) lockedBySvt.set(String(plan.servantId), index);
-        if (plan.ce) fixedSlots.add(index);
+        if (plan.ce || plan.ce2) fixedSlots.add(index);
     });
 
     const supportMember = team.find(member => member && member.isSupport) || null;
@@ -2989,7 +3061,7 @@ function optimizeTeamSlotPositions(team, userOptions) {
     }
     // 指定礼装绑定位置时，该位置的从者也固定；若尚未固定则用当前队伍成员补位
     slotPlans.forEach((plan, index) => {
-        if (!plan.ce || fixedSlots.has(index) || inactive.has(index)) return;
+        if ((!plan.ce && !plan.ce2) || fixedSlots.has(index) || inactive.has(index)) return;
         if (slots[index] === null && team[index] && !team[index].isSupport) {
             slots[index] = team[index];
             const idx = remainingMembers.indexOf(team[index]);
