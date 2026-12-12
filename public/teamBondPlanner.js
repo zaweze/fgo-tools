@@ -1,6 +1,8 @@
 // Team Bond Planner - FGO 从者组队牵绊规划工具
 
 import { UNIVERSAL_BOND_CES, BOND_CE_TRAIT_MAP, MIN_COST_LIMIT } from './modules/constants.js';
+// 职阶约束/戴冠战职阶匹配的唯一实现，优化器 Worker 共用（见 modules/classConstraint.js）
+import { SEVEN_CLASSES, ALL_CLASS_KEYS, classKeyOf, buildAllowedClassKeys, matchGrandClassFor } from './modules/classConstraint.js';
 import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, isServantUpgradable, getTeamMemberCost, isNpcOnlyServant } from './modules/bondMath.js';
 import { getBondMarkTarget } from './modules/utils.js';
 import { getServantForms } from './modules/servantForms.js';
@@ -107,12 +109,6 @@ window.currentTeamMode = currentTeamMode;
 let currentGrandClass = 'saber';
 window.currentGrandClass = currentGrandClass;
 
-// 戴冠战职阶分组映射：ExtraⅠ / ExtraⅡ 包含多个职阶
-const GRAND_CLASS_GROUPS = {
-    extra1: ['ruler', 'avenger', 'moonCancer', 'shielder'],
-    extra2: ['alterEgo', 'foreigner', 'pretender', 'beast']
-};
-
 // 职阶显示名称映射
 const GRAND_CLASS_NAMES = {
     saber: 'Saber', archer: 'Archer', lancer: 'Lancer', rider: 'Rider',
@@ -121,15 +117,11 @@ const GRAND_CLASS_NAMES = {
 };
 
 /**
- * 判断从者职阶是否匹配当前戴冠战所选职阶（支持 ExtraⅠ/ExtraⅡ 多职阶分组）
- * 特殊规则：'beast' 采用包含匹配，职阶名中含有 beast 均算匹配
+ * 判断从者职阶是否匹配当前戴冠战所选职阶（支持 ExtraⅠ/ExtraⅡ 多职阶分组，
+ * beast 用包含匹配）——分组规则见 modules/classConstraint.js
  */
 function matchGrandClass(className) {
-    const group = GRAND_CLASS_GROUPS[currentGrandClass];
-    if (group) {
-        return group.some(g => g === 'beast' ? className.toLowerCase().includes('beast') : className === g);
-    }
-    return className === currentGrandClass;
+    return matchGrandClassFor(className, currentGrandClass);
 }
 
 console.log('Team Bond Planner loaded');
@@ -775,7 +767,7 @@ function calculateOptimalBond() {
     let filteredServants = filterServantsByUserOptions(allServants, userOptions);
 
     // 职阶约束：必选职阶 = 只允许这些；排除职阶 = 从允许集合里去掉
-    const allowedClassKeys = getAllowedClassKeys(constraints.classConstraints);
+    const allowedClassKeys = buildAllowedClassKeys(constraints.classConstraints);
     if (allowedClassKeys.size === 0) {
         alert('职阶约束排除了所有职阶，无法组队');
         return null;
@@ -783,7 +775,7 @@ function calculateOptimalBond() {
     // 必选从者与职阶约束冲突时先给出明确提示
     for (const svtId of constraints.requiredServantIds) {
         const svt = allServants.find(s => String(s.id) === String(svtId));
-        if (svt && !allowedClassKeys.has(servantClassConstraintKey(svt))) {
+        if (svt && !allowedClassKeys.has(classKeyOf(svt))) {
             alert(`必选从者「${svt.name || svt.id}」的职阶被职阶约束排除，请调整职阶约束或从者约束`);
             return null;
         }
@@ -794,7 +786,7 @@ function calculateOptimalBond() {
     const excludedConstraintIds = new Set(constraints.excludedServantIds.map(String));
     filteredServants = filteredServants
         .filter(s => !excludedConstraintIds.has(String(s.id)))
-        .filter(s => allowedClassKeys.has(servantClassConstraintKey(s)));
+        .filter(s => allowedClassKeys.has(classKeyOf(s)));
     const addRequiredServant = (svt) => {
         if (!svt) return;
         if (currentTeamMode === 'grand' && !matchGrandClass(svt.className)) return;
@@ -1210,39 +1202,16 @@ function getConstraintCandidates() {
 }
 
 // 职阶筛选只给 7 骑 + Extra 8 项；所有非七骑（Shielder/Ruler/…/Beast）都归到 Extra
-const CONSTRAINT_SEVEN_CLASSES = new Set(['saber', 'archer', 'lancer', 'rider', 'caster', 'assassin', 'berserker']);
-const CONSTRAINT_CLASS_FILTERS = [
-    {key: 'saber', label: 'Saber'},
-    {key: 'archer', label: 'Archer'},
-    {key: 'lancer', label: 'Lancer'},
-    {key: 'rider', label: 'Rider'},
-    {key: 'caster', label: 'Caster'},
-    {key: 'assassin', label: 'Assassin'},
-    {key: 'berserker', label: 'Berserker'},
-    {key: 'extra', label: 'Extra'}
-];
+// 职阶键与归一化（七骑/extra、allowed 集合推导）统一在 modules/classConstraint.js，
+// 这里只保留按钮 UI 用的显示名
+const CLASS_FILTER_LABELS = {
+    saber: 'Saber', archer: 'Archer', lancer: 'Lancer', rider: 'Rider',
+    caster: 'Caster', assassin: 'Assassin', berserker: 'Berserker', extra: 'Extra'
+};
+const CONSTRAINT_CLASS_FILTERS = ALL_CLASS_KEYS.map(key => ({key, label: CLASS_FILTER_LABELS[key] || key}));
 
 function matchesConstraintClassFilter(svt, key) {
-    const className = String(svt.className || '');
-    if (key === 'extra') return !CONSTRAINT_SEVEN_CLASSES.has(className);
-    return className === key;
-}
-
-// 职阶约束的归一化 key：七骑按各自职阶，其余全部归到 extra
-function servantClassConstraintKey(svt) {
-    const className = String(svt && svt.className || '');
-    return CONSTRAINT_SEVEN_CLASSES.has(className) ? className : 'extra';
-}
-
-// 必选职阶 = 只允许这些；排除职阶 = 从允许集合里去掉
-function getAllowedClassKeys(classConstraints) {
-    const required = new Set(((classConstraints && classConstraints.required) || []).map(String));
-    const excluded = new Set(((classConstraints && classConstraints.excluded) || []).map(String));
-    const allowed = required.size > 0
-        ? new Set(required)
-        : new Set(CONSTRAINT_CLASS_FILTERS.map(filter => filter.key));
-    for (const key of excluded) allowed.delete(key);
-    return allowed;
+    return classKeyOf(svt) === key;
 }
 
 function setClassConstraintButtonState(button, state) {
@@ -1265,7 +1234,7 @@ function cycleClassConstraintButton(button) {
 const classConstraintBackup = new Map();
 
 function getGrandConstraintClassKey() {
-    return CONSTRAINT_SEVEN_CLASSES.has(currentGrandClass) ? currentGrandClass : 'extra';
+    return SEVEN_CLASSES.has(currentGrandClass) ? currentGrandClass : 'extra';
 }
 
 function syncClassConstraintWithMode() {

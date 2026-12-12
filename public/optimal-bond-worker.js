@@ -10,6 +10,7 @@ import { matchesBondCETrait, getCEBonusValue, getUniversalCEBonusValue, getTrait
 import { getExclusiveGroup } from './modules/servantExclusion.js';
 import { getServantForms } from './modules/servantForms.js';
 import { isServantUpgradable, calculateTeamBondGain } from './modules/bondMath.js';
+import { classKeyOf, buildAllowedClassKeys, matchGrandClassFor } from './modules/classConstraint.js';
 
 
 const OPTIMIZE_LIMIT = 5;
@@ -266,22 +267,8 @@ function isTruthyFlag(value) {
     return value === true || value === 'true' || value === 1 || value === '1';
 }
 
-// 职阶约束：七骑按各自职阶，其余（Shielder/Ruler/…/Beast 等）归到 extra
-const SEVEN_CLASS_KEYS = new Set(['saber', 'archer', 'lancer', 'rider', 'caster', 'assassin', 'berserker']);
-const ALL_CLASS_KEYS = ['saber', 'archer', 'lancer', 'rider', 'caster', 'assassin', 'berserker', 'extra'];
-
-function classConstraintKeyOf(svt) {
-    const className = String(svt && svt.className || '');
-    return SEVEN_CLASS_KEYS.has(className) ? className : 'extra';
-}
-
-function buildAllowedClassKeys(classConstraints) {
-    const required = new Set(((classConstraints && classConstraints.required) || []).map(String));
-    const excluded = new Set(((classConstraints && classConstraints.excluded) || []).map(String));
-    const allowed = required.size > 0 ? new Set(required) : new Set(ALL_CLASS_KEYS);
-    for (const key of excluded) allowed.delete(key);
-    return allowed;
-}
+// 职阶约束的键归一化、allowed 集合与戴冠战职阶匹配统一放在 modules/classConstraint.js，
+// 页面与 Worker 共用一份实现（此处原有一份副本，已删除）。
 
 /**
  * 构建形态级候选（每个从者 × 每个形态一条）
@@ -304,7 +291,7 @@ function buildEntries(servantPool, userOptions, constraints = {}) {
     for (const svt of servantPool) {
         const svtId = String(svt.id);
         if (excluded.has(svtId)) continue;
-        if (allowedClassKeys && !allowedClassKeys.has(classConstraintKeyOf(svt))) continue;
+        if (allowedClassKeys && !allowedClassKeys.has(classKeyOf(svt))) continue;
         const overrideForm = formOverrides[svtId];
         const forms = getServantForms(svt);
         const upgradable = isServantUpgradable(svt) || (allowUnowned && svt.status !== '2');
@@ -678,6 +665,7 @@ function optimize(payload, onProgress) {
         servantPool,
         cePool,
         mode = 'normal',
+        selectedClass = '',
         grandServants = [],
         currentEvents = [],
         supportSlot = null,
@@ -797,17 +785,24 @@ function optimize(payload, onProgress) {
     if (allowedClassKeys.size === 0) return reject('职阶约束排除了所有职阶');
     for (const id of requiredSvtIds) {
         const svt = (servantPool || []).find(item => String(item.id) === id);
-        if (svt && !allowedClassKeys.has(classConstraintKeyOf(svt))) {
+        if (svt && !allowedClassKeys.has(classKeyOf(svt))) {
             return reject(`必选从者 ${svt.name || id} 的职阶被职阶约束排除`);
         }
     }
 
-    const entries = buildEntries(servantPool || [], userOptions, {
+    let entries = buildEntries(servantPool || [], userOptions, {
         requiredServantIds: requiredSvtIds,
         excludedServantIds: excludedSvtIds,
         formOverrides,
         allowedClassKeys
     });
+    // 戴冠战职阶兜底：页面已按所选职阶过滤过池子，但 payload 是外部输入，
+    // 这里按同一套 matchGrandClassFor 再校验一次（没传 selectedClass 时不改变行为）
+    if (mode === 'grand' && selectedClass) {
+        const grandFiltered = entries.filter(entry => matchGrandClassFor(entry.svt.className, selectedClass));
+        if (grandFiltered.length === 0) return reject(`当前从者池中没有符合戴冠战职阶「${selectedClass}」的从者`);
+        entries = grandFiltered;
+    }
     const {traitIndex, rates} = buildTraitIndex(rawOwnCEPool, finalSupportCEPool);
     applyEntryMasks(entries, traitIndex, rates);
 
@@ -912,7 +907,7 @@ function optimize(payload, onProgress) {
 
 
     const grandCandidates = mode === 'grand'
-        ? (grandServants || []).filter(svt => svt)
+        ? (grandServants || []).filter(svt => svt && (!selectedClass || matchGrandClassFor(svt.className, selectedClass)))
         : [];
 
     const partyStates = buildPartyStates(payload.partyProviders || [], entries);
