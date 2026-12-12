@@ -825,7 +825,12 @@ function calculateOptimalBond() {
     const costLimit = getCostLimit();
     const customCECostTotal = customCEs.reduce((sum, ce) => sum + (Number(ce.cost) || 0), 0);
     const effectiveCostLimit = Math.max(0, costLimit - customCECostTotal);
-    const ceSlotLimit = Math.max(0, (currentTeamMode === 'grand' ? 6 : 5) - customOwnCECount);
+    // 己方可用从者位 = 6 − 不可用位（系统助战/禁用）− 好友助战位（0 或 1）
+    // 己方礼装位   = 己方从者位 + 冠位从者的额外礼装位（仅戴冠战）
+    const inactiveSlotCount = slotPlans.filter(plan => plan.role === 'system' || plan.role === 'disabled').length;
+    const supportSlotCount = userOptions.disableFriendSupport ? 0 : 1;
+    const ownServantSlots = Math.max(0, 6 - inactiveSlotCount - supportSlotCount);
+    const ceSlotLimit = Math.max(0, ownServantSlots + (currentTeamMode === 'grand' ? 1 : 0) - customOwnCECount);
     const cePool = buildOwnCEPool(userOptions);
     const supportCEPool = buildSupportCEPool(userOptions);
     for (const supportKey of ['universal:bond_5_ce', 'universal:universal_2_5']) {
@@ -1127,6 +1132,7 @@ function initModeToggle() {
                 toggleContainer.classList.add('grand-active');
                 if (grandClassSection) grandClassSection.style.display = 'block';
                 if (ownBond5MaxInput) {
+                    // 5% 通用礼装上限普通/戴冠战统一为 5 张（游戏里也只有 5 张）
                     ownBond5MaxInput.max = 5;
                     ownBond5MaxInput.value = 5;
                 }
@@ -1134,9 +1140,9 @@ function initModeToggle() {
                 toggleContainer.classList.remove('grand-active');
                 if (grandClassSection) grandClassSection.style.display = 'none';
                 if (ownBond5MaxInput) {
-                    ownBond5MaxInput.max = 4;
-                    if (parseInt(ownBond5MaxInput.value) > 4) {
-                        ownBond5MaxInput.value = 4;
+                    ownBond5MaxInput.max = 5;
+                    if (parseInt(ownBond5MaxInput.value) > 5) {
+                        ownBond5MaxInput.value = 5;
                     }
                 }
             }
@@ -2236,7 +2242,7 @@ function getSlotCEMaxCount(ce, side) {
     if (ce.type === 'trait') return 1;
     const config = ce.universalType ? UNIVERSAL_BOND_CES[ce.universalType] : null;
     if (ce.universalType === 'bond_5_ce') {
-        return side === 'support' ? 2 : (readUserOptions().ownBond5Max || 4);
+        return side === 'support' ? 2 : (readUserOptions().ownBond5Max || 5);
     }
     if (ce.universalType === 'universal_2_5') {
         return side === 'support' ? 2 : (readUserOptions().ownUniversal25Max || 3);

@@ -14,7 +14,7 @@ import { isServantUpgradable, calculateTeamBondGain } from './modules/bondMath.j
 
 const OPTIMIZE_LIMIT = 5;
 const MAX_PARTY_STATES = 16;
-const MAX_BUCKET_CANDIDATES = 7; // 每个 Cost 桶最多参与打分的候选数（=最多上阵人数+2）
+const MAX_BUCKET_CANDIDATES = 8; // 每个 Cost 桶最多参与打分的候选数（=最多上阵人数 6+2）
 const STATIC_CANDIDATES_PER_COST = 12; // 静态预筛：每桶按理论上限保留的形态数
 
 // 每次 calculate 的上下文
@@ -699,13 +699,19 @@ function optimize(payload, onProgress) {
     const activePositions = [0, 1, 2, 3, 4, 5].filter(i => !inactiveSet.has(i));
     let possibleSupportPositions = supportPositions.filter(pos => activePositions.includes(pos));
     if (disableFriendSupport) {
-        possibleSupportPositions = [activePositions.find(pos => pos >= 3) ?? activePositions[activePositions.length - 1]];
+        possibleSupportPositions = [];
     } else if (possibleSupportPositions.length === 0 && activePositions.length > 0 && !Number.isInteger(supportSlot)) {
         possibleSupportPositions.push(activePositions[Math.min(2, activePositions.length - 1)]);
     }
     if (activePositions.length === 0) {
         return {topResults: [{totalScore: 0, team: new Array(6).fill(null), supportCEs: [], supportPos: 0}], evaluationCount: 1, dupSkipped: 0, cePruned: 0};
     }
+    // 己方可用从者位 = 可用位 − 好友助战位（禁用好友助战时为 0）
+    const supportSlotCount = disableFriendSupport ? 0 : 1;
+    const ownServantSlots = Math.max(0, activePositions.length - supportSlotCount);
+    // 计分用的助战位：禁用好友助战时用 null 表示「没有助战位」，
+    // 这样 buildTeamPlan 的 availableSlots 不会白扣一个位置，位次倍率也会给满 6 个
+    const supportScoringPositions = disableFriendSupport ? [null] : possibleSupportPositions;
     CONTEXT = {baseBond, inactiveSlots: inactiveSet, ceSlotLocks, disableFriendSupport: !!disableFriendSupport};
     CONTEXT.servantSlotLocks = {};
     for (const [slot, lock] of Object.entries(servantSlotLocks || {})) {
@@ -744,9 +750,9 @@ function optimize(payload, onProgress) {
 
     const reject = (reason) => ({topResults: [], evaluationCount: 0, dupSkipped: 0, constraintError: reason});
     const ownCESlotLimit = Number.isInteger(ceSlotLimit)
-        ? Math.max(0, Math.min(mode === 'grand' ? 6 : 5, ceSlotLimit))
-        : (mode === 'grand' ? 6 : 5);
-    if (requiredSvtIds.size > 5) return reject('必选从者超过 5 人，无法组队');
+        ? Math.max(0, Math.min(mode === 'grand' ? 7 : 6, ceSlotLimit))
+        : (mode === 'grand' ? 7 : 6);
+    if (requiredSvtIds.size > ownServantSlots) return reject('必选从者超过可用己方位置数，无法组队');
 
     // 礼装池先剔除「排除」项；必选/排除同时勾选时以必选为准（页面侧也会互斥）
     const rawOwnCEPool = (cePool || []).filter(ce => !ce.custom && !excludedOwnCEKeys.has(ceConstraintKey(ce)));
@@ -769,7 +775,7 @@ function optimize(payload, onProgress) {
     }
     if (requiredOwnTotal > ownCESlotLimit) return reject('必选己方礼装数量超过礼装位上限');
 
-    const supportSlots = mode === 'grand' ? 2 : 1;
+    const supportSlots = disableFriendSupport ? 0 : (mode === 'grand' ? 2 : 1);
     const supportPoolCounts = countCEPoolByKey(finalSupportCEPool);
     let requiredSupportTotal = 0;
     for (const [key, need] of requiredSupportCECounts) {
@@ -983,7 +989,7 @@ function optimize(payload, onProgress) {
             providers: [],
             items: [],
             dummy: true,
-            candidates: Array.from({length: 5}, (_, index) => ({
+            candidates: Array.from({length: 6}, (_, index) => ({
                 dummy: true,
                 base: 0,
                 entry: {
@@ -1007,8 +1013,9 @@ function optimize(payload, onProgress) {
             const constrainedMultipliers = (supportPos) => {
                 const teamBonus = !CONTEXT.disableFriendSupport && supportPos < 3 ? 0.04 : 0;
                 const multipliers = [];
-                for (let i = 0; i < 6 && multipliers.length < 5; i++) {
-                    if (i !== supportPos) multipliers.push((i < 3 ? 1.2 : 1.0) + teamBonus);
+                const multiplierLimit = CONTEXT.disableFriendSupport ? 6 : 5;
+                for (let i = 0; i < 6 && multipliers.length < multiplierLimit; i++) {
+                    if (supportPos === null || i !== supportPos) multipliers.push((i < 3 ? 1.2 : 1.0) + teamBonus);
                 }
                 return multipliers.sort((a, b) => b - a);
             };
@@ -1118,7 +1125,7 @@ function optimize(payload, onProgress) {
 
                         const bestByPos = new Map();
                         const baseBudget = costLimit - ceCost - mandatoryCost;
-                        const activeOwnSlots = Math.max(0, activePositions.length - 1);
+                        const activeOwnSlots = Math.max(0, activePositions.length - supportSlotCount);
                         for (let q = 0; q <= uniqueProviders.length && mandatory.length + q <= activeOwnSlots; q++) {
                             const providers = uniqueProviders.slice(0, q);
                             const providerCost = providers.reduce((sum, entry) => sum + entry.cost, 0);
@@ -1206,7 +1213,7 @@ function optimize(payload, onProgress) {
                                 return entryBasePoints(entry, rateVectorBuffer, contextUniversal, extra) + radiation;
                             });
                             const allPoints = [...mandatoryPoints, ...chosen.map(item => item.points)].sort((a, b) => b - a);
-                            for (const supportPos of possibleSupportPositions) {
+                            for (const supportPos of supportScoringPositions) {
                                 const multipliers = constrainedMultipliers(supportPos);
                                 const directEarnerCount = allPoints.length - chosen.filter(item => item.zero).length;
                                 let total = 0;
@@ -1272,7 +1279,7 @@ function optimize(payload, onProgress) {
         let dupSkipped = 0;
         // DP 表在整个 DP 路径内复用，避免每个礼装/助战上下文重新分配
         const dpStride = costLimit + 1;
-        const dpStateCount = 6 * dpStride;
+        const dpStateCount = 7 * dpStride; // 行 0..6：禁用好友助战时最多 6 个己方从者位
         const dpBuf = new Int32Array(dpStateCount);
         const nextBuf = new Int32Array(dpStateCount);
         const choiceBufs = Array.from({length: groups.size + 1}, () => new Int8Array(dpStateCount));
@@ -1281,8 +1288,9 @@ function optimize(payload, onProgress) {
         const multipliersFor = (supportPos) => {
             const teamBonus = !CONTEXT.disableFriendSupport && supportPos < 3 ? 0.04 : 0;
             const multipliers = [];
-            for (let i = 0; i < 6 && multipliers.length < 5; i++) {
-                if (i !== supportPos) multipliers.push((i < 3 ? 1.2 : 1.0) + teamBonus);
+            const multiplierLimit = CONTEXT.disableFriendSupport ? 6 : 5;
+            for (let i = 0; i < 6 && multipliers.length < multiplierLimit; i++) {
+                if (supportPos === null || i !== supportPos) multipliers.push((i < 3 ? 1.2 : 1.0) + teamBonus);
             }
             return multipliers.sort((a, b) => b - a);
         };
@@ -1372,7 +1380,7 @@ function optimize(payload, onProgress) {
                 const remainingBudget = costLimit - ceCost;
                 // 复用 runDPOptimize 开头预分配的 DP 表
                 const stride = dpStride;
-                const activeOwnSlots = Math.max(0, activePositions.length - 1);
+                const activeOwnSlots = Math.max(0, activePositions.length - supportSlotCount);
                 for (let P = 0; P <= activeOwnSlots; P++) {
                     const providers = uniqueProviders.slice(0, P);
                     if (providers.length < P) break;
@@ -1496,7 +1504,7 @@ function optimize(payload, onProgress) {
 
                     chosen.sort((a, b) => b.points - a.points);
                     const sortedPoints = chosen.map(item => item.points);
-                        for (const supportPos of possibleSupportPositions) {
+                        for (const supportPos of supportScoringPositions) {
                         const multipliers = multipliersFor(supportPos);
                         let total = 0;
                         for (let i = 0; i < sortedPoints.length; i++) {

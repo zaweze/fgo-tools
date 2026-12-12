@@ -131,7 +131,7 @@ export function buildOwnCEPool(userOptions) {
 
     // 添加牵绊 5% 通用加成礼装
     if (userOptions.ownBond5 !== false) {
-        const ownBond5Max = userOptions.ownBond5Max || 4;
+        const ownBond5Max = userOptions.ownBond5Max || 5;
         for (let i = 0; i < ownBond5Max; i++) {
             cePool.push({
                 type: 'universal',
@@ -377,11 +377,10 @@ export function buildSupportCEPool(userOptions) {
  * @returns {Object} 用户选项对象
  */
 export function readUserOptions() {
-    let ownBond5MaxVal = parseInt(document.getElementById('own-bond5-max')?.value) || 4;
-    
-    // 防御式防御限幅：戴冠战上限为 5，通常上限为 4
-    const currentMode = window.currentTeamMode || 'normal';
-    const currentMax = currentMode === 'grand' ? 5 : 4;
+    let ownBond5MaxVal = parseInt(document.getElementById('own-bond5-max')?.value) || 5;
+
+    // 5% 通用礼装上限：普通/戴冠战统一 5 张（游戏里也只有 5 张 5% 通用礼装）
+    const currentMax = 5;
     if (ownBond5MaxVal > currentMax) {
         ownBond5MaxVal = currentMax;
     }

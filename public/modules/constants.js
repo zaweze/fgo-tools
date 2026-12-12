@@ -59,7 +59,7 @@ export const UNIVERSAL_BOND_CES = {
         name: '牵绊 5% 通用加成礼装',
         bonusRate: 0.05,  // 5% 加成
         cost: 12,
-        maxCount: 4,  // 最多使用 4 张
+        maxCount: 5,  // 最多使用 5 张（游戏里 5% 通用礼装一共就 5 张）
         description: '所有从者无条件加成 5%'
     },
     // 2.5% 通用礼装（狼的故事/迎向碧空/梦想衣橱），最多 3 张
