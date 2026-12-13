@@ -1131,8 +1131,13 @@ function initModeToggle() {
                     ownBond5MaxInput.max = 5;
                     ownBond5MaxInput.value = 5;
                 }
-                // 2% 通用礼装：戴冠战每个冠位从者多一个礼装槽，上限 12（6 槽 × 2）
-                if (ownBond2MaxInput) ownBond2MaxInput.max = 12;
+                // 2% 通用礼装：戴冠战 = 6 从者位 + 1 额外礼装位，上限 7
+                if (ownBond2MaxInput) {
+                    ownBond2MaxInput.max = 7;
+                    if (parseInt(ownBond2MaxInput.value) > 7) {
+                        ownBond2MaxInput.value = 7;
+                    }
+                }
             } else {
                 toggleContainer.classList.remove('grand-active');
                 if (grandClassSection) grandClassSection.style.display = 'none';

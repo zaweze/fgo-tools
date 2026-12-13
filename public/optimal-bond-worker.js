@@ -423,15 +423,15 @@ function insertTopResult(topResults, entry) {
 }
 
 // ==================== 主流程 ====================
-function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode) {
+function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, supportIsGrand) {
     const team = new Array(6).fill(null);
     if (!CONTEXT.disableFriendSupport) team[supportPos] = {
         servant: {
             id: 'support',
             name: '助战从者',
             cost: 0,
-            className: mode === 'grand' && grandEntry ? grandEntry.svt.className : 'unknown',
-            isGrandSvt: mode === 'grand'
+            className: grandEntry ? grandEntry.svt.className : 'unknown',
+            isGrandSvt: !!supportIsGrand
         },
         ce: supportCEs[0] && supportCEs[0].type !== 'none' ? supportCEs[0] : null,
         extraCE: supportCEs[1] && supportCEs[1].type !== 'none' ? supportCEs[1] : null,
@@ -598,7 +598,7 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, mode)
 
     // 冠位从者的额外礼装槽：当前固定 1 个己方冠位（grandEntry 单个）；
     // 后续支持多个冠位时这里要按冠位从者逐个发第二张礼装
-    if (mode === 'grand' && grandEntry && ownCEPool.length > 0) {
+    if (grandEntry && ownCEPool.length > 0) {
         const grandSlot = ownSlots.find(slot => String(team[slot].servant.id) === String(grandEntry.svt.id));
         if (grandSlot !== undefined && !team[grandSlot].extraCE) {
             let bestIdx = 0;
@@ -739,9 +739,25 @@ function optimize(payload, onProgress) {
     for (const key of requiredSupportCECounts.keys()) excludedSupportCEKeys.delete(key);
 
     const reject = (reason) => ({topResults: [], evaluationCount: 0, dupSkipped: 0, constraintError: reason});
-    // 每个己方冠位从者额外多一个礼装槽；当前戴冠战固定 1 个己方冠位从者，
-    // 后续支持多冠位/不限职阶时只改 grandOwnCount（页面侧 ceSlotLimit 同步）
-    const grandOwnCount = mode === 'grand' ? 1 : 0;
+    // ==================== 初始条件参数 ====================
+    // mode 只在这里换算成一组初始条件，下游一律使用这些参数——
+    // 普通 / 戴冠 / 柱子战的差异都只是这组初始条件取值的不同，不再散落 mode 分支：
+    // - grandClassFilter:      从者池按所选职阶过滤（戴冠战限定职阶，普通/柱子战为空）
+    // - requireGrandMandatory: 必选恰好 1 名职阶内冠位从者（按候选×形态循环求解）
+    // - ownExtraCESlots:       己方冠位从者的额外礼装位数上限（戴冠战固定 1，柱子战随场上冠位数）
+    // - supportExtraCESlots:   助战多出的礼装位数；supportIsGrand: 助战按冠位处理
+    const modeCtx = {
+        grandClassFilter: mode === 'grand' ? (selectedClass || '') : '',
+        requireGrandMandatory: mode === 'grand',
+        ownExtraCESlots: mode === 'grand' ? 1 : 0,
+        supportExtraCESlots: mode === 'grand' ? 1 : 0,
+        supportIsGrand: mode === 'grand'
+    };
+    // 每个己方冠位从者额外多一个礼装槽（页面侧 ceSlotLimit 按同一规则同步）
+    const grandOwnCount = modeCtx.ownExtraCESlots;
+    // 精确计分的统一入参：页面结算函数需要与 Worker 相同的 baseBond（payload 级）与全队型活动加成
+    const exactScoreOptions = {...userOptions, baseBond};
+    const partyProvidersForScoring = payload.partyProviders;
     const ownCESlotLimit = Number.isInteger(ceSlotLimit)
         ? Math.max(0, Math.min(ownServantSlots + grandOwnCount, ceSlotLimit))
         : (ownServantSlots + grandOwnCount);
@@ -768,7 +784,8 @@ function optimize(payload, onProgress) {
     }
     if (requiredOwnTotal > ownCESlotLimit) return reject('必选己方礼装数量超过礼装位上限');
 
-    const supportSlots = disableFriendSupport ? 0 : (mode === 'grand' ? 2 : 1);
+    // 助战按冠位处理时多 1 个礼装位（戴冠战/柱子战），禁用好友助战则没有助战礼装位
+    const supportSlots = disableFriendSupport ? 0 : 1 + modeCtx.supportExtraCESlots;
     const supportPoolCounts = countCEPoolByKey(finalSupportCEPool);
     let requiredSupportTotal = 0;
     for (const [key, need] of requiredSupportCECounts) {
@@ -796,11 +813,11 @@ function optimize(payload, onProgress) {
         formOverrides,
         allowedClassKeys
     });
-    // 戴冠战职阶兜底：页面已按所选职阶过滤过池子，但 payload 是外部输入，
-    // 这里按同一套 matchGrandClassFor 再校验一次（没传 selectedClass 时不改变行为）
-    if (mode === 'grand' && selectedClass) {
-        const grandFiltered = entries.filter(entry => matchGrandClassFor(entry.svt.className, selectedClass));
-        if (grandFiltered.length === 0) return reject(`当前从者池中没有符合戴冠战职阶「${selectedClass}」的从者`);
+    // 职阶限定兜底：页面已按所选职阶过滤过池子，但 payload 是外部输入，
+    // 这里按同一套 matchGrandClassFor 再校验一次（初始条件没带职阶限定时不改变行为）
+    if (modeCtx.grandClassFilter) {
+        const grandFiltered = entries.filter(entry => matchGrandClassFor(entry.svt.className, modeCtx.grandClassFilter));
+        if (grandFiltered.length === 0) return reject(`当前从者池中没有符合戴冠战职阶「${modeCtx.grandClassFilter}」的从者`);
         entries = grandFiltered;
     }
     const {traitIndex, rates} = buildTraitIndex(rawOwnCEPool, finalSupportCEPool);
@@ -906,8 +923,8 @@ function optimize(payload, onProgress) {
     const eventSelfBonus = buildEventSelfBonus(currentEvents, activeIds);
 
 
-    const grandCandidates = mode === 'grand'
-        ? (grandServants || []).filter(svt => svt && (!selectedClass || matchGrandClassFor(svt.className, selectedClass)))
+    const grandCandidates = modeCtx.requireGrandMandatory
+        ? (grandServants || []).filter(svt => svt && (!modeCtx.grandClassFilter || matchGrandClassFor(svt.className, modeCtx.grandClassFilter)))
         : [];
 
     const partyStates = buildPartyStates(payload.partyProviders || [], entries);
@@ -1248,10 +1265,9 @@ function optimize(payload, onProgress) {
                                 reservedPoints: best.mandatoryPointsById
                             };
                             const team = buildTeamPlan(result, ces, supportCEs, supportPos,
-                                dpGrandEntry, dpGrandEntry ? 'grand' : 'normal');
-                            const exactScore = mode === 'grand'
-                                ? calculateTeamBondGain(team, userOptions).totalPoints
-                                : best.total;
+                                dpGrandEntry, modeCtx.supportIsGrand);
+                            // 计分口径统一精确计算（页面结算函数），不再区分普通/戴冠
+                            const exactScore = calculateTeamBondGain(team, exactScoreOptions, partyProvidersForScoring).totalPoints;
                             const inserted = insertTopResult(constrainedResults, {
                                 totalScore: exactScore,
                                 team,
@@ -1535,10 +1551,9 @@ function optimize(payload, onProgress) {
                         reserved: []
                     };
                     const team = buildTeamPlan(result, ces, supportCEs, supportPos,
-                        dpGrandEntry, dpGrandEntry ? 'grand' : 'normal');
-                    const exactScore = mode === 'grand'
-                        ? calculateTeamBondGain(team, userOptions).totalPoints
-                        : best.total;
+                        dpGrandEntry, modeCtx.supportIsGrand);
+                    // 计分口径统一精确计算（页面结算函数），不再区分普通/戴冠
+                    const exactScore = calculateTeamBondGain(team, exactScoreOptions, partyProvidersForScoring).totalPoints;
                     const inserted = insertTopResult(topResults, {
                         totalScore: exactScore,
                         team,
@@ -1555,18 +1570,13 @@ function optimize(payload, onProgress) {
         return {topResults, evaluationCount, dupSkipped, cePruned};
     };
 
-        if (mode === 'normal') {
-            const result = runDPOptimize();
-            if (result.topResults.length === 0) {
-                result.constraintError = '当前约束下没有可行方案（检查必选从者/礼装的 Cost、礼装位与职阶限制）';
-            }
-            return result;
-        }
-        if (mode === 'grand') {
+        // 必选冠位（戴冠战初始条件）：按「候选从者 × 全部可用形态」逐个求解后合并——
+        // 与普通必选从者走同一套形态枚举语义，不再对冠位做「只取首个形态」的特殊处理
+        if (modeCtx.requireGrandMandatory) {
             const grandEntriesBySvt = new Map();
             for (const grand of grandCandidates) {
-                const entry = entries.find(item => String(item.svt.id) === String(grand.id) && !item.is15);
-                if (!entry) {
+                const forms = entries.filter(item => String(item.svt.id) === String(grand.id));
+                if (forms.length === 0) {
                     return {
                         topResults: [],
                         evaluationCount: 0,
@@ -1575,19 +1585,21 @@ function optimize(payload, onProgress) {
                         constraintError: `冠位从者 ${grand.name || grand.id} 在当前池中没有可用形态`
                     };
                 }
-                grandEntriesBySvt.set(String(grand.id), entry);
+                grandEntriesBySvt.set(String(grand.id), forms);
             }
             const merged = [];
             let evaluationCount = 0;
             let dupSkipped = 0;
             let cePruned = 0;
             for (const grand of grandCandidates) {
-                const result = runDPOptimize(grandEntriesBySvt.get(String(grand.id)));
-                evaluationCount += result.evaluationCount;
-                dupSkipped += result.dupSkipped;
-                cePruned += result.cePruned || 0;
-                for (const item of result.topResults) {
-                    insertTopResult(merged, item);
+                for (const grandEntry of grandEntriesBySvt.get(String(grand.id))) {
+                    const result = runDPOptimize(grandEntry);
+                    evaluationCount += result.evaluationCount;
+                    dupSkipped += result.dupSkipped;
+                    cePruned += result.cePruned || 0;
+                    for (const item of result.topResults) {
+                        insertTopResult(merged, item);
+                    }
                 }
             }
             return {
@@ -1600,6 +1612,11 @@ function optimize(payload, onProgress) {
                 } : {})
             };
         }
+        const result = runDPOptimize();
+        if (result.topResults.length === 0) {
+            result.constraintError = '当前约束下没有可行方案（检查必选从者/礼装的 Cost、礼装位与职阶限制）';
+        }
+        return result;
 }
 
 if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {

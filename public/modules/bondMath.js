@@ -426,8 +426,8 @@ export function readUserOptions() {
     let ownUniversal25Max = parseInt(document.getElementById('own-universal-2_5-max')?.value) || 3;
     ownUniversal25Max = Math.max(1, Math.min(3, ownUniversal25Max));
 
-    // 2% 通用礼装（英灵极点系列）：普通模式最多 6 张，戴冠战（每个冠位从者多一个礼装槽）最多 12 张
-    const bond2ModeMax = (window.currentTeamMode === 'grand') ? 12 : 6;
+    // 2% 通用礼装（英灵极点系列）：普通模式最多 6 张；戴冠战 = 6 从者位 + 1 额外礼装位 = 7 张
+    const bond2ModeMax = (window.currentTeamMode === 'grand') ? 7 : 6;
     let ownBond2Max = parseInt(document.getElementById('own-bond-2-max')?.value) || 6;
     ownBond2Max = Math.max(1, Math.min(bond2ModeMax, ownBond2Max));
 
@@ -752,7 +752,7 @@ function pickBestFormForCraftEssences(servant, traitCEList) {
  *                      每个元素结构：{ servant: {...}, ce: {...}, isSupport: boolean }
  * @returns {Object} - 包含总牵绊获取量和详细计算信息
  */
-export function calculateTeamBondGain(team, userOptions = null) {
+export function calculateTeamBondGain(team, userOptions = null, partyProviders = null) {
     if (!team || !Array.isArray(team)) {
         return {
             totalBondGain: 0,
@@ -769,6 +769,39 @@ export function calculateTeamBondGain(team, userOptions = null) {
     const currentEvents = window.currentEvents || [];
     const memberCount = Math.min(team.length, TEAM_SIZE);
     const details = [];
+
+    // 全队型活动加成（evt.partyBonus）：提供者在队时全队生效，与 Worker 的 partyStates 同一口径。
+    // 显式传入 partyProviders（优化器 payload）优先；否则从当前勾选活动自动收集（页面展示路径）
+    const partyPercentBySvt = new Map();
+    const providerList = partyProviders == null
+        ? (() => {
+            const list = [];
+            currentEvents.forEach(evt => {
+                if (!activeIds.has(String(evt.id)) || !Array.isArray(evt.partyBonus)) return;
+                evt.partyBonus.forEach(item => {
+                    if (item && item.svtId) list.push({svtId: item.svtId, percent: Number(item.value) || 0});
+                });
+            });
+            return list;
+        })()
+        : partyProviders;
+    for (const item of providerList) {
+        if (!item) continue;
+        const id = String(item.svtId);
+        const pct = Number(item.percent ?? item.value) || 0;
+        partyPercentBySvt.set(id, (partyPercentBySvt.get(id) || 0) + pct);
+    }
+    let partyPercentPoints = 0;
+    if (partyPercentBySvt.size > 0) {
+        const ownIds = new Set();
+        for (let i = 0; i < memberCount; i++) {
+            const m = team[i];
+            if (m && m.servant && !m.isSupport) ownIds.add(String(m.servant.id));
+        }
+        for (const [id, pct] of partyPercentBySvt) {
+            if (ownIds.has(id)) partyPercentPoints += pct;
+        }
+    }
 
     // 1. 收集队伍中所有牵绊礼装。特性礼装的效果对全体匹配成员生效，与佩戴者无关
     const traitCEList = [];
@@ -919,7 +952,7 @@ export function calculateTeamBondGain(team, userOptions = null) {
         const earnsBond = isUpgradable && !isSvt15;
         // 浮点百分比会有 44.99999999999999 这种误差，直接 floor 会少 1 点基础羁绊；
         // 先按 1e-6 精度归一（仍保留 2.5% 这类小数加成）
-        const percentPoints = Math.round((totalCeBonus + eventBonusPercent / 100) * 100 * 1e6) / 1e6;
+        const percentPoints = Math.round((totalCeBonus + partyPercentPoints / 100 + eventBonusPercent / 100) * 100 * 1e6) / 1e6;
         // 固定值（英灵肖像 +50）在位次倍率之后结算，不会被前排/助战倍率放大
         const points = earnsBond
             ? computeServantPoints({
@@ -932,7 +965,7 @@ export function calculateTeamBondGain(team, userOptions = null) {
             : 0;
 
         // 兼容旧的"倍率"显示口径
-        let finalBondGain = (1 + totalCeBonus + svtBond15Bonus + eventBonusPercent / 100) * finalMultiplier;
+        let finalBondGain = (1 + totalCeBonus + svtBond15Bonus + partyPercentPoints / 100 + eventBonusPercent / 100) * finalMultiplier;
         if (!earnsBond) finalBondGain = 0;
 
         adjustedTotalBondGain += finalBondGain;
