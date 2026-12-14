@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { optimize, buildCEDominance, comboIsDominated, solveExactPositionAssignment } from '../public/optimal-bond-worker.js';
+import { optimize, prepareOptimization, encodePreparedForTransfer, buildCEDominance, comboIsDominated, solveExactPositionAssignment } from '../public/optimal-bond-worker.js';
 import { computeServantPoints } from '../public/modules/teamBondScore.js';
 import { matchesBondCETrait, getTraitCEBonusRate } from '../public/modules/bondBonusRules.js';
 
@@ -922,4 +922,42 @@ test('DFS 层礼装支配剪枝与关闭支配剪枝的最优分一致', () => {
     const reqWithoutDom = optimize({...requiredPayload, cedominance: false});
     assert.ok(reqWithDom.topResults.length > 0 && reqWithoutDom.topResults.length > 0);
     assert.equal(reqWithDom.topResults[0].totalScore, reqWithoutDom.topResults[0].totalScore);
+});
+
+test('准备 Worker 流程：准备结果编码→结构化克隆→分片 DP 与直接调用一致', () => {
+    const servants = Array.from({length: 5}, (_, i) => makeServant({id: 900 + i, name: 'prep' + i, cost: 8}));
+    const cePool = [
+        {type: 'universal', universalType: 'chaldea_lunchtime', cost: 12},
+        {type: 'universal', universalType: 'bond_5_ce', cost: 12},
+        {type: 'universal', universalType: 'universal_2_5', cost: 12},
+        {type: 'universal', universalType: 'bond_2_ce', cost: 9}
+    ];
+    const payload = {
+        costLimit: 80, cePool, supportCEPool: [], servantPool: servants,
+        mode: 'normal', grandServants: [], currentEvents: [], baseBond: 1000,
+        partyProviders: [], constraints: {},
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    };
+    const full = optimize(payload);
+    assert.ok(full.topResults.length > 0);
+    const shardCount = 3;
+    const prepared = prepareOptimization(payload);
+    assert.ok(!prepared.constraintError && !prepared.earlyResult);
+    const encoded = encodePreparedForTransfer(prepared, shardCount);
+    // 模拟 postMessage 的结构化克隆（prepared 内只有可克隆的 Map/Set/数组/普通对象/TypedArray）
+    const wireBase = structuredClone(encoded.base);
+    assert.ok(!('combos' in wireBase), '传输格式不应包含原始组合对象');
+    const parts = encoded.comboShards.map(shard =>
+        optimize({prepared: {...wireBase, shardCombos: structuredClone(shard)}}));
+    const merged = parts.flatMap(part => part.topResults || []);
+    assert.ok(merged.length > 0);
+    assert.equal(Math.max(...merged.map(row => row.totalScore)), full.topResults[0].totalScore);
+    assert.equal(parts.reduce((sum, part) => sum + part.evaluationCount, 0), full.evaluationCount);
+
+    // 错误传播：准备阶段直接返回 constraintError，不应进入 DP
+    const badPrepared = prepareOptimization({...payload, constraints: {requiredServantIds: ['9999']}});
+    assert.ok(badPrepared.constraintError);
+    const badResult = optimize({prepared: badPrepared});
+    assert.equal(badResult.topResults.length, 0);
+    assert.ok(badResult.constraintError);
 });

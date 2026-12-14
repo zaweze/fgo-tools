@@ -675,7 +675,10 @@ function buildPartyStates(providers, entries) {
     return states;
 }
 
-function optimize(payload, onProgress) {
+// ==================== 准备阶段：与分片、DP 无关的共享预处理 ====================
+// 由「准备 Worker」计算一次，结果（含组合）发给各 DP Worker；直接调用 optimize(payload) 时
+// 也会走这里（保持测试/单线程调用方式不变）。
+function prepareOptimization(payload) {
     const {
         costLimit,
         ceSlotLimit,
@@ -692,13 +695,9 @@ function optimize(payload, onProgress) {
         servantSlotLocks = {},
         ceSlotLocks = {},
         userOptions = {}
-    } = payload;
+    } = payload || {};
 
-    // 与页面结算函数共用同一份当前活动数据（Worker 里没有 window）
-    if (typeof window === 'undefined') globalThis.window = {};
-    globalThis.window.currentEvents = currentEvents;
-
-    const baseBond = Math.max(1, Number(payload.baseBond ?? userOptions.baseBond) || 1000);
+    const baseBond = Math.max(1, Number((payload && payload.baseBond) ?? userOptions.baseBond) || 1000);
     const activeIds = new Set(Array.from(userOptions.activeEventIds || []).map(String));
     const supportPositions = Number.isInteger(supportSlot) && supportSlot >= 0 && supportSlot < 6
         ? [supportSlot]
@@ -712,7 +711,7 @@ function optimize(payload, onProgress) {
         possibleSupportPositions.push(activePositions[Math.min(2, activePositions.length - 1)]);
     }
     if (activePositions.length === 0) {
-        return {topResults: [{totalScore: 0, team: new Array(6).fill(null), supportCEs: [], supportPos: 0}], evaluationCount: 1, dupSkipped: 0, cePruned: 0};
+        return {earlyResult: {topResults: [{totalScore: 0, team: new Array(6).fill(null), supportCEs: [], supportPos: 0}], evaluationCount: 1, dupSkipped: 0, cePruned: 0}};
     }
     // 己方可用从者位 = 可用位 − 好友助战位（禁用好友助战时为 0）
     const supportSlotCount = disableFriendSupport ? 0 : 1;
@@ -720,26 +719,6 @@ function optimize(payload, onProgress) {
     // 计分用的助战位：禁用好友助战时用 null 表示「没有助战位」，
     // 这样 buildTeamPlan 的 availableSlots 不会白扣一个位置，位次倍率也会给满 6 个
     const supportScoringPositions = disableFriendSupport ? [null] : possibleSupportPositions;
-    CONTEXT = {baseBond, inactiveSlots: inactiveSet, ceSlotLocks, disableFriendSupport: !!disableFriendSupport};
-    CONTEXT.servantSlotLocks = {};
-    for (const [slot, lock] of Object.entries(servantSlotLocks || {})) {
-        if (lock && lock.svtId !== undefined) CONTEXT.servantSlotLocks[String(lock.svtId)] = Number(slot);
-    }
-
-    // 进度上报：每次评估计一次，每满 1024 次检查一次时间，≥250ms 才回调，
-    // 避免高频 postMessage 刷爆页面（按钮显示「计算中 (N)」）
-    let progressTicks = 0;
-    let lastProgressMs = 0;
-    const tickProgress = () => {
-        if (typeof onProgress !== 'function') return;
-        progressTicks++;
-        if ((progressTicks & 1023) !== 0) return;
-        const now = Date.now();
-        if (now - lastProgressMs < 250) return;
-        lastProgressMs = now;
-        onProgress(progressTicks);
-    };
-
 
     // ==================== 搜索约束 ====================
     const constraints = payload.constraints || {};
@@ -756,7 +735,7 @@ function optimize(payload, onProgress) {
     const excludedSupportCEKeys = new Set((supportCEConstraint.excluded || []).map(ceConstraintKey).filter(Boolean));
     for (const key of requiredSupportCECounts.keys()) excludedSupportCEKeys.delete(key);
 
-    const reject = (reason) => ({topResults: [], evaluationCount: 0, dupSkipped: 0, constraintError: reason});
+    const reject = (reason) => ({constraintError: reason});
     // ==================== 初始条件参数 ====================
     // mode 只在这里换算成一组初始条件，下游一律使用这些参数——
     // 普通 / 戴冠 / 柱子战的差异都只是这组初始条件取值的不同，不再散落 mode 分支：
@@ -1157,6 +1136,137 @@ function optimize(payload, onProgress) {
     buildRequiredAssignments(0, []);
     const hasRequired = requiredLists.length > 0;
     const hasPartyProvider = partyStates.some(state => state.entries.length > 0);
+    return {
+        modeCtx,
+        costLimit,
+        baseBond,
+        activePositions,
+        supportSlotCount,
+        ownServantSlots,
+        supportScoringPositions,
+        activeOwnSlotCount,
+        inactiveSlots: [...inactiveSet],
+        ceSlotLocks,
+        disableFriendSupport: !!disableFriendSupport,
+        servantSlotLocks,
+        exactScoreOptions,
+        partyProvidersForScoring,
+        currentEvents,
+        entries,
+        formsBySvt,
+        traitIndex,
+        rates,
+        supportCombos,
+        groups,
+        grandPoolIds,
+        eventSelfBonus,
+        grandCandidates,
+        partyStates,
+        requiredAssignments,
+        hasRequired,
+        hasPartyProvider,
+        combos: allCombos,
+        cePruned
+    };
+}
+
+/**
+ * 准备 Worker → DP Worker 的传输格式（压缩序列化）：
+ * - 组合不传 CE 对象引用，只传 CE 去重池 + 平铺下标；freePrefix / ceCost 由 DP Worker 按 CE.cost 重算
+ * - 组合按 ordinal % shardCount 预先切好，各 DP Worker 只收自己那一份
+ * - 大对象池（servantPool/cePool/constraints 等）不再发给 DP Worker
+ */
+function encodePreparedForTransfer(prepared, shardCount) {
+    const cePool = [];
+    const ceIndex = new Map();
+    const indexOf = (ce) => {
+        let idx = ceIndex.get(ce);
+        if (idx === undefined) {
+            idx = cePool.length;
+            ceIndex.set(ce, idx);
+            cePool.push(ce);
+        }
+        return idx;
+    };
+    const perShardIdx = Array.from({length: shardCount}, () => []);
+    const perShardOffsets = Array.from({length: shardCount}, () => [0]);
+    for (let ordinal = 0; ordinal < prepared.combos.length; ordinal++) {
+        const shard = ordinal % shardCount;
+        for (const ce of prepared.combos[ordinal].ces) perShardIdx[shard].push(indexOf(ce));
+        perShardOffsets[shard].push(perShardIdx[shard].length);
+    }
+    const comboShards = perShardIdx.map((idxList, shard) => ({
+        ceIdx: Uint32Array.from(idxList),
+        offsets: Uint32Array.from(perShardOffsets[shard])
+    }));
+    const {combos, ...base} = prepared;
+    return {base: {...base, comboCePool: cePool}, comboShards};
+}
+
+function decodeComboShard(shardData, cePool) {
+    const {ceIdx, offsets} = shardData;
+    const count = offsets.length - 1;
+    const combos = new Array(count);
+    for (let c = 0; c < count; c++) {
+        const ces = [];
+        for (let j = offsets[c]; j < offsets[c + 1]; j++) ces.push(cePool[ceIdx[j]]);
+        let ceCost = 0;
+        for (const ce of ces) ceCost += (ce.cost || 12);
+        const sortedDesc = ces.map(ce => ce.cost || 12).sort((a, b) => b - a);
+        const freePrefix = [0];
+        for (const price of sortedDesc) freePrefix.push(freePrefix[freePrefix.length - 1] + price);
+        combos[c] = {ces, ceCost, freePrefix};
+    }
+    return combos;
+}
+
+function optimize(payload, onProgress) {
+    if (payload && payload.prepared) {
+        return solvePrepared(payload.prepared, onProgress, null);
+    }
+    const prepared = prepareOptimization(payload || {});
+    return solvePrepared(prepared, onProgress, (payload && payload.shard) || null);
+}
+
+function solvePrepared(prepared, onProgress, directShard = null) {
+    if (!prepared) {
+        return {topResults: [], evaluationCount: 0, dupSkipped: 0, constraintError: '缺少预处理数据'};
+    }
+    if (prepared.constraintError) {
+        return {topResults: [], evaluationCount: 0, dupSkipped: 0, constraintError: prepared.constraintError};
+    }
+    if (prepared.earlyResult) return prepared.earlyResult;
+    const {
+        modeCtx, costLimit, baseBond, activePositions, supportSlotCount,
+        supportScoringPositions, activeOwnSlotCount, inactiveSlots, ceSlotLocks,
+        disableFriendSupport, servantSlotLocks, exactScoreOptions, partyProvidersForScoring,
+        currentEvents, entries, traitIndex, rates, supportCombos, groups,
+        grandPoolIds, eventSelfBonus, grandCandidates, partyStates, requiredAssignments,
+        hasRequired, hasPartyProvider, cePruned
+    } = prepared;
+
+    if (typeof window === 'undefined') globalThis.window = {};
+    globalThis.window.currentEvents = currentEvents || [];
+    CONTEXT = {baseBond, inactiveSlots: new Set(inactiveSlots || []), ceSlotLocks: ceSlotLocks || {}, disableFriendSupport: !!disableFriendSupport};
+    CONTEXT.servantSlotLocks = {};
+    for (const [slot, lock] of Object.entries(servantSlotLocks || {})) {
+        if (lock && lock.svtId !== undefined) CONTEXT.servantSlotLocks[String(lock.svtId)] = Number(slot);
+    }
+
+    // 进度上报：每次评估计一次，每满 1024 次检查一次时间，≥250ms 才回调，
+    // 避免高频 postMessage 刷爆页面（按钮显示「计算中 (N)」）
+    let progressTicks = 0;
+    let lastProgressMs = 0;
+    const tickProgress = () => {
+        if (typeof onProgress !== 'function') return;
+        progressTicks++;
+        if ((progressTicks & 1023) !== 0) return;
+        const now = Date.now();
+        if (now - lastProgressMs < 250) return;
+        lastProgressMs = now;
+        onProgress(progressTicks);
+    };
+
     // 允许少人队：空槽用 0 收益、0 Cost 的占位候选补满，出队时再剔除
     const dummyCandidates = Array.from({length: 6}, (_, index) => ({
         dummy: true,
@@ -1182,17 +1292,28 @@ function optimize(payload, onProgress) {
         candidates: dummyCandidates
     });
 
-    // 礼装组合按 shard 切片：本 Worker 只处理 ordinal % count === index 的组合。
-    // 约束路径与无约束路径共用同一份切片（此前约束路径忽略 shard，每个 Worker 全量重复计算）。
-    const dpShard = payload.shard || null;
-    const shardCombos = [];
-    {
+    // 组合来源：准备 Worker 发来的紧凑分片（shardCombos 已切好），或直接调用时的全量 combos + shard
+    let shardCombos;
+    if (prepared.shardCombos) {
+        shardCombos = decodeComboShard(prepared.shardCombos, prepared.comboCePool || []);
+    } else {
+        shardCombos = [];
+        const dpShard = directShard || prepared.shard || null;
         let ordinal = 0;
-        for (const combo of allCombos) {
+        for (const combo of prepared.combos || []) {
             if (!dpShard || dpShard.count <= 1 || (ordinal % dpShard.count) === dpShard.index) {
                 shardCombos.push(combo);
             }
             ordinal++;
+        }
+    }
+    let formsBySvt = prepared.formsBySvt;
+    if (!formsBySvt) {
+        formsBySvt = new Map();
+        for (const entry of entries) {
+            const key = String(entry.svt.id);
+            if (!formsBySvt.has(key)) formsBySvt.set(key, []);
+            formsBySvt.get(key).push(entry);
         }
     }
 
@@ -1916,9 +2037,21 @@ function optimize(payload, onProgress) {
 
 if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
     self.onmessage = function (e) {
-        const {action, payload} = e.data || {};
-        if (action !== 'calculate') return;
+        const {action, payload, shardCount} = e.data || {};
         try {
+            if (action === 'prepare') {
+                // 准备 Worker：只做共享预处理 + 压缩编码（不含 DP）
+                const prepared = prepareOptimization(payload || {});
+                if (prepared.constraintError) {
+                    self.postMessage({status: 'prepared', data: {constraintError: prepared.constraintError}});
+                } else if (prepared.earlyResult) {
+                    self.postMessage({status: 'prepared', data: {earlyResult: prepared.earlyResult}});
+                } else {
+                    self.postMessage({status: 'prepared', data: encodePreparedForTransfer(prepared, Math.max(1, shardCount || 1))});
+                }
+                return;
+            }
+            if (action !== 'calculate') return;
             const result = optimize(payload, count => {
                 self.postMessage({status: 'progress', data: {count}});
             });
@@ -1929,4 +2062,4 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
     };
 }
 
-export {optimize, buildEntries, buildCEDominance, comboIsDominated, solveExactPositionAssignment};
+export {optimize, prepareOptimization, encodePreparedForTransfer, buildEntries, buildCEDominance, comboIsDominated, solveExactPositionAssignment};

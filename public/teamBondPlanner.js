@@ -988,34 +988,74 @@ function calculateOptimalBond() {
         algorithm: 'dp'
     };
 
-    try {
-        for (let i = 0; i < shardCount; i++) {
-            // Worker 与页面资源共用 config.js 的 assetVersion（由 index.html 注入 window.__ASSET_VERSION__），
-            // 以后只改 config.js 一处即可让 Worker 一起换新，避免版本号对不上
-            const worker = new Worker(`/optimal-bond-worker.js?v=${window.__ASSET_VERSION__ || '0'}`, { type: 'module' });
-            activeWorkers.push(worker);
-            worker.onmessage = (e) => {
-                const data = e.data || {};
-                if (data.status === 'done') {
-                    shardResults[i] = data.data;
-                    finishedShards++;
-                    if (finishedShards === shardCount) finalizeCalc();
-                } else if (data.status === 'error') {
-                    failCalc('高性能计算过程中发生错误: ' + data.error);
-                } else if (data.status === 'progress') {
-                    shardProgress[i] = data.data.count || 0;
-                    if (btnCalculate) {
-                        const total = shardProgress.reduce((sum, count) => sum + count, 0);
-                        btnCalculate.innerHTML = `⚙️ 计算中 (${total})...`;
+    // 准备 Worker：共享预处理只算一次（entries/剪枝/supportCombos/partyStates/礼装组合枚举），
+    // 完成后按分片下发紧凑数据，DP Worker 只做自己那一份组合的选人 DP。
+    // Worker 与页面资源共用 config.js 的 assetVersion（由 index.html 注入 window.__ASSET_VERSION__）
+    const workerUrl = `/optimal-bond-worker.js?v=${window.__ASSET_VERSION__ || '0'}`;
+    const spawnDpWorkers = (prepared) => {
+        const base = prepared.base;
+        const comboShards = prepared.comboShards || [];
+        try {
+            for (let i = 0; i < shardCount; i++) {
+                const worker = new Worker(workerUrl, { type: 'module' });
+                activeWorkers.push(worker);
+                worker.onmessage = (e) => {
+                    const data = e.data || {};
+                    if (data.status === 'done') {
+                        shardResults[i] = data.data;
+                        finishedShards++;
+                        if (finishedShards === shardCount) finalizeCalc();
+                    } else if (data.status === 'error') {
+                        failCalc('高性能计算过程中发生错误: ' + data.error);
+                    } else if (data.status === 'progress') {
+                        shardProgress[i] = data.data.count || 0;
+                        if (btnCalculate) {
+                            const total = shardProgress.reduce((sum, count) => sum + count, 0);
+                            btnCalculate.innerHTML = `⚙️ 计算中 (${total})...`;
+                        }
                     }
-                }
-            };
-            worker.onerror = () => failCalc('计算模块加载失败，请刷新页面后重试');
-            worker.postMessage({
-                action: 'calculate',
-                payload: {...basePayload, shard: {index: i, count: shardCount}}
-            });
+                };
+                worker.onerror = () => failCalc('计算模块加载失败，请刷新页面后重试');
+                worker.postMessage({
+                    action: 'calculate',
+                    payload: {prepared: {...base, shardCombos: comboShards[i]}}
+                });
+            }
+        } catch (err) {
+            console.error('创建优化器 Worker 失败:', err);
+            failCalc('计算模块加载失败，请刷新页面后重试');
         }
+    };
+
+    try {
+        const prepWorker = new Worker(workerUrl, { type: 'module' });
+        activeWorkers.push(prepWorker);
+        prepWorker.onmessage = (e) => {
+            const data = e.data || {};
+            if (data.status === 'error') {
+                failCalc('高性能计算过程中发生错误: ' + data.error);
+                return;
+            }
+            if (data.status !== 'prepared') return;
+            // 准备阶段完成：回收准备 Worker（错误路径也先清掉，避免 stopActiveCalc 重复清理）
+            const prepIndex = activeWorkers.indexOf(prepWorker);
+            if (prepIndex >= 0) activeWorkers.splice(prepIndex, 1);
+            try { prepWorker.terminate(); } catch (err) { /* 已结束 */ }
+            const prepared = data.data || {};
+            if (prepared.constraintError) {
+                failCalc(prepared.constraintError);
+                return;
+            }
+            if (prepared.earlyResult) {
+                shardResults[0] = prepared.earlyResult;
+                finishedShards = shardCount;
+                finalizeCalc();
+                return;
+            }
+            spawnDpWorkers(prepared);
+        };
+        prepWorker.onerror = () => failCalc('计算模块加载失败，请刷新页面后重试');
+        prepWorker.postMessage({action: 'prepare', payload: basePayload, shardCount});
     } catch (err) {
         console.error('创建优化器 Worker 失败:', err);
         failCalc('计算模块加载失败，请刷新页面后重试');
