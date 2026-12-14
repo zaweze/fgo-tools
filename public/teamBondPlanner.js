@@ -208,7 +208,7 @@ function updateTeamDisplay(team) {
                     // 助战从者 - 水蓝色背景
                     slotServant.style.backgroundImage = 'none';
                     slotServant.style.backgroundColor = '#87CEEB'; // 水蓝色
-            if (currentTeamMode === 'grand') {
+            if (currentTeamMode === 'grand' || currentTeamMode === 'pillar') {
                 let supportGrand = slotServant.querySelector('.grand-badge');
                 if (!supportGrand) {
                     supportGrand = document.createElement('div');
@@ -818,12 +818,12 @@ function calculateOptimalBond() {
     const customCECostTotal = customCEs.reduce((sum, ce) => sum + (Number(ce.cost) || 0), 0);
     const effectiveCostLimit = Math.max(0, costLimit - customCECostTotal);
     // 己方可用从者位 = 6 − 不可用位（系统助战/禁用）− 好友助战位（0 或 1）
-    // 己方礼装位   = 己方从者位 + 每个己方冠位从者的额外礼装位
-    //                当前戴冠战固定 1 个己方冠位从者；后续支持多冠位/不限职阶时只改 grandOwnCount
+    // 己方礼装位   = 己方从者位 + 每个己方冠位从者的额外礼装位（取上限）
+    //                戴冠战固定 1；柱子战 = 己方从者位数（全员冠位时每人都多 1 位）
     const inactiveSlotCount = slotPlans.filter(plan => plan.role === 'system' || plan.role === 'disabled').length;
     const supportSlotCount = userOptions.disableFriendSupport ? 0 : 1;
     const ownServantSlots = Math.max(0, 6 - inactiveSlotCount - supportSlotCount);
-    const grandOwnCount = currentTeamMode === 'grand' ? 1 : 0;
+    const grandOwnCount = currentTeamMode === 'grand' ? 1 : (currentTeamMode === 'pillar' ? ownServantSlots : 0);
     const ceSlotLimit = Math.max(0, ownServantSlots + grandOwnCount - customOwnCECount);
     const cePool = buildOwnCEPool(userOptions);
     const supportCEPool = buildSupportCEPool(userOptions);
@@ -868,7 +868,8 @@ function calculateOptimalBond() {
         alert(`必选己方礼装共 ${requiredOwnTotal} 张，超过礼装位上限 ${ceSlotLimit} 张`);
         return null;
     }
-    const supportSlots = currentTeamMode === 'grand' ? 2 : 1;
+    // 助战按冠位处理时多 1 个礼装位（戴冠战 / 柱子战：柱子战的助战也设定为冠位）
+    const supportSlots = currentTeamMode === 'grand' || currentTeamMode === 'pillar' ? 2 : 1;
     const requiredSupportTotal = validateRequiredCEs(constraints.supportCE.required, effectiveSupportCEPool, '助战');
     if (requiredSupportTotal === null) return null;
     if (requiredSupportTotal > supportSlots) {
@@ -1147,10 +1148,12 @@ function initModeToggle() {
                         ownBond5MaxInput.value = 5;
                     }
                 }
+                // 2% 通用礼装上限：普通 6；柱子战 12（6 从者位 × 2 个礼装位）
+                const bond2Max = currentTeamMode === 'pillar' ? 12 : 6;
                 if (ownBond2MaxInput) {
-                    ownBond2MaxInput.max = 6;
-                    if (parseInt(ownBond2MaxInput.value) > 6) {
-                        ownBond2MaxInput.value = 6;
+                    ownBond2MaxInput.max = bond2Max;
+                    if (parseInt(ownBond2MaxInput.value) > bond2Max) {
+                        ownBond2MaxInput.value = bond2Max;
                     }
                 }
             }
@@ -3145,7 +3148,8 @@ function clearSlotCE(index, field = 'ce') {
 
 function ensureGrandSupportExtraCE(index) {
     const plan = slotPlans[index];
-    if (currentTeamMode !== 'grand' || !plan) return;
+    // 柱子战同样按「冠位从者/助战冠位」多一个额外礼装位
+    if ((currentTeamMode !== 'grand' && currentTeamMode !== 'pillar') || !plan) return;
     const svt = plan.servantId ? allServants.find(item => String(item.id) === String(plan.servantId)) : null;
     const isGrand = plan.role === 'support' || (svt && (svt.isGrandSvt === true || svt.isGrandSvt === 'true' || svt.isGrandSvt === 1 || svt.isGrandSvt === '1'));
     if (!isGrand) return;
@@ -3267,7 +3271,7 @@ function renderSlotPreview(index) {
         if (slotServant) {
             slotServant.style.backgroundImage = 'none';
             slotServant.style.backgroundColor = '#87CEEB';
-            if (currentTeamMode === 'grand') {
+            if (currentTeamMode === 'grand' || currentTeamMode === 'pillar') {
                 let previewGrand = slotServant.querySelector('.grand-badge');
                 if (!previewGrand) {
                     previewGrand = document.createElement('div');
@@ -3312,7 +3316,8 @@ function renderSlotPreview(index) {
             } else if (previewFormBadge) {
                 previewFormBadge.remove();
             }
-            const previewGrand = currentTeamMode === 'grand' && (svt.isGrandSvt === true || svt.isGrandSvt === 'true' || svt.isGrandSvt === 1 || svt.isGrandSvt === '1');
+            const previewGrand = (currentTeamMode === 'grand' || currentTeamMode === 'pillar')
+                && (svt.isGrandSvt === true || svt.isGrandSvt === 'true' || svt.isGrandSvt === 1 || svt.isGrandSvt === '1');
             let previewGrandBadge = slotServant.querySelector('.grand-badge');
             if (previewGrand) {
                 if (!previewGrandBadge) {

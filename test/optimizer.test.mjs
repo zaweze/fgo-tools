@@ -567,6 +567,66 @@ test('DP handles grand mode like enumeration', () => {
     assert.ok(dp.topResults[0].team.some(m => m && String(m.servant.id) === '99'));
 });
 
+test('柱子战：每个上场冠位从者各多1个免费额外礼装位，普通从者没有', () => {
+    const grandA = makeServant({id: 31, name: '冠位A', cost: 12});
+    grandA.isGrandSvt = true;
+    const grandB = makeServant({id: 32, name: '冠位B', cost: 12});
+    grandB.isGrandSvt = true;
+    const grandC = makeServant({id: 33, name: '冠位C', cost: 12});
+    grandC.isGrandSvt = true;
+    const normalD = makeServant({id: 34, name: '普通D', cost: 12});
+    const cePool = [
+        {type: 'universal', universalType: 'chaldea_lunchtime', cost: 12},
+        {type: 'universal', universalType: 'bond_5_ce', cost: 12},
+        {type: 'universal', universalType: 'universal_2_5', cost: 12},
+        {type: 'universal', universalType: 'bond_2_ce', cost: 9}
+    ];
+    const payload = {
+        costLimit: 60,
+        cePool,
+        supportCEPool: [],
+        servantPool: [grandA, grandB, grandC, normalD],
+        mode: 'pillar',
+        baseBond: 1000,
+        constraints: {},
+        userOptions: {servantOwned: true, servantUpgradable: true}
+    };
+
+    const pillar = optimize(payload);
+    assert.ok(pillar.topResults.length > 0);
+    const ownMembers = pillar.topResults[0].team.filter(m => m && !m.isSupport);
+    const grandMembers = ownMembers.filter(m => m.servant.isGrandSvt);
+    assert.ok(grandMembers.length >= 1, '队伍里应有冠位从者');
+    for (const member of grandMembers) {
+        assert.ok(member.extraCE, `冠位从者 ${member.servant.name} 应拿到额外礼装位`);
+    }
+    for (const member of ownMembers) {
+        if (!member.servant.isGrandSvt) assert.ok(!member.extraCE, '普通从者不应有额外礼装位');
+    }
+
+    // 免费位的价值：4 人 + 4 张礼装的净 Cost = 48 + (45−36) = 57 ≤ 60；
+    // 普通模式同预算只能 4 人 0 礼装或 3 人 1 礼装 → 柱子战必须严格更强
+    const normal = optimize({...payload, mode: 'normal'});
+    assert.ok(normal.topResults.length > 0);
+    assert.ok(pillar.topResults[0].totalScore > normal.topResults[0].totalScore,
+        `pillar=${pillar.topResults[0].totalScore} normal=${normal.topResults[0].totalScore}`);
+
+    // 池里没有冠位从者时，柱子战退化为普通模式（额外位数为 0，计分完全一致）
+    const noGrandPool = [normalD, makeServant({id: 35, name: '普通E', cost: 12}), makeServant({id: 36, name: '普通F', cost: 12})];
+    const pillarNoGrand = optimize({...payload, servantPool: noGrandPool});
+    const normalNoGrand = optimize({...payload, servantPool: noGrandPool, mode: 'normal'});
+    assert.equal(pillarNoGrand.topResults[0].totalScore, normalNoGrand.topResults[0].totalScore);
+
+    // 必选从者 → 走约束 DP 路径：该路径的 g 状态维同样生效（必选在队、冠位仍拿额外位）
+    const constrained = optimize({...payload, constraints: {requiredServantIds: ['34']}});
+    assert.ok(constrained.topResults.length > 0);
+    const constrainedOwn = constrained.topResults[0].team.filter(m => m && !m.isSupport);
+    assert.ok(constrainedOwn.some(m => String(m.servant.id) === '34'), '必选从者应在队中');
+    for (const member of constrainedOwn) {
+        if (member.servant.isGrandSvt) assert.ok(member.extraCE, '约束路径下冠位从者也应拿到额外礼装位');
+    }
+});
+
 test('DP handles multi-form required servant', () => {
     const required = makeServant({
         id: 201,

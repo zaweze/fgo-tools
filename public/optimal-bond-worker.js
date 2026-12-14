@@ -768,9 +768,10 @@ function optimize(payload, onProgress) {
     const modeCtx = {
         grandClassFilter: mode === 'grand' ? (selectedClass || '') : '',
         requireGrandMandatory: mode === 'grand',
-        ownExtraCESlots: mode === 'grand' ? 1 : 0,
-        supportExtraCESlots: mode === 'grand' ? 1 : 0,
-        supportIsGrand: mode === 'grand'
+        // 柱子战：每个上场冠位从者各多 1 个礼装位 → 队内额外礼装位上限 = 己方从者位数（全员冠位时即 12 槽）
+        ownExtraCESlots: mode === 'grand' ? 1 : (mode === 'pillar' ? ownServantSlots : 0),
+        supportExtraCESlots: mode === 'grand' || mode === 'pillar' ? 1 : 0,
+        supportIsGrand: mode === 'grand' || mode === 'pillar'
     };
     // 每个己方冠位从者额外多一个礼装槽（页面侧 ceSlotLimit 按同一规则同步）
     const grandOwnCount = modeCtx.ownExtraCESlots;
@@ -938,6 +939,12 @@ function optimize(payload, onProgress) {
         groups.set(cost, list.slice(0, STATIC_CANDIDATES_PER_COST));
     }
 
+    // 池内冠位从者（按从者去重）：柱子战免费额外礼装位的上界与 DP g 状态维上界都由它决定
+    const grandPoolIds = new Set();
+    for (const entry of entries) {
+        if (entry.isGrand) grandPoolIds.add(entry.svtKey);
+    }
+
 
     const eventSelfBonus = buildEventSelfBonus(currentEvents, activeIds);
 
@@ -967,39 +974,69 @@ function optimize(payload, onProgress) {
             keyCost.set(key, ce.cost || 12);
         }
 
-        // 同一轮优化里礼装池固定，戴冠战多个冠位候选共用同一份组合表，避免重复 DFS
-        const comboCacheKey = dpGrandEntry ? 'grand' : 'normal';
-        let comboMap = dpComboCache.get(comboCacheKey);
+        // 同一轮优化里礼装池固定，全部候选共用同一份组合表；免费额度不在构建期扣，
+        // 只存原价与 freePrefix（DP 侧按「队内冠位数 g」结算净价）
+        const activeOwnSlotCount = Math.max(0, activePositions.length - supportSlotCount);
+        // 最坏情况的免费额外礼装位数：戴冠战固定 1（必选冠位恒在队）；柱子战 = min(上限, 己方位, 池内冠位)；普通 0
+        const maxFreeSlots = modeCtx.requireGrandMandatory
+            ? Math.min(1, modeCtx.ownExtraCESlots)
+            : Math.min(modeCtx.ownExtraCESlots, activeOwnSlotCount, grandPoolIds.size);
+        const maxCEPrice = dpPool.reduce((max, ce) => Math.max(max, ce.cost || 12), 0);
+        // 组合张数上限 = 己方从者位 + 实际可能的额外礼装位（柱子战按池内冠位数收紧，防组合爆炸）
+        const comboSizeLimit = Math.min(ownCESlotLimit, activeOwnSlotCount + maxFreeSlots);
+        // 按「礼装类型 × 张数」枚举：与旧的按条目子集枚举产生完全相同的组合集合
+        //（组合键本来就是类型多重集），但跳过同类型副本的重复排列——礼装位上限升到 12 后
+        // 条目级子集枚举会组合爆炸
+        const dpTypes = [];
+        {
+            const byId = new Map();
+            for (const ce of dpPool) {
+                const idKey = ceIdentityKey(ce);
+                const found = byId.get(idKey);
+                if (found) found.count++;
+                else byId.set(idKey, {ce, count: 1});
+            }
+            dpTypes.push(...byId.values());
+        }
+        let comboMap = dpComboCache.get('all');
         if (!comboMap) {
             comboMap = new Map();
             const addCombo = (ces) => {
-                let ceCost = ces.reduce((sum, ce) => sum + (ce.cost || 12), 0);
-                // 戴冠战：冠位从者的额外礼装槽免费，扣掉组合里最贵的一张
-                if (dpGrandEntry && ces.length > 0) {
-                    ceCost -= Math.max(...ces.map(ce => ce.cost || 12));
-                }
-                if (ceCost > costLimit) return;
+                const prices = ces.map(ce => ce.cost || 12);
+                const rawSum = prices.reduce((sum, p) => sum + p, 0);
+                // freePrefix[g] = 组合里最贵 g 张的价格之和（g 超出组合长度时取全长，净价 0）
+                const sortedDesc = [...prices].sort((a, b) => b - a);
+                const freePrefix = [0];
+                for (const price of sortedDesc) freePrefix.push(freePrefix[freePrefix.length - 1] + price);
+                // 最多 maxFreeSlots 个额外礼装位全按免费算，净价仍超 Cost 才剪枝
+                if (rawSum - freePrefix[Math.min(maxFreeSlots, freePrefix.length - 1)] > costLimit) return;
                 if (requiredOwnCECounts.size > 0 && !comboMeetsRequiredCEs(ces, requiredOwnCECounts)) return;
                 if (ownCEDominance && comboIsDominated(ces, ownCEDominance)) return;
                 const key = ces.map(ceIdentityKey).sort().join('|');
                 if (comboMap.has(key)) return;
-                comboMap.set(key, {ces, ceCost});
+                comboMap.set(key, {ces, ceCost: rawSum, freePrefix});
             };
             const picked = [];
             const dfsCombos = (start, cost) => {
                 addCombo([...picked]);
-                if (picked.length >= ownCESlotLimit) return;
-                for (let i = start; i < dpPool.length; i++) {
-                    const ce = dpPool[i];
-                    const ceCost = ce.cost || 12;
-                    if (cost + ceCost > costLimit) continue;
-                    picked.push(ce);
-                    dfsCombos(i + 1, cost + ceCost);
-                    picked.pop();
+                if (picked.length >= comboSizeLimit) return;
+                for (let i = start; i < dpTypes.length; i++) {
+                    const {ce, count} = dpTypes[i];
+                    const price = ce.cost || 12;
+                    const maxN = Math.min(count, comboSizeLimit - picked.length);
+                    for (let n = 1; n <= maxN; n++) {
+                        const newCost = cost + price * n;
+                        // 前缀净价乐观下界：即使把最贵的 G 张全算免费仍超限才剪
+                        //（普通模式 G=0，与旧的原价剪枝完全一致）
+                        if (newCost - maxFreeSlots * maxCEPrice > costLimit) break;
+                        for (let k = 0; k < n; k++) picked.push(ce);
+                        dfsCombos(i + 1, newCost);
+                        for (let k = 0; k < n; k++) picked.pop();
+                    }
                 }
             };
             dfsCombos(0, 0);
-            dpComboCache.set(comboCacheKey, comboMap);
+            dpComboCache.set('all', comboMap);
         }
 
         // 必选从者 / 活动 provider 作为 mandatory 的 DP 路径（约束场景，结构更直接）
@@ -1058,7 +1095,7 @@ function optimize(payload, onProgress) {
                 return multipliers.sort((a, b) => b - a);
             };
 
-            for (const {ces, ceCost} of comboMap.values()) {
+            for (const {ces, ceCost, freePrefix} of comboMap.values()) {
                 const rateVector = new Float64Array(rates.length);
                 let universal = 0;
                 let direct = 0;
@@ -1162,39 +1199,72 @@ function optimize(payload, onProgress) {
                         uniqueProviders.sort((a, b) => a.cost - b.cost);
 
                         const bestByPos = new Map();
-                        const baseBudget = costLimit - ceCost - mandatoryCost;
                         const activeOwnSlots = Math.max(0, activePositions.length - supportSlotCount);
+                        // 必选从者里的冠位（去重）：柱子战必选中的冠位同样占一个免费额外礼装位
+                        const grandMandIds = new Set();
+                        for (const entry of mandatory) {
+                            if (entry.isGrand) grandMandIds.add(entry.svtKey);
+                        }
                         for (let q = 0; q <= uniqueProviders.length && mandatory.length + q <= activeOwnSlots; q++) {
                             const providers = uniqueProviders.slice(0, q);
                             const providerCost = providers.reduce((sum, entry) => sum + entry.cost, 0);
-                            const earnerBudget = baseBudget - providerCost;
                             const earnerSlots = activeOwnSlots - mandatory.length - q;
-                            if (earnerBudget < 0 || earnerSlots < 0) break;
+                            if (earnerSlots < 0) break;
                             const usedProviderIds = new Set(providers.map(entry => entry.svtKey));
+                            // 队内已有冠位 gBase = 必选冠位 + provider 冠位；
+                            // 免费额度 = min(ownExtraCESlots 上限, gBase + 队内挣分从者里的冠位数)
+                            const grandProvIds = new Set();
+                            for (const entry of providers) {
+                                if (entry.isGrand) grandProvIds.add(entry.svtKey);
+                            }
+                            const gBase = grandMandIds.size + grandProvIds.size;
+                            // g 状态维只在「上限>0 且还没用满」时激活：
+                            // 普通(上限0)/戴冠(必选冠位已占满 1)恒折叠为单层，行为与旧版逐位一致
+                            const gActive = modeCtx.ownExtraCESlots > 0 && gBase < modeCtx.ownExtraCESlots;
+                            const grandPoolRemaining = Math.max(0, grandPoolIds.size - grandMandIds.size - grandProvIds.size);
+                            const gStateMax = gActive ? Math.min(earnerSlots, grandPoolRemaining) : 0;
+                            // 每个 g 层的净 Cost 上限（g 越大免费额度越多，单调不减）
+                            const budgetByG = new Int32Array(gStateMax + 1);
+                            for (let g = 0; g <= gStateMax; g++) {
+                                const freeIdx = Math.min(Math.min(modeCtx.ownExtraCESlots, gBase + g), freePrefix.length - 1);
+                                budgetByG[g] = costLimit - (ceCost - freePrefix[freeIdx]) - mandatoryCost - providerCost;
+                            }
+                            if (budgetByG[0] < 0) continue;
                             const totalProviders = mandatoryFull + q;
                             const radiation = Math.floor(CONTEXT.baseBond * 25 * totalProviders / 100);
 
-                            const dp = Array.from({length: earnerSlots + 1}, () => new Float64Array(earnerBudget + 1).fill(-Infinity));
-                            dp[0][0] = 0;
+                            const maxBudget = budgetByG[gStateMax];
+                            const dp = Array.from({length: gStateMax + 1}, () =>
+                                Array.from({length: earnerSlots + 1}, () => new Float64Array(maxBudget + 1).fill(-Infinity)));
+                            dp[0][0][0] = 0;
                             const choices = [];
                             for (const bucket of bucketsForPlan) {
                                 const items = bucket.candidates.filter(item => !usedProviderIds.has(item.entry.svtKey));
-                                const next = Array.from({length: earnerSlots + 1}, () => new Float64Array(earnerBudget + 1).fill(-Infinity));
-                                const choice = Array.from({length: earnerSlots + 1}, () => new Int8Array(earnerBudget + 1).fill(-1));
+                                const next = Array.from({length: gStateMax + 1}, () =>
+                                    Array.from({length: earnerSlots + 1}, () => new Float64Array(maxBudget + 1).fill(-Infinity)));
+                                const choice = Array.from({length: gStateMax + 1}, () =>
+                                    Array.from({length: earnerSlots + 1}, () => new Int8Array(maxBudget + 1).fill(-1)));
                                 const prefix = [0];
                                 for (const item of items) prefix.push(prefix[prefix.length - 1] + (item.dummy || item.zero ? 0 : item.base + radiation));
-                                for (let usedSlots = 0; usedSlots <= earnerSlots; usedSlots++) {
-                                    for (let cost = 0; cost <= earnerBudget; cost++) {
-                                        const value = dp[usedSlots][cost];
-                                        if (value === -Infinity) continue;
-                                        const maxTake = Math.min(items.length, earnerSlots - usedSlots);
-                                        for (let take = 0; take <= maxTake; take++) {
-                                            const newCost = cost + take * bucket.cost;
-                                            if (newCost > earnerBudget) break;
-                                            const newValue = value + prefix[take];
-                                            if (newValue > next[usedSlots + take][newCost]) {
-                                                next[usedSlots + take][newCost] = newValue;
-                                                choice[usedSlots + take][newCost] = take;
+                                // 每桶按当前顺序的前缀冠位数：take 件中有几个冠位 = g 状态转移量
+                                const prefixGrand = [0];
+                                for (const item of items) prefixGrand.push(prefixGrand[prefixGrand.length - 1] + (item.dummy || !item.entry.isGrand ? 0 : 1));
+                                for (let g = 0; g <= gStateMax; g++) {
+                                    const bg = budgetByG[g];
+                                    for (let usedSlots = 0; usedSlots <= earnerSlots; usedSlots++) {
+                                        for (let cost = 0; cost <= bg; cost++) {
+                                            const value = dp[g][usedSlots][cost];
+                                            if (value === -Infinity) continue;
+                                            const maxTake = Math.min(items.length, earnerSlots - usedSlots);
+                                            for (let take = 0; take <= maxTake; take++) {
+                                                const newCost = cost + take * bucket.cost;
+                                                const g2 = gActive ? g + prefixGrand[take] : 0;
+                                                if (g2 > gStateMax || newCost > budgetByG[g2]) continue;
+                                                const newValue = value + prefix[take];
+                                                if (newValue > next[g2][usedSlots + take][newCost]) {
+                                                    next[g2][usedSlots + take][newCost] = newValue;
+                                                    choice[g2][usedSlots + take][newCost] = take;
+                                                }
                                             }
                                         }
                                     }
@@ -1204,23 +1274,28 @@ function optimize(payload, onProgress) {
                             }
 
                             let bestCost = -1;
+                            let bestG = 0;
                             let bestValue = -Infinity;
-                            for (let cost = 0; cost <= earnerBudget; cost++) {
-                                if (dp[earnerSlots][cost] >= bestValue) {
-                                    bestValue = dp[earnerSlots][cost];
-                                    bestCost = cost;
+                            for (let g = 0; g <= gStateMax; g++) {
+                                for (let cost = 0; cost <= budgetByG[g]; cost++) {
+                                    if (dp[g][earnerSlots][cost] >= bestValue) {
+                                        bestValue = dp[g][earnerSlots][cost];
+                                        bestCost = cost;
+                                        bestG = g;
+                                    }
                                 }
                             }
                             if (bestValue === -Infinity) continue;
 
                             let remainingSlots = earnerSlots;
                             let remainingCost = bestCost;
+                            let remainingG = bestG;
                             const chosen = [];
                             const seenIds = new Set();
                             let duplicate = false;
                             for (let b = choices.length - 1; b >= 0; b--) {
                                 const {bucket, items, choice} = choices[b];
-                                const take = choice[remainingSlots][remainingCost];
+                                const take = choice[remainingG][remainingSlots][remainingCost];
                                 if (take < 0) continue;
                                 for (let i = 0; i < take; i++) {
                                     const item = items[i];
@@ -1241,6 +1316,13 @@ function optimize(payload, onProgress) {
                                     chosen.push({entry: item.entry, points, formMatters, zero: !!item.zero});
                                 }
                                 if (duplicate) break;
+                                if (gActive) {
+                                    let gAdd = 0;
+                                    for (let i = 0; i < take; i++) {
+                                        if (!items[i].dummy && items[i].entry.isGrand) gAdd++;
+                                    }
+                                    remainingG -= gAdd;
+                                }
                                 remainingSlots -= take;
                                 remainingCost -= take * bucket.cost;
                             }
@@ -1316,7 +1398,12 @@ function optimize(payload, onProgress) {
         let dupSkipped = 0;
         // DP 表在整个 DP 路径内复用，避免每个礼装/助战上下文重新分配
         const dpStride = costLimit + 1;
-        const dpStateCount = 7 * dpStride; // 行 0..6：禁用好友助战时最多 6 个己方从者位
+        // 柱子战的免费额度随「队内冠位数」变化 → 每个 g 状态一层（7 行 × stride）；
+        // 普通/戴冠免费额度恒定，gAlloc=1，布局与旧版完全一致、零额外开销
+        const gAlloc = modeCtx.ownExtraCESlots > 0
+            ? Math.min(Math.max(0, activePositions.length - supportSlotCount), grandPoolIds.size) + 1
+            : 1;
+        const dpStateCount = gAlloc * 7 * dpStride; // 每层行 0..6：禁用好友助战时最多 6 个己方从者位
         const dpBuf = new Int32Array(dpStateCount);
         const nextBuf = new Int32Array(dpStateCount);
         const choiceBufs = Array.from({length: groups.size + 1}, () => new Int8Array(dpStateCount));
@@ -1338,7 +1425,7 @@ function optimize(payload, onProgress) {
 
         let comboOrdinal = 0;
         const dpShard = payload.shard || null;
-        for (const {ces, ceCost} of comboMap.values()) {
+        for (const {ces, ceCost, freePrefix} of comboMap.values()) {
             const ordinal = comboOrdinal++;
             if (dpShard && dpShard.count > 1 && (ordinal % dpShard.count) !== dpShard.index) continue;
             const rateVector = new Float64Array(rates.length);
@@ -1414,22 +1501,42 @@ function optimize(payload, onProgress) {
                 uniqueProviders.sort((a, b) => a.cost - b.cost);
 
                 const bestByPos = new Map();
-                const remainingBudget = costLimit - ceCost;
-                // 复用 runDPOptimize 开头预分配的 DP 表
+                // 复用 runDPOptimize 开头预分配的 DP 表（g 层偏移 = gStride）
                 const stride = dpStride;
+                const gStride = 7 * stride;
+                const capFree = modeCtx.ownExtraCESlots;
                 const activeOwnSlots = Math.max(0, activePositions.length - supportSlotCount);
                 for (let P = 0; P <= activeOwnSlots; P++) {
                     const providers = uniqueProviders.slice(0, P);
                     if (providers.length < P) break;
                     const providerCost = providers.reduce((sum, entry) => sum + entry.cost, 0);
-                    const earnerBudget = remainingBudget - providerCost;
                     const earnerSlots = activeOwnSlots - P;
-                    if (earnerBudget < 0 || earnerSlots < 0) continue;
+                    if (earnerSlots < 0) continue;
                     const usedProviderIds = new Set(providers.map(entry => entry.svtKey));
                     const radiation = Math.floor(CONTEXT.baseBond * 25 * P / 100);
+                    // 队内已有冠位 gBase（provider 里的冠位）；免费额度 = min(上限, gBase + 挣分从者冠位数)
+                    const grandProvIds = new Set();
+                    for (const entry of providers) {
+                        if (entry.isGrand) grandProvIds.add(entry.svtKey);
+                    }
+                    const gBase = grandProvIds.size;
+                    // g 状态维只在「上限>0 且还没用满」时激活（普通上限0恒折叠为单层）
+                    const gActive = capFree > 0 && gBase < capFree;
+                    const grandPoolRemaining = Math.max(0, grandPoolIds.size - gBase);
+                    const gStateMax = gActive ? Math.min(earnerSlots, grandPoolRemaining) : 0;
+                    const budgetByG = new Int32Array(gStateMax + 1);
+                    for (let g = 0; g <= gStateMax; g++) {
+                        const freeIdx = Math.min(Math.min(capFree, gBase + g), freePrefix.length - 1);
+                        budgetByG[g] = costLimit - (ceCost - freePrefix[freeIdx]) - providerCost;
+                    }
+                    const maxBudget = budgetByG[gStateMax];
+                    if (budgetByG[0] < 0) continue;
 
-                    for (let s = 0; s <= earnerSlots; s++) {
-                        dpBuf.fill(-1, s * stride, s * stride + earnerBudget + 1);
+                    for (let g = 0; g <= gStateMax; g++) {
+                        const gOff = g * gStride;
+                        for (let s = 0; s <= earnerSlots; s++) {
+                            dpBuf.fill(-1, gOff + s * stride, gOff + s * stride + budgetByG[g] + 1);
+                        }
                     }
                     dpBuf[0] = 0;
                     let current = dpBuf;
@@ -1446,24 +1553,37 @@ function optimize(payload, onProgress) {
                             prefixBuf[i + 1] = prefixBuf[i] + (items[i].dummy || items[i].zero ? 0 : items[i].base + radiation);
                         }
                         const prefix = prefixBuf;
-                        for (let s = 0; s <= earnerSlots; s++) {
-                            next.fill(-1, s * stride, s * stride + earnerBudget + 1);
+                        // 每桶按当前顺序的前缀冠位数：take 件中有几个冠位 = g 状态转移量
+                        const prefixGrand = [0];
+                        for (let i = 0; i < items.length; i++) {
+                            prefixGrand.push(prefixGrand[i] + (items[i].dummy || !items[i].entry.isGrand ? 0 : 1));
+                        }
+                        for (let g = 0; g <= gStateMax; g++) {
+                            const gOff = g * gStride;
+                            for (let s = 0; s <= earnerSlots; s++) {
+                                next.fill(-1, gOff + s * stride, gOff + s * stride + budgetByG[g] + 1);
+                            }
                         }
                         choiceBufs[b].fill(-1);
-                        for (let usedSlots = 0; usedSlots <= earnerSlots; usedSlots++) {
-                            const row = usedSlots * stride;
-                            const maxTake = Math.min(items.length, earnerSlots - usedSlots);
-                            for (let cost = 0; cost <= earnerBudget; cost++) {
-                                const value = current[row + cost];
-                                if (value < 0) continue;
-                                for (let take = 0; take <= maxTake; take++) {
-                                    const newCost = cost + take * bucket.cost;
-                                    if (newCost > earnerBudget) break;
-                                    const newValue = value + prefix[take];
-                                    const idx = (usedSlots + take) * stride + newCost;
-                                    if (newValue > next[idx]) {
-                                        next[idx] = newValue;
-                                        choiceBufs[b][idx] = take;
+                        for (let g = 0; g <= gStateMax; g++) {
+                            const gOff = g * gStride;
+                            for (let usedSlots = 0; usedSlots <= earnerSlots; usedSlots++) {
+                                const row = gOff + usedSlots * stride;
+                                const maxTake = Math.min(items.length, earnerSlots - usedSlots);
+                                for (let cost = 0; cost <= budgetByG[g]; cost++) {
+                                    const value = current[row + cost];
+                                    if (value < 0) continue;
+                                    for (let take = 0; take <= maxTake; take++) {
+                                        const newCost = cost + take * bucket.cost;
+                                        if (newCost > maxBudget) break;
+                                        const g2 = gActive ? g + prefixGrand[take] : 0;
+                                        if (g2 > gStateMax || newCost > budgetByG[g2]) continue;
+                                        const newValue = value + prefix[take];
+                                        const idx = g2 * gStride + (usedSlots + take) * stride + newCost;
+                                        if (newValue > next[idx]) {
+                                            next[idx] = newValue;
+                                            choiceBufs[b][idx] = take;
+                                        }
                                     }
                                 }
                             }
@@ -1474,24 +1594,29 @@ function optimize(payload, onProgress) {
                     }
 
                     let bestCost = -1;
+                    let bestG = 0;
                     let bestValue = -1;
-                    for (let cost = 0; cost <= earnerBudget; cost++) {
-                        const value = current[earnerSlots * stride + cost];
-                        if (value >= bestValue) {
-                            bestValue = value;
-                            bestCost = cost;
+                    for (let g = 0; g <= gStateMax; g++) {
+                        for (let cost = 0; cost <= budgetByG[g]; cost++) {
+                            const value = current[g * gStride + earnerSlots * stride + cost];
+                            if (value >= bestValue) {
+                                bestValue = value;
+                                bestCost = cost;
+                                bestG = g;
+                            }
                         }
                     }
                     if (bestValue < 0) continue;
 
                     let remainingSlots = earnerSlots;
                     let remainingCost = bestCost;
+                    let remainingG = bestG;
                     const chosen = [];
                     const seenIds = new Set();
                     let duplicate = false;
                     for (let b = bucketsForPlan.length - 1; b >= 0; b--) {
                         const items = bucketsForPlan[b].items;
-                        const take = choiceBufs[b][remainingSlots * stride + remainingCost];
+                        const take = choiceBufs[b][remainingG * gStride + remainingSlots * stride + remainingCost];
                         if (take < 0) continue;
                         for (let i = 0; i < take; i++) {
                             const item = items[i];
@@ -1512,6 +1637,13 @@ function optimize(payload, onProgress) {
                             chosen.push({entry: item.entry, points, formMatters, zero: !!item.zero});
                         }
                         if (duplicate) break;
+                        if (gActive) {
+                            let gAdd = 0;
+                            for (let i = 0; i < take; i++) {
+                                if (!items[i].dummy && items[i].entry.isGrand) gAdd++;
+                            }
+                            remainingG -= gAdd;
+                        }
                         remainingSlots -= take;
                         remainingCost -= take * bucketsForPlan[b].cost;
                     }

@@ -427,8 +427,8 @@ export function readUserOptions() {
     let ownUniversal25Max = parseInt(document.getElementById('own-universal-2_5-max')?.value) || 3;
     ownUniversal25Max = Math.max(1, Math.min(3, ownUniversal25Max));
 
-    // 2% 通用礼装（英灵极点系列）：普通模式最多 6 张；戴冠战 = 6 从者位 + 1 额外礼装位 = 7 张
-    const bond2ModeMax = (window.currentTeamMode === 'grand') ? 7 : 6;
+    // 2% 通用礼装（英灵极点系列）：普通 6；戴冠战 = 6 从者位 + 1 额外礼装位 = 7；柱子战 = 6 从者位 × 2 = 12
+    const bond2ModeMax = window.currentTeamMode === 'grand' ? 7 : (window.currentTeamMode === 'pillar' ? 12 : 6);
     let ownBond2Max = parseInt(document.getElementById('own-bond-2-max')?.value) || 6;
     ownBond2Max = Math.max(1, Math.min(bond2ModeMax, ownBond2Max));
 
