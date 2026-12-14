@@ -15,7 +15,7 @@ import { classKeyOf, buildAllowedClassKeys, matchGrandClassFor } from './modules
 
 const OPTIMIZE_LIMIT = 5;
 const MAX_PARTY_STATES = 16;
-const MAX_BUCKET_CANDIDATES = 8; // 每个 Cost 桶最多参与打分的候选数（=最多上阵人数 6+2）
+const MAX_BUCKET_CANDIDATES = 8; // 每个 Cost 桶最多参与打分的候选数（=最多上阵人数 6+2；柱子战另按冠位保底补位）
 const STATIC_CANDIDATES_PER_COST = 12; // 静态预筛：每桶按理论上限保留的形态数
 
 // 每次 calculate 的上下文
@@ -771,7 +771,10 @@ function optimize(payload, onProgress) {
         // 柱子战：每个上场冠位从者各多 1 个礼装位 → 队内额外礼装位上限 = 己方从者位数（全员冠位时即 12 槽）
         ownExtraCESlots: mode === 'grand' ? 1 : (mode === 'pillar' ? ownServantSlots : 0),
         supportExtraCESlots: mode === 'grand' || mode === 'pillar' ? 1 : 0,
-        supportIsGrand: mode === 'grand' || mode === 'pillar'
+        supportIsGrand: mode === 'grand' || mode === 'pillar',
+        // 柱子战的额外礼装位数随「队伍里有几个冠位」变化（0..己方位数），g 状态维与
+        // 桶候选的冠位保底只在该模式激活；普通/戴冠免费额度恒定，不受影响
+        variableExtraSlots: mode === 'pillar'
     };
     // 每个己方冠位从者额外多一个礼装槽（页面侧 ceSlotLimit 按同一规则同步）
     const grandOwnCount = modeCtx.ownExtraCESlots;
@@ -933,10 +936,25 @@ function optimize(payload, onProgress) {
     // 静态剪枝：每个 Cost 桶只保留"理论上限"最高的若干形态，避免每次评估都对整桶排序
     // 但可升级从者/15绊 provider 必须优先保留，否则关闭「只选可升级」后
     // 大量 0 收益的满级从者可能把真正能赚羁绊的从者挤出候选。
+    // 同分时冠位从者优先（柱子战的免费礼装位预算靠它们解锁）。
     const entryPriority = entry => entry.upgradable ? 2 : (entry.is15 ? 1 : 0);
     for (const [cost, list] of groups) {
-        list.sort((a, b) => (entryPriority(b) - entryPriority(a)) || (b.maxRate - a.maxRate));
-        groups.set(cost, list.slice(0, STATIC_CANDIDATES_PER_COST));
+        list.sort((a, b) => (entryPriority(b) - entryPriority(a)) || (b.maxRate - a.maxRate) || (Number(b.isGrand) - Number(a.isGrand)));
+        const kept = list.slice(0, STATIC_CANDIDATES_PER_COST);
+        // 柱子战保底：静态截断后再补回冠位候选（最多补到己方从者位数），
+        // 否则冠位被挤出候选后 g 状态维永远没有候选，免费礼装位预算解不开
+        if (modeCtx.variableExtraSlots) {
+            const ownSlotsNow = Math.max(0, activePositions.length - supportSlotCount);
+            const grandTotal = list.reduce((n, entry) => n + (entry.isGrand ? 1 : 0), 0);
+            let missing = Math.min(ownSlotsNow, grandTotal) - kept.reduce((n, entry) => n + (entry.isGrand ? 1 : 0), 0);
+            for (const entry of list) {
+                if (missing <= 0) break;
+                if (!entry.isGrand || kept.includes(entry)) continue;
+                kept.push(entry);
+                missing--;
+            }
+        }
+        groups.set(cost, kept);
     }
 
     // 池内冠位从者（按从者去重）：柱子战免费额外礼装位的上界与 DP g 状态维上界都由它决定
@@ -1181,9 +1199,23 @@ function optimize(payload, onProgress) {
                                     candidateMap.set(key, {entry, base, zero: zeroEarner});
                                 }
                             }
-                            const candidates = [...candidateMap.values()]
-                                .sort((a, b) => b.base - a.base)
-                                .slice(0, MAX_BUCKET_CANDIDATES);
+                            const sortedCandidates = [...candidateMap.values()]
+                                .sort((a, b) => (b.base - a.base) || (Number(b.entry.isGrand) - Number(a.entry.isGrand)));
+                            const candidates = sortedCandidates.slice(0, MAX_BUCKET_CANDIDATES);
+                            // 柱子战保底：把没进前排的冠位从者补进桶（最多补到己方从者位数）。
+                            // 免费额外礼装位预算靠 g 状态维解锁，冠位被候选截断挤掉的话
+                            // g 永远上不去，DP 只会选出无冠位、买不起礼装的差队
+                            if (modeCtx.variableExtraSlots) {
+                                const ownSlotsNow = Math.max(0, activePositions.length - supportSlotCount);
+                                const grandTotal = sortedCandidates.reduce((n, c) => n + (c.entry.isGrand ? 1 : 0), 0);
+                                let missing = Math.min(ownSlotsNow, grandTotal) - candidates.reduce((n, c) => n + (c.entry.isGrand ? 1 : 0), 0);
+                                for (const candidate of sortedCandidates) {
+                                    if (missing <= 0) break;
+                                    if (!candidate.entry.isGrand || candidates.includes(candidate)) continue;
+                                    candidates.push(candidate);
+                                    missing--;
+                                }
+                            }
                             bucketsForPlan.push({cost, candidates, providers, items: []});
                         }
                         if (useDummySlots) bucketsForPlan.push(makeDummyBucket());
@@ -1407,7 +1439,10 @@ function optimize(payload, onProgress) {
         const dpBuf = new Int32Array(dpStateCount);
         const nextBuf = new Int32Array(dpStateCount);
         const choiceBufs = Array.from({length: groups.size + 1}, () => new Int8Array(dpStateCount));
-        const prefixBuf = new Int32Array(MAX_BUCKET_CANDIDATES + 1);
+        // 柱子战的桶候选最多补到 MAX_BUCKET_CANDIDATES + 己方从者位数，前缀缓冲按同一上限分配
+        const bucketCandidateCap = MAX_BUCKET_CANDIDATES
+            + (modeCtx.variableExtraSlots ? Math.max(0, activePositions.length - supportSlotCount) : 0);
+        const prefixBuf = new Int32Array(bucketCandidateCap + 1);
 
         const multipliersFor = (supportPos) => {
             const teamBonus = !CONTEXT.disableFriendSupport && supportPos < 3 ? 0.04 : 0;
@@ -1483,9 +1518,21 @@ function optimize(payload, onProgress) {
                             candidateMap.set(key, {entry, base, zero: zeroEarner});
                         }
                     }
-                    const candidates = [...candidateMap.values()]
-                        .sort((a, b) => b.base - a.base)
-                        .slice(0, MAX_BUCKET_CANDIDATES);
+                    const sortedCandidates = [...candidateMap.values()]
+                        .sort((a, b) => (b.base - a.base) || (Number(b.entry.isGrand) - Number(a.entry.isGrand)));
+                    const candidates = sortedCandidates.slice(0, MAX_BUCKET_CANDIDATES);
+                    // 柱子战保底：把没进前排的冠位从者补进桶（最多补到己方从者位数），理由同约束路径
+                    if (modeCtx.variableExtraSlots) {
+                        const ownSlotsNow = Math.max(0, activePositions.length - supportSlotCount);
+                        const grandTotal = sortedCandidates.reduce((n, c) => n + (c.entry.isGrand ? 1 : 0), 0);
+                        let missing = Math.min(ownSlotsNow, grandTotal) - candidates.reduce((n, c) => n + (c.entry.isGrand ? 1 : 0), 0);
+                        for (const candidate of sortedCandidates) {
+                            if (missing <= 0) break;
+                            if (!candidate.entry.isGrand || candidates.includes(candidate)) continue;
+                            candidates.push(candidate);
+                            missing--;
+                        }
+                    }
                     bucketsForPlan.push({cost, candidates, providers, items: []});
                 }
                 if (useDummySlots) bucketsForPlan.push(makeDummyBucket());

@@ -627,6 +627,40 @@ test('柱子战：每个上场冠位从者各多1个免费额外礼装位，普�
     }
 });
 
+test('柱子战：候选截断不能挤掉冠位从者——紧 Cost 下仍应全冠位 + 多礼装', () => {
+    const mk = (id, isGrand) => {
+        const svt = makeServant({id, name: (isGrand ? 'G' : 'N') + id, cost: 12});
+        svt.isGrandSvt = isGrand;
+        return svt;
+    };
+    // 普通从者先入池：base 同分时旧实现按入池顺序取前 8，冠位会全部被截出候选，
+    // 导致 g 状态维没有候选、免费礼装位预算永远解不开（回归自页面实测 bug）
+    const pool = [
+        mk(101, false), mk(102, false), mk(103, false), mk(104, false), mk(105, false), mk(106, false),
+        mk(1, true), mk(2, true), mk(3, true), mk(4, true), mk(5, true), mk(6, true)
+    ];
+    const ces = [
+        {type: 'universal', universalType: 'chaldea_lunchtime', cost: 12},
+        {type: 'universal', universalType: 'bond_5_ce', cost: 12},
+        {type: 'universal', universalType: 'universal_2_5', cost: 12},
+        {type: 'universal', universalType: 'bond_2_ce', cost: 9}
+    ];
+    const result = optimize({
+        costLimit: 56, cePool: ces, supportCEPool: [], servantPool: pool,
+        mode: 'pillar', baseBond: 1000, constraints: {},
+        userOptions: {servantOwned: true, servantUpgradable: true}
+    });
+    const top = result.topResults[0];
+    assert.ok(top, '应有结果');
+    const own = top.team.filter(m => m && !m.isSupport);
+    const grands = own.filter(m => m.servant.isGrandSvt).length;
+    const cesOnTeam = own.reduce((n, m) => n + (m.ce ? 1 : 0) + (m.extraCE ? 1 : 0), 0);
+    // 免费位解锁后：4 冠位 + 4 张礼装（净 Cost 48+0=48 ≤56）远高于无礼装基线 4600
+    assert.ok(grands >= 4, `应上至少4名冠位，实际 ${grands}`);
+    assert.ok(cesOnTeam >= 3, `应放至少3张礼装，实际 ${cesOnTeam}`);
+    assert.ok(top.totalScore > 5000, `分数应超过无礼装基线4600，实际 ${top.totalScore}`);
+});
+
 test('DP handles multi-form required servant', () => {
     const required = makeServant({
         id: 201,
