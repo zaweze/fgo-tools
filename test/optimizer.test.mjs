@@ -885,3 +885,41 @@ test('Worker 分片：约束路径与无约束路径合并后的最优分与不�
     // 约束路径（必选从者 → mandatory），此前完全忽略 shard、每个 Worker 全量重算
     check('约束', {...base, constraints: {requiredServantIds: ['702']}});
 });
+
+test('DFS 层礼装支配剪枝与关闭支配剪枝的最优分一致', () => {
+    // 两个覆盖全体形态的特性礼装（各 1 张，20% Cost12）支配同 Cost 的通用礼装（午餐 10%、5%×2）
+    const servants = Array.from({length: 4}, (_, i) => makeServant({
+        id: 800 + i, name: 'dom' + i, cost: 12,
+        traits: ['alignmentLawful', 'alignmentGood', 'standardClassServant', 'hasCostume']
+    }));
+    const cePool = [
+        {type: 'trait', trait: 'lawfulAndGood', cost: 12},
+        {type: 'trait', trait: 'hasCostume', cost: 12},
+        {type: 'universal', universalType: 'chaldea_lunchtime', cost: 12},
+        {type: 'universal', universalType: 'bond_5_ce', cost: 12},
+        {type: 'universal', universalType: 'bond_5_ce', cost: 12},
+        {type: 'universal', universalType: 'bond_2_ce', cost: 9}
+    ];
+    const payload = {
+        costLimit: 80, cePool, supportCEPool: [], servantPool: servants,
+        mode: 'normal', grandServants: [], currentEvents: [], baseBond: 1000,
+        partyProviders: [], constraints: {},
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    };
+    const withDom = optimize(payload);
+    const withoutDom = optimize({...payload, cedominance: false});
+    assert.ok(withDom.topResults.length > 0 && withoutDom.topResults.length > 0);
+    assert.equal(withDom.topResults[0].totalScore, withoutDom.topResults[0].totalScore);
+    // 剪枝确实减少了枚举（评估次数 = 组合数 × 助战组合数）
+    assert.ok(withDom.evaluationCount < withoutDom.evaluationCount,
+        `dominance=${withDom.evaluationCount} vs no=${withoutDom.evaluationCount}`);
+
+    // 必选礼装不参与支配剪枝：即使被支配也必须保留在组合里
+    const requiredPayload = {...payload, constraints: {ownCE: {
+        required: [{type: 'universal', universalType: 'chaldea_lunchtime'}]
+    }}};
+    const reqWithDom = optimize(requiredPayload);
+    const reqWithoutDom = optimize({...requiredPayload, cedominance: false});
+    assert.ok(reqWithDom.topResults.length > 0 && reqWithoutDom.topResults.length > 0);
+    assert.equal(reqWithDom.topResults[0].totalScore, reqWithoutDom.topResults[0].totalScore);
+});

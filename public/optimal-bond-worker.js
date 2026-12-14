@@ -1002,8 +1002,94 @@ function optimize(payload, onProgress) {
         }
         dpTypes.push(...byId.values());
     }
-    const comboMap = new Map();
+    // 礼装组合枚举：按「礼装类型 × 张数」DFS，每个多重集恰好生成一次（不需要再去重）。
+    // 支配剪枝提前到 DFS 层：把被支配类型排在支配者之后（支配关系是严格偏序、无环），
+    // 选到被支配类型时若还有支配者副本没用上，包含它的任何组合都能被替换成更优组合 → 跳过该分支。
+    // 旧做法是在每个节点都调用 comboIsDominated + 字符串 key 去重（柱子战场景 65k 节点里 98% 被过滤）。
+    const allCombos = [];
     {
+        const typeKeys = dpTypes.map(type => ceConstraintKey(type.ce));
+        const keyIdOf = new Map();
+        const keyIdList = [];
+        for (const key of typeKeys) {
+            if (!keyIdOf.has(key)) {
+                keyIdOf.set(key, keyIdList.length);
+                keyIdList.push(key);
+            }
+        }
+        let typeKeyId = typeKeys.map(key => keyIdOf.get(key));
+        let keyPoolCounts = new Array(keyIdList.length).fill(0);
+        for (let i = 0; i < dpTypes.length; i++) keyPoolCounts[typeKeyId[i]] += dpTypes[i].count;
+
+        // 支配关系：dominators[bKey] = Set(aKey)。建立 a(支配者) → b(被支配者) 的边，
+        // 拓扑排序保证所有支配者都排在它支配的类型之前，这样选到被支配类型时支配者用量已经定死。
+        let dominanceComplete = !!ownCEDominance;
+        if (ownCEDominance) {
+            const edges = Array.from({length: dpTypes.length}, () => []);
+            const edgeSeen = Array.from({length: dpTypes.length}, () => new Set());
+            const indegree = new Array(dpTypes.length).fill(0);
+            for (const [bKey, dominatorKeys] of ownCEDominance.dominators) {
+                const bKeyId = keyIdOf.get(bKey);
+                if (bKeyId === undefined) continue;
+                for (const aKey of dominatorKeys) {
+                    const aKeyId = keyIdOf.get(aKey);
+                    if (aKeyId === undefined) {
+                        // 支配者不在当前礼装类型集合里（理论上不该发生）：保守地放弃 DFS 层剪枝，
+                        // 回落到每个组合的 comboIsDominated 检查
+                        dominanceComplete = false;
+                        continue;
+                    }
+                    for (let bIdx = 0; bIdx < dpTypes.length; bIdx++) {
+                        if (typeKeyId[bIdx] !== bKeyId) continue;
+                        for (let aIdx = 0; aIdx < dpTypes.length; aIdx++) {
+                            if (typeKeyId[aIdx] !== aKeyId || aIdx === bIdx) continue;
+                            if (edgeSeen[aIdx].has(bIdx)) continue;
+                            edgeSeen[aIdx].add(bIdx);
+                            edges[aIdx].push(bIdx);
+                            indegree[bIdx]++;
+                        }
+                    }
+                }
+            }
+            if (dominanceComplete) {
+                const done = new Array(dpTypes.length).fill(false);
+                const order = [];
+                let remaining = dpTypes.length;
+                while (remaining > 0) {
+                    let next = -1;
+                    for (let i = 0; i < dpTypes.length; i++) {
+                        if (!done[i] && indegree[i] === 0) { next = i; break; }
+                    }
+                    if (next < 0) { dominanceComplete = false; break; }
+                    done[next] = true;
+                    remaining--;
+                    order.push(next);
+                    for (const b of edges[next]) indegree[b]--;
+                }
+                if (dominanceComplete) {
+                    const reordered = order.map(idx => dpTypes[idx]);
+                    for (let i = 0; i < reordered.length; i++) dpTypes[i] = reordered[i];
+                }
+            }
+        }
+        // 重排后重建类型到 key id 的映射，并算出每个类型是否可以在 DFS 中被跳过
+        typeKeyId = dpTypes.map(type => keyIdOf.get(ceConstraintKey(type.ce)));
+        keyPoolCounts = new Array(keyIdList.length).fill(0);
+        for (let i = 0; i < dpTypes.length; i++) keyPoolCounts[typeKeyId[i]] += dpTypes[i].count;
+        const dominatorKeyIds = dpTypes.map(type => {
+            if (!dominanceComplete || !ownCEDominance) return null;
+            const key = ceConstraintKey(type.ce);
+            if (ownCEDominance.requiredKeys.has(key)) return null;
+            const dominatorKeys = ownCEDominance.dominators.get(key);
+            if (!dominatorKeys || dominatorKeys.size === 0) return null;
+            const ids = [];
+            for (const dominatorKey of dominatorKeys) {
+                const id = keyIdOf.get(dominatorKey);
+                if (id !== undefined) ids.push(id);
+            }
+            return ids.length > 0 ? ids : null;
+        });
+
         const addCombo = (ces) => {
             const prices = ces.map(ce => ce.cost || 12);
             const rawSum = prices.reduce((sum, p) => sum + p, 0);
@@ -1014,17 +1100,26 @@ function optimize(payload, onProgress) {
             // 最多 maxFreeSlots 个额外礼装位全按免费算，净价仍超 Cost 才剪枝
             if (rawSum - freePrefix[Math.min(maxFreeSlots, freePrefix.length - 1)] > costLimit) return;
             if (requiredOwnCECounts.size > 0 && !comboMeetsRequiredCEs(ces, requiredOwnCECounts)) return;
-            if (ownCEDominance && comboIsDominated(ces, ownCEDominance)) return;
-            const key = ces.map(ceIdentityKey).sort().join('|');
-            if (comboMap.has(key)) return;
-            comboMap.set(key, {ces, ceCost: rawSum, freePrefix});
+            // 正常情况下支配剪枝已在 DFS 层完成；只有保守回落的场景才需要逐组合检查
+            if (ownCEDominance && !dominanceComplete && comboIsDominated(ces, ownCEDominance)) return;
+            allCombos.push({ces, ceCost: rawSum, freePrefix});
         };
+        const usedCounts = new Int32Array(keyIdList.length);
         const picked = [];
         const dfsCombos = (start, cost) => {
             addCombo([...picked]);
             if (picked.length >= comboSizeLimit) return;
             for (let i = start; i < dpTypes.length; i++) {
                 const {ce, count} = dpTypes[i];
+                // 被支配类型：若还有任一支配者副本没用上，包含该类型的组合都不是最优，直接跳过整个分支
+                const domIds = dominatorKeyIds[i];
+                if (domIds) {
+                    let pruned = false;
+                    for (const domId of domIds) {
+                        if (usedCounts[domId] < keyPoolCounts[domId]) { pruned = true; break; }
+                    }
+                    if (pruned) continue;
+                }
                 const price = ce.cost || 12;
                 const maxN = Math.min(count, comboSizeLimit - picked.length);
                 for (let n = 1; n <= maxN; n++) {
@@ -1033,7 +1128,9 @@ function optimize(payload, onProgress) {
                     //（普通模式 G=0，与旧的原价剪枝完全一致）
                     if (newCost - maxFreeSlots * maxCEPrice > costLimit) break;
                     for (let k = 0; k < n; k++) picked.push(ce);
+                    usedCounts[typeKeyId[i]] += n;
                     dfsCombos(i + 1, newCost);
+                    usedCounts[typeKeyId[i]] -= n;
                     for (let k = 0; k < n; k++) picked.pop();
                 }
             }
@@ -1091,7 +1188,7 @@ function optimize(payload, onProgress) {
     const shardCombos = [];
     {
         let ordinal = 0;
-        for (const combo of comboMap.values()) {
+        for (const combo of allCombos) {
             if (!dpShard || dpShard.count <= 1 || (ordinal % dpShard.count) === dpShard.index) {
                 shardCombos.push(combo);
             }
