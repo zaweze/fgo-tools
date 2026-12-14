@@ -4,6 +4,7 @@ import { filterServantsByCriteria, isBondPendingOpen } from './utils.js';
 import { getServantForms, findServantForm } from './servantForms.js';
 import { findExclusiveConflict } from './servantExclusion.js';
 import { computeServantPoints } from './teamBondScore.js';
+import { SEVEN_CLASSES } from './classConstraint.js';
 
 /**
  * 获取牵绊礼装的加成率
@@ -699,20 +700,28 @@ export function validateTeam(team, mode = 'normal', selectedClass = 'saber', cla
         return { valid: false, error: `${exclusiveConflict.group} 的男/女版本不能同时进己方队伍` };
     }
 
-    // 戴冠战模式额外校验：己方包含且只能有 1 个所选职阶的冠位从者
+    // 戴冠战模式校验（初始条件：全队限定所选职阶/分组 + 必含该分组的冠位从者）
+    // - 全队必须都在所选职阶（七骑单职阶）或 ExtraⅠ/Ⅱ 分组内
+    // - 七骑按游戏设定单职阶只有 1 个冠位王座，数据上不会出现第二名（出现即数据异常，拦截）
+    // - ExtraⅠ/Ⅱ 分组可能存在 2 名同组冠位，允许同时上场；但只有 1 个额外礼装位生效
+    //   （额外槽按初始条件上限由优化器发放，这里不校验礼装位）
     if (mode === 'grand') {
         const matchesClass = typeof classMatcher === 'function'
             ? classMatcher
             : (className) => className === selectedClass;
         const ownServantsList = ownServants.map(m => m.servant).filter(Boolean);
-        const grandServants = ownServantsList.filter(s => matchesClass(s.className) && (s.isGrandSvt === true || s.isGrandSvt === 'true' || s.isGrandSvt === 1 || s.isGrandSvt === '1'));
+        const offGroup = ownServantsList.find(s => !matchesClass(s.className));
+        if (offGroup) {
+            return { valid: false, error: `戴冠战队伍中只能使用所选职阶/分组的从者：${offGroup.name || offGroup.id}` };
+        }
+        const grandServants = ownServantsList.filter(s => s.isGrandSvt === true || s.isGrandSvt === 'true' || s.isGrandSvt === 1 || s.isGrandSvt === '1');
         if (grandServants.length === 0) {
             const classNames = { saber: 'Saber', archer: 'Archer', lancer: 'Lancer', rider: 'Rider', caster: 'Caster', assassin: 'Assassin', berserker: 'Berserker' };
             const chClass = classNames[selectedClass] || selectedClass;
             return { valid: false, error: `戴冠战队伍中必须包含 1 个所选职阶 (${chClass}) 的己方冠位从者` };
         }
-        if (grandServants.length > 1) {
-            return { valid: false, error: '戴冠战队伍中只能有 1 个己方冠位从者' };
+        if (SEVEN_CLASSES.has(selectedClass) && grandServants.length > 1) {
+            return { valid: false, error: '单职阶（前七骑）只能有 1 个冠位从者' };
         }
     }
 

@@ -109,3 +109,28 @@ test('validateTeam：戴冠战的分组职阶由 classMatcher 判定', () => {
     // 普通模式不校验冠位从者
     assert.equal(validateTeam(team, 'normal').valid, true);
 });
+
+test('validateTeam：ExtraⅠ 分组允许 2 名冠位同队，全队必须在分组内；七骑单职阶出现 2 名冠位视为数据异常', () => {
+    const extra1Matcher = (className) => ['ruler', 'avenger', 'moonCancer', 'shielder'].includes(className);
+    const support = {servant: {id: 'support', name: '助战从者'}, ce: null, isSupport: true};
+    const grandRuler = {servant: {id: 1, name: '冠位裁定者', className: 'ruler', isGrandSvt: true}, ce: null, isSupport: false};
+    const grandAvenger = {servant: {id: 2, name: '冠位复仇者', className: 'avenger', isGrandSvt: true}, ce: null, isSupport: false};
+
+    // 双冠位同组同队：合法（只有 1 个额外礼装位生效，由优化器发放，这里不校验礼装位）
+    const dualGrandTeam = [grandRuler, grandAvenger, support, null, null, null];
+    assert.equal(validateTeam(dualGrandTeam, 'grand', 'extra1', extra1Matcher).valid, true);
+
+    // 全队必须在所选分组内：混入七骑从者要被拦
+    const offTeam = [grandRuler, {servant: {id: 3, name: '普通剑士', className: 'saber'}, ce: null, isSupport: false}, support, null, null, null];
+    const off = validateTeam(offTeam, 'grand', 'extra1', extra1Matcher);
+    assert.equal(off.valid, false);
+    assert.ok(off.error.includes('只能使用所选职阶'));
+
+    // 七骑单职阶只有 1 个冠位王座：出现 2 名冠位 = 数据异常
+    const twoSabers = [
+        {servant: {id: 11, name: '冠位Saber A', className: 'saber', isGrandSvt: true}, ce: null, isSupport: false},
+        {servant: {id: 12, name: '冠位Saber B', className: 'saber', isGrandSvt: true}, ce: null, isSupport: false},
+        support, null, null, null
+    ];
+    assert.equal(validateTeam(twoSabers, 'grand', 'saber').valid, false);
+});

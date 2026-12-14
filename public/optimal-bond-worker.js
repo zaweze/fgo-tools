@@ -423,7 +423,7 @@ function insertTopResult(topResults, entry) {
 }
 
 // ==================== 主流程 ====================
-function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, supportIsGrand) {
+function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, modeCtx) {
     const team = new Array(6).fill(null);
     if (!CONTEXT.disableFriendSupport) team[supportPos] = {
         servant: {
@@ -431,7 +431,7 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, suppo
             name: '助战从者',
             cost: 0,
             className: grandEntry ? grandEntry.svt.className : 'unknown',
-            isGrandSvt: !!supportIsGrand
+            isGrandSvt: !!modeCtx.supportIsGrand
         },
         ce: supportCEs[0] && supportCEs[0].type !== 'none' ? supportCEs[0] : null,
         extraCE: supportCEs[1] && supportCEs[1].type !== 'none' ? supportCEs[1] : null,
@@ -596,16 +596,34 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, suppo
         }
     }
 
-    // 冠位从者的额外礼装槽：当前固定 1 个己方冠位（grandEntry 单个）；
-    // 后续支持多个冠位时这里要按冠位从者逐个发第二张礼装
-    if (grandEntry && ownCEPool.length > 0) {
-        const grandSlot = ownSlots.find(slot => String(team[slot].servant.id) === String(grandEntry.svt.id));
-        if (grandSlot !== undefined && !team[grandSlot].extraCE) {
+    // 额外礼装槽按初始条件上限 ownExtraCESlots 发放：
+    // 戴冠战上限 1——即使 ExtraⅠ/Ⅱ 分组的 2 名冠位同队，也只有必选（循环候选）那位拿额外槽；
+    // 柱子战没有必选冠位，按队伍里的冠位从者逐个发直到上限（ownExtraCESlots > 1 时生效）
+    if (modeCtx.ownExtraCESlots > 0 && ownCEPool.length > 0) {
+        const candidateSlots = [];
+        if (grandEntry) {
+            const slot = ownSlots.find(s => String(team[s].servant.id) === String(grandEntry.svt.id));
+            if (slot !== undefined) candidateSlots.push(slot);
+        }
+        for (const slot of ownSlots) {
+            if (candidateSlots.includes(slot)) continue;
+            const member = team[slot];
+            if (member && isTruthyFlag(member.servant.isGrandSvt)) candidateSlots.push(slot);
+        }
+        let issued = 0;
+        for (const slot of candidateSlots) {
+            if (issued >= modeCtx.ownExtraCESlots) break;
+            if (team[slot].extraCE) {
+                // 该位的额外槽已被锁定礼装占用，计入上限
+                issued++;
+                continue;
+            }
             let bestIdx = 0;
             for (let idx = 1; idx < ownCEPool.length; idx++) {
                 if ((ownCEPool[idx].cost || 12) > (ownCEPool[bestIdx].cost || 12)) bestIdx = idx;
             }
-            team[grandSlot].extraCE = ownCEPool.splice(bestIdx, 1)[0];
+            team[slot].extraCE = ownCEPool.splice(bestIdx, 1)[0];
+            issued++;
         }
     }
 
@@ -744,7 +762,8 @@ function optimize(payload, onProgress) {
     // 普通 / 戴冠 / 柱子战的差异都只是这组初始条件取值的不同，不再散落 mode 分支：
     // - grandClassFilter:      从者池按所选职阶过滤（戴冠战限定职阶，普通/柱子战为空）
     // - requireGrandMandatory: 必选恰好 1 名职阶内冠位从者（按候选×形态循环求解）
-    // - ownExtraCESlots:       己方冠位从者的额外礼装位数上限（戴冠战固定 1，柱子战随场上冠位数）
+    // - ownExtraCESlots:       队内额外礼装位**上限**（戴冠战固定 1：ExtraⅠ/Ⅱ 分组即使 2 名冠位
+    //                           同队也只有 1 个额外槽生效；柱子战随场上冠位数、以己方位数封顶）
     // - supportExtraCESlots:   助战多出的礼装位数；supportIsGrand: 助战按冠位处理
     const modeCtx = {
         grandClassFilter: mode === 'grand' ? (selectedClass || '') : '',
@@ -923,6 +942,8 @@ function optimize(payload, onProgress) {
     const eventSelfBonus = buildEventSelfBonus(currentEvents, activeIds);
 
 
+    // 冠位候选：七骑单职阶按游戏设定只有 1 名冠位（数据保证）；ExtraⅠ/Ⅱ 分组可能 2 名同组
+    // 冠位同时上场，所以不排除第二名——额外礼装位由 buildTeamPlan 按 ownExtraCESlots 上限只发 1 个
     const grandCandidates = modeCtx.requireGrandMandatory
         ? (grandServants || []).filter(svt => svt && (!modeCtx.grandClassFilter || matchGrandClassFor(svt.className, modeCtx.grandClassFilter)))
         : [];
@@ -1265,7 +1286,7 @@ function optimize(payload, onProgress) {
                                 reservedPoints: best.mandatoryPointsById
                             };
                             const team = buildTeamPlan(result, ces, supportCEs, supportPos,
-                                dpGrandEntry, modeCtx.supportIsGrand);
+                                dpGrandEntry, modeCtx);
                             // 计分口径统一精确计算（页面结算函数），不再区分普通/戴冠
                             const exactScore = calculateTeamBondGain(team, exactScoreOptions, partyProvidersForScoring).totalPoints;
                             const inserted = insertTopResult(constrainedResults, {
@@ -1551,7 +1572,7 @@ function optimize(payload, onProgress) {
                         reserved: []
                     };
                     const team = buildTeamPlan(result, ces, supportCEs, supportPos,
-                        dpGrandEntry, modeCtx.supportIsGrand);
+                        dpGrandEntry, modeCtx);
                     // 计分口径统一精确计算（页面结算函数），不再区分普通/戴冠
                     const exactScore = calculateTeamBondGain(team, exactScoreOptions, partyProvidersForScoring).totalPoints;
                     const inserted = insertTopResult(topResults, {
