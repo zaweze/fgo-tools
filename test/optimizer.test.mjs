@@ -854,3 +854,34 @@ test('位置级精确选人 DP 与暴力枚举一致', () => {
     }
     assert.equal(got, best);
 });
+
+test('Worker 分片：约束路径与无约束路径合并后的最优分与不分片一致', () => {
+    const servants = Array.from({length: 5}, (_, i) => makeServant({id: 700 + i, name: 'shard' + i, cost: 8}));
+    const cePool = [
+        {type: 'universal', universalType: 'chaldea_lunchtime', cost: 12},
+        {type: 'universal', universalType: 'bond_5_ce', cost: 12},
+        {type: 'universal', universalType: 'universal_2_5', cost: 12},
+        {type: 'universal', universalType: 'bond_2_ce', cost: 9}
+    ];
+    const base = {
+        costLimit: 80, cePool, supportCEPool: [], servantPool: servants,
+        mode: 'normal', grandServants: [], currentEvents: [], baseBond: 1000,
+        partyProviders: [], constraints: {}, algorithm: null,
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    };
+    const check = (label, payload) => {
+        const full = optimize(payload);
+        const parts = [0, 1].map(index => optimize({...payload, shard: {index, count: 2}}));
+        const merged = parts.flatMap(part => part.topResults || []);
+        assert.ok(full.topResults.length > 0, `${label}: 不分片应有结果`);
+        const best = Math.max(0, ...merged.map(row => row.totalScore));
+        assert.equal(best, full.topResults[0].totalScore, `${label}: 合并后最优分应一致`);
+        assert.ok(merged.some(row => row.sig === full.topResults[0].sig), `${label}: 合并结果应包含全局最优方案`);
+        // 分片后评估次数之和应与不分片一致（证明是切分而非重复或漏算）
+        assert.equal(parts[0].evaluationCount + parts[1].evaluationCount, full.evaluationCount, `${label}: 评估总数应一致`);
+    };
+    // 无约束路径
+    check('无约束', base);
+    // 约束路径（必选从者 → mandatory），此前完全忽略 shard、每个 Worker 全量重算
+    check('约束', {...base, constraints: {requiredServantIds: ['702']}});
+});

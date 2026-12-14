@@ -975,130 +975,157 @@ function optimize(payload, onProgress) {
 
     const partyStates = buildPartyStates(payload.partyProviders || [], entries);
 
-    // ==================== DP 实验路径（正常模式、无必选/活动位） ====================
-    // 枚举一次 Cost 骨架的职责改成「收集所有不同的礼装组合」，选人交给桶背包 DP。
-    const dpComboCache = new Map();
-    const runDPOptimize = (dpGrandEntry = null) => {
-        const useDummySlots = true;
-        // 参考项目 GetCombination：礼装组合只枚举一次，不再按 Cost 骨架重复展开
-        const dpPool = [...ownCEPool];
-        if (portraitBranchEnabled) dpPool.push(portraitCE);
-        dpPool.sort((a, b) => getCEBonusValue(b, false) - getCEBonusValue(a, false));
-        const poolCounts = new Map();
-        const keyCost = new Map();
+    // ==================== 共享预处理：与分片无关，单 Worker 内只做一次 ====================
+    // 礼装组合只枚举一次，选人交给桶背包 DP；分片只决定后面每个 Worker 处理哪些组合
+    const activeOwnSlotCount = Math.max(0, activePositions.length - supportSlotCount);
+    const dpPool = [...ownCEPool];
+    if (portraitBranchEnabled) dpPool.push(portraitCE);
+    dpPool.sort((a, b) => getCEBonusValue(b, false) - getCEBonusValue(a, false));
+    // 最坏情况的免费额外礼装位数：戴冠战固定 1（必选冠位恒在队）；柱子战 = min(上限, 己方位, 池内冠位)；普通 0
+    const maxFreeSlots = modeCtx.requireGrandMandatory
+        ? Math.min(1, modeCtx.ownExtraCESlots)
+        : Math.min(modeCtx.ownExtraCESlots, activeOwnSlotCount, grandPoolIds.size);
+    const maxCEPrice = dpPool.reduce((max, ce) => Math.max(max, ce.cost || 12), 0);
+    // 组合张数上限 = 己方从者位 + 实际可能的额外礼装位（柱子战按池内冠位数收紧，防组合爆炸）
+    const comboSizeLimit = Math.min(ownCESlotLimit, activeOwnSlotCount + maxFreeSlots);
+    // 按「礼装类型 × 张数」枚举：与旧的按条目子集枚举产生完全相同的组合集合
+    //（组合键本来就是类型多重集），但跳过同类型副本的重复排列——礼装位上限升到 12 后
+    // 条目级子集枚举会组合爆炸
+    const dpTypes = [];
+    {
+        const byId = new Map();
         for (const ce of dpPool) {
-            const key = ceConstraintKey(ce);
-            poolCounts.set(key, (poolCounts.get(key) || 0) + 1);
-            keyCost.set(key, ce.cost || 12);
+            const idKey = ceIdentityKey(ce);
+            const found = byId.get(idKey);
+            if (found) found.count++;
+            else byId.set(idKey, {ce, count: 1});
         }
-
-        // 同一轮优化里礼装池固定，全部候选共用同一份组合表；免费额度不在构建期扣，
-        // 只存原价与 freePrefix（DP 侧按「队内冠位数 g」结算净价）
-        const activeOwnSlotCount = Math.max(0, activePositions.length - supportSlotCount);
-        // 最坏情况的免费额外礼装位数：戴冠战固定 1（必选冠位恒在队）；柱子战 = min(上限, 己方位, 池内冠位)；普通 0
-        const maxFreeSlots = modeCtx.requireGrandMandatory
-            ? Math.min(1, modeCtx.ownExtraCESlots)
-            : Math.min(modeCtx.ownExtraCESlots, activeOwnSlotCount, grandPoolIds.size);
-        const maxCEPrice = dpPool.reduce((max, ce) => Math.max(max, ce.cost || 12), 0);
-        // 组合张数上限 = 己方从者位 + 实际可能的额外礼装位（柱子战按池内冠位数收紧，防组合爆炸）
-        const comboSizeLimit = Math.min(ownCESlotLimit, activeOwnSlotCount + maxFreeSlots);
-        // 按「礼装类型 × 张数」枚举：与旧的按条目子集枚举产生完全相同的组合集合
-        //（组合键本来就是类型多重集），但跳过同类型副本的重复排列——礼装位上限升到 12 后
-        // 条目级子集枚举会组合爆炸
-        const dpTypes = [];
-        {
-            const byId = new Map();
-            for (const ce of dpPool) {
-                const idKey = ceIdentityKey(ce);
-                const found = byId.get(idKey);
-                if (found) found.count++;
-                else byId.set(idKey, {ce, count: 1});
-            }
-            dpTypes.push(...byId.values());
-        }
-        let comboMap = dpComboCache.get('all');
-        if (!comboMap) {
-            comboMap = new Map();
-            const addCombo = (ces) => {
-                const prices = ces.map(ce => ce.cost || 12);
-                const rawSum = prices.reduce((sum, p) => sum + p, 0);
-                // freePrefix[g] = 组合里最贵 g 张的价格之和（g 超出组合长度时取全长，净价 0）
-                const sortedDesc = [...prices].sort((a, b) => b - a);
-                const freePrefix = [0];
-                for (const price of sortedDesc) freePrefix.push(freePrefix[freePrefix.length - 1] + price);
-                // 最多 maxFreeSlots 个额外礼装位全按免费算，净价仍超 Cost 才剪枝
-                if (rawSum - freePrefix[Math.min(maxFreeSlots, freePrefix.length - 1)] > costLimit) return;
-                if (requiredOwnCECounts.size > 0 && !comboMeetsRequiredCEs(ces, requiredOwnCECounts)) return;
-                if (ownCEDominance && comboIsDominated(ces, ownCEDominance)) return;
-                const key = ces.map(ceIdentityKey).sort().join('|');
-                if (comboMap.has(key)) return;
-                comboMap.set(key, {ces, ceCost: rawSum, freePrefix});
-            };
-            const picked = [];
-            const dfsCombos = (start, cost) => {
-                addCombo([...picked]);
-                if (picked.length >= comboSizeLimit) return;
-                for (let i = start; i < dpTypes.length; i++) {
-                    const {ce, count} = dpTypes[i];
-                    const price = ce.cost || 12;
-                    const maxN = Math.min(count, comboSizeLimit - picked.length);
-                    for (let n = 1; n <= maxN; n++) {
-                        const newCost = cost + price * n;
-                        // 前缀净价乐观下界：即使把最贵的 G 张全算免费仍超限才剪
-                        //（普通模式 G=0，与旧的原价剪枝完全一致）
-                        if (newCost - maxFreeSlots * maxCEPrice > costLimit) break;
-                        for (let k = 0; k < n; k++) picked.push(ce);
-                        dfsCombos(i + 1, newCost);
-                        for (let k = 0; k < n; k++) picked.pop();
-                    }
+        dpTypes.push(...byId.values());
+    }
+    const comboMap = new Map();
+    {
+        const addCombo = (ces) => {
+            const prices = ces.map(ce => ce.cost || 12);
+            const rawSum = prices.reduce((sum, p) => sum + p, 0);
+            // freePrefix[g] = 组合里最贵 g 张的价格之和（g 超出组合长度时取全长，净价 0）
+            const sortedDesc = [...prices].sort((a, b) => b - a);
+            const freePrefix = [0];
+            for (const price of sortedDesc) freePrefix.push(freePrefix[freePrefix.length - 1] + price);
+            // 最多 maxFreeSlots 个额外礼装位全按免费算，净价仍超 Cost 才剪枝
+            if (rawSum - freePrefix[Math.min(maxFreeSlots, freePrefix.length - 1)] > costLimit) return;
+            if (requiredOwnCECounts.size > 0 && !comboMeetsRequiredCEs(ces, requiredOwnCECounts)) return;
+            if (ownCEDominance && comboIsDominated(ces, ownCEDominance)) return;
+            const key = ces.map(ceIdentityKey).sort().join('|');
+            if (comboMap.has(key)) return;
+            comboMap.set(key, {ces, ceCost: rawSum, freePrefix});
+        };
+        const picked = [];
+        const dfsCombos = (start, cost) => {
+            addCombo([...picked]);
+            if (picked.length >= comboSizeLimit) return;
+            for (let i = start; i < dpTypes.length; i++) {
+                const {ce, count} = dpTypes[i];
+                const price = ce.cost || 12;
+                const maxN = Math.min(count, comboSizeLimit - picked.length);
+                for (let n = 1; n <= maxN; n++) {
+                    const newCost = cost + price * n;
+                    // 前缀净价乐观下界：即使把最贵的 G 张全算免费仍超限才剪
+                    //（普通模式 G=0，与旧的原价剪枝完全一致）
+                    if (newCost - maxFreeSlots * maxCEPrice > costLimit) break;
+                    for (let k = 0; k < n; k++) picked.push(ce);
+                    dfsCombos(i + 1, newCost);
+                    for (let k = 0; k < n; k++) picked.pop();
                 }
-            };
-            dfsCombos(0, 0);
-            dpComboCache.set('all', comboMap);
-        }
-
-        // 必选从者 / 活动 provider 作为 mandatory 的 DP 路径（约束场景，结构更直接）
-        const requiredLists = [...requiredBySvt.values()];
-        const requiredAssignments = [];
-        const buildRequiredAssignments = (index, chosen) => {
-            if (index === requiredLists.length) {
-                requiredAssignments.push([...chosen]);
-                return;
-            }
-            for (const entry of requiredLists[index]) {
-                if (chosen.some(item => item.svtKey === entry.svtKey)) continue;
-                if (entry.exclusiveGroup && chosen.some(item => item.exclusiveGroup === entry.exclusiveGroup)) continue;
-                chosen.push(entry);
-                buildRequiredAssignments(index + 1, chosen);
-                chosen.pop();
             }
         };
-        buildRequiredAssignments(0, []);
-        const hasRequired = requiredLists.length > 0;
-        const hasPartyProvider = partyStates.some(state => state.entries.length > 0);
-        // 允许少人队：空槽用 0 收益、0 Cost 的占位候选补满，出队时再剔除
-        const makeDummyBucket = () => ({
-            cost: 0,
-            providers: [],
-            items: [],
+        dfsCombos(0, 0);
+    }
+
+    // 必选从者 / 活动 provider 作为 mandatory 的 DP 路径（约束场景，结构更直接）
+    const requiredLists = [...requiredBySvt.values()];
+    const requiredAssignments = [];
+    const buildRequiredAssignments = (index, chosen) => {
+        if (index === requiredLists.length) {
+            requiredAssignments.push([...chosen]);
+            return;
+        }
+        for (const entry of requiredLists[index]) {
+            if (chosen.some(item => item.svtKey === entry.svtKey)) continue;
+            if (entry.exclusiveGroup && chosen.some(item => item.exclusiveGroup === entry.exclusiveGroup)) continue;
+            chosen.push(entry);
+            buildRequiredAssignments(index + 1, chosen);
+            chosen.pop();
+        }
+    };
+    buildRequiredAssignments(0, []);
+    const hasRequired = requiredLists.length > 0;
+    const hasPartyProvider = partyStates.some(state => state.entries.length > 0);
+    // 允许少人队：空槽用 0 收益、0 Cost 的占位候选补满，出队时再剔除
+    const dummyCandidates = Array.from({length: 6}, (_, index) => ({
+        dummy: true,
+        base: 0,
+        entry: {
             dummy: true,
-            candidates: Array.from({length: 6}, (_, index) => ({
-                dummy: true,
-                base: 0,
-                entry: {
-                    dummy: true,
-                    svtKey: `__dummy${index}`,
-                    cost: 0,
-                    upgradable: false,
-                    is15: false,
-                    required: false,
-                    exclusiveGroup: null,
-                    mask: 0,
-                    svt: {id: `__dummy${index}`, name: '', className: '', cost: 0},
-                    form: {k: 'dummy', n: '', c: 0, t: []}
-                }
-            }))
-        });
+            svtKey: `__dummy${index}`,
+            cost: 0,
+            upgradable: false,
+            is15: false,
+            required: false,
+            exclusiveGroup: null,
+            mask: 0,
+            svt: {id: `__dummy${index}`, name: '', className: '', cost: 0},
+            form: {k: 'dummy', n: '', c: 0, t: []}
+        }
+    }));
+    const makeDummyBucket = () => ({
+        cost: 0,
+        providers: [],
+        items: [],
+        dummy: true,
+        candidates: dummyCandidates
+    });
+
+    // 礼装组合按 shard 切片：本 Worker 只处理 ordinal % count === index 的组合。
+    // 约束路径与无约束路径共用同一份切片（此前约束路径忽略 shard，每个 Worker 全量重复计算）。
+    const dpShard = payload.shard || null;
+    const shardCombos = [];
+    {
+        let ordinal = 0;
+        for (const combo of comboMap.values()) {
+            if (!dpShard || dpShard.count <= 1 || (ordinal % dpShard.count) === dpShard.index) {
+                shardCombos.push(combo);
+            }
+            ordinal++;
+        }
+    }
+
+    // DP 表在整个 DP 路径内复用，避免每个礼装/助战上下文、每个冠位候选重新分配
+    const dpStride = costLimit + 1;
+    // 柱子战的免费额度随「队内冠位数」变化 → 每个 g 状态一层（7 行 × stride）；
+    // 普通/戴冠免费额度恒定，gAlloc=1，布局与旧版完全一致、零额外开销
+    const gAlloc = modeCtx.ownExtraCESlots > 0
+        ? Math.min(activeOwnSlotCount, grandPoolIds.size) + 1
+        : 1;
+    const dpStateCount = gAlloc * 7 * dpStride; // 每层行 0..6：禁用好友助战时最多 6 个己方从者位
+    const dpBuf = new Int32Array(dpStateCount);
+    const nextBuf = new Int32Array(dpStateCount);
+    const choiceBufs = Array.from({length: groups.size + 1}, () => new Int8Array(dpStateCount));
+    // 柱子战的桶候选最多补到 MAX_BUCKET_CANDIDATES + 己方从者位数，前缀缓冲按同一上限分配
+    const bucketCandidateCap = MAX_BUCKET_CANDIDATES
+        + (modeCtx.variableExtraSlots ? activeOwnSlotCount : 0);
+    const prefixBuf = new Int32Array(bucketCandidateCap + 1);
+    const multipliersFor = (supportPos) => {
+        const teamBonus = !CONTEXT.disableFriendSupport && supportPos < 3 ? 0.04 : 0;
+        const multipliers = [];
+        const multiplierLimit = CONTEXT.disableFriendSupport ? 6 : 5;
+        for (let i = 0; i < 6 && multipliers.length < multiplierLimit; i++) {
+            if (supportPos === null || i !== supportPos) multipliers.push((i < 3 ? 1.2 : 1.0) + teamBonus);
+        }
+        return multipliers.sort((a, b) => b - a);
+    };
+
+    const runDPOptimize = (dpGrandEntry = null) => {
+        const useDummySlots = true;
         const runDPConstrained = () => {
             const constrainedResults = [];
             let constrainedEvaluations = 0;
@@ -1113,7 +1140,7 @@ function optimize(payload, onProgress) {
                 return multipliers.sort((a, b) => b - a);
             };
 
-            for (const {ces, ceCost, freePrefix} of comboMap.values()) {
+            for (const {ces, ceCost, freePrefix} of shardCombos) {
                 const rateVector = new Float64Array(rates.length);
                 let universal = 0;
                 let direct = 0;
@@ -1428,41 +1455,12 @@ function optimize(payload, onProgress) {
         const topResults = [];
         let evaluationCount = 0;
         let dupSkipped = 0;
-        // DP 表在整个 DP 路径内复用，避免每个礼装/助战上下文重新分配
-        const dpStride = costLimit + 1;
-        // 柱子战的免费额度随「队内冠位数」变化 → 每个 g 状态一层（7 行 × stride）；
-        // 普通/戴冠免费额度恒定，gAlloc=1，布局与旧版完全一致、零额外开销
-        const gAlloc = modeCtx.ownExtraCESlots > 0
-            ? Math.min(Math.max(0, activePositions.length - supportSlotCount), grandPoolIds.size) + 1
-            : 1;
-        const dpStateCount = gAlloc * 7 * dpStride; // 每层行 0..6：禁用好友助战时最多 6 个己方从者位
-        const dpBuf = new Int32Array(dpStateCount);
-        const nextBuf = new Int32Array(dpStateCount);
-        const choiceBufs = Array.from({length: groups.size + 1}, () => new Int8Array(dpStateCount));
-        // 柱子战的桶候选最多补到 MAX_BUCKET_CANDIDATES + 己方从者位数，前缀缓冲按同一上限分配
-        const bucketCandidateCap = MAX_BUCKET_CANDIDATES
-            + (modeCtx.variableExtraSlots ? Math.max(0, activePositions.length - supportSlotCount) : 0);
-        const prefixBuf = new Int32Array(bucketCandidateCap + 1);
-
-        const multipliersFor = (supportPos) => {
-            const teamBonus = !CONTEXT.disableFriendSupport && supportPos < 3 ? 0.04 : 0;
-            const multipliers = [];
-            const multiplierLimit = CONTEXT.disableFriendSupport ? 6 : 5;
-            for (let i = 0; i < 6 && multipliers.length < multiplierLimit; i++) {
-                if (supportPos === null || i !== supportPos) multipliers.push((i < 3 ? 1.2 : 1.0) + teamBonus);
-            }
-            return multipliers.sort((a, b) => b - a);
-        };
 
         if (hasRequired || hasPartyProvider || dpGrandEntry) {
             return runDPConstrained();
         }
 
-        let comboOrdinal = 0;
-        const dpShard = payload.shard || null;
-        for (const {ces, ceCost, freePrefix} of comboMap.values()) {
-            const ordinal = comboOrdinal++;
-            if (dpShard && dpShard.count > 1 && (ordinal % dpShard.count) !== dpShard.index) continue;
+        for (const {ces, ceCost, freePrefix} of shardCombos) {
             const rateVector = new Float64Array(rates.length);
             let universal = 0;
             let direct = 0;
