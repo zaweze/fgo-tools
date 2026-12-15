@@ -193,32 +193,53 @@ function pruneDominatedUniversalPool(ces, slots, requiredCounts, isSupport = fal
     return ces.filter(ce => !dominatedKeys.has(ceConstraintKey(ce)));
 }
 
-// 同一 Cost 下通用礼装只取加成最高的前 u 张（前缀支配）
-// 必选通用礼装会被排到桶首，保证前缀一定包含它们；最后再按 requiredCounts 过滤组合
-function expandSupportCECombos(pool, slotCount, options = {}) {
-    const respectDominance = options.respectDominance !== false;
+// 助战礼装里只能带 1 张的类型（特性礼装、午餐、午茶、英灵肖像）
+function isSingleCopySupportCE(ce) {
+    return ce.type === 'trait' || ce.universalType === 'chaldea_lunchtime'
+        || ce.universalType === 'chaldea_teatime' || ce.universalType === 'hero_portrait';
+}
+
+// 助战礼装组合枚举：只保留无法再补牌的「填满可用礼装位」组合
+function expandSupportCECombos(pool, slotCount) {
     const usable = (pool || []).filter(ce => ce && ce.type !== 'none');
-    const hasTeatime = respectDominance && usable.some(ce => ce.universalType === 'chaldea_teatime');
-    const isDominatedLunch = ce => hasTeatime && ce.universalType === 'chaldea_lunchtime';
-
-    // 助战礼装位可以空着，不要求带满
-    if (slotCount <= 1) {
-        const kept = usable.filter(ce => !isDominatedLunch(ce));
-        return [[], ...(kept.length > 0 ? kept : usable).map(ce => [ce])];
+    if (slotCount <= 0 || usable.length === 0) return [[]];
+    // 助战礼装位不占 Cost、效果均非负：只要还能再塞一张礼装，少带的组合就被支配。
+    // 这里按实际池子副本数（单副本类型最多 1 张）判断组合是否还能继续补牌。
+    const poolKeyCounts = new Map();
+    for (const ce of usable) {
+        const key = ceConstraintKey(ce);
+        poolKeyCounts.set(key, (poolKeyCounts.get(key) || 0) + 1);
     }
-
-    const combos = [[]];
-    for (let i = 0; i < usable.length; i++) combos.push([usable[i]]);
-    for (let i = 0; i < usable.length; i++) {
-        for (let j = i + 1; j < usable.length; j++) {
-            const a = usable[i];
-            const b = usable[j];
-            if (isDominatedLunch(a) && b.type === 'trait') continue;
-            if (isDominatedLunch(b) && a.type === 'trait') continue;
-            combos.push([a, b]);
+    const capacityOf = ce => isSingleCopySupportCE(ce)
+        ? 1
+        : (poolKeyCounts.get(ceConstraintKey(ce)) || 0);
+    const canExtend = (combo) => {
+        if (combo.length >= slotCount) return false;
+        const used = new Map();
+        for (const ce of combo) {
+            const key = ceConstraintKey(ce);
+            used.set(key, (used.get(key) || 0) + 1);
         }
-    }
-    return combos;
+        for (const ce of usable) {
+            const key = ceConstraintKey(ce);
+            if ((used.get(key) || 0) < capacityOf(ce)) return true;
+        }
+        return false;
+    };
+
+    const combos = [];
+    const picked = [];
+    const dfs = (start) => {
+        if (picked.length > 0) combos.push([...picked]);
+        if (picked.length >= slotCount) return;
+        for (let i = start; i < usable.length; i++) {
+            picked.push(usable[i]);
+            dfs(i + 1);
+            picked.pop();
+        }
+    };
+    dfs(0);
+    return combos.filter(combo => !canExtend(combo));
 }
 
 // 位置级精确选人：在给定 Cost 桶候选下，选出 totalSlots 人并指定 frontSlots 人吃前排倍率，
@@ -917,9 +938,7 @@ function prepareOptimization(payload) {
     const ownCEDominance = useCEDominance ? buildCEDominance(ownCEPool, entries, traitIndex, requiredOwnCECounts.keys(), false) : null;
     const supportCEDominance = useCEDominance ? buildCEDominance(supportCEPoolPruned, entries, traitIndex, requiredSupportCECounts.keys(), true) : null;
 
-    const supportCombosRaw = expandSupportCECombos(supportCEPoolPruned, supportSlots, {
-        respectDominance: requiredSupportCECounts.size === 0
-    });
+    const supportCombosRaw = expandSupportCECombos(supportCEPoolPruned, supportSlots);
     let supportCombos = requiredSupportCECounts.size > 0
         ? supportCombosRaw.filter(combo => comboMeetsRequiredCEs(combo, requiredSupportCECounts))
         : supportCombosRaw;
@@ -931,7 +950,7 @@ function prepareOptimization(payload) {
     supportCombos = supportCombos.filter(combo => {
         const seen = new Set();
         for (const ce of combo) {
-            const singleCopy = ce.type === 'trait' || ce.universalType === 'chaldea_lunchtime' || ce.universalType === 'chaldea_teatime' || ce.universalType === 'hero_portrait';
+            const singleCopy = isSingleCopySupportCE(ce);
             if (!singleCopy) continue;
             const key = ceConstraintKey(ce);
             if (seen.has(key)) return false;
