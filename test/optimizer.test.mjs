@@ -67,8 +67,7 @@ function bruteForce({servants, cePool, supportCEPool, costLimit, baseBond}) {
                     const percent = [...usedCEs, ...(support ? [support] : [])]
                         .reduce((sum, ce) => sum + (ce.type === 'trait' && matchesBondCETrait(ce.trait, traits, svt.className)
                             ? getTraitCEBonusRate(ce.trait) * 100 : 0), 0);
-                    const isRadiating = Number(svt.friendshipRank) >= 15;
-                    return computeServantPoints({baseBond, percent, radiationCount: providers - (isRadiating ? 1 : 0)});
+                    return computeServantPoints({baseBond, percent, radiationCount: providers});
                 }).sort((a, b) => b - a);
 
                 const mults = [];
@@ -1175,10 +1174,10 @@ test('16 绊上限：15 绊可升级者既赚羁绊又提供辐射，且不享�
     team[0] = {servant: future15, formKey: 'asc0', ce: null, extraCE: null, isSupport: false};
     team[1] = {servant: low, formKey: 'asc0', ce: null, extraCE: null, isSupport: false};
     const result = calculateTeamBondGain(team, {baseBond: 1000, activeEventIds: []}, []);
-    // future15 自身收益：不享受自己的 +25% → 1000 × 1.2；low5 享受 1 个 15 绊提供者 → 1250 × 1.2
-    assert.equal(result.details[0].points, 1200);
+    // future15 自身也吃自己的 +25%（游戏实测口径）→ 1250 × 1.2；low5 同样享受 1 个提供者 → 1250 × 1.2
+    assert.equal(result.details[0].points, 1500);
     assert.equal(result.details[1].points, 1500);
-    assert.equal(result.totalPoints, 2700);
+    assert.equal(result.totalPoints, 3000);
 });
 
 test('16 绊上限：15 绊待开放/16 绊 MAX 仍可提供辐射', () => {

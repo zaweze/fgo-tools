@@ -444,10 +444,8 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, modeC
 
     const availableSlots = [0, 1, 2, 3, 4, 5].filter(i => i !== supportPos && !(CONTEXT.inactiveSlots && CONTEXT.inactiveSlots.has(i)));
     const usedSlots = new Set();
-    const radiationForEntry = (entry) => {
-        const providers = Math.max(0, (result.best.P || 0) - (entry && entry.is15 ? 1 : 0));
-        return Math.floor(CONTEXT.baseBond * 25 * providers / 100);
-    };
+    // 15 绊辐射：所有收益者都按队内 15+ 成员总数享受（15 绊可升级者自己也吃自己的 +25%）
+    const radiation = Math.floor(CONTEXT.baseBond * 25 * (result.best.P || 0) / 100);
     const bucketByCost = new Map((result.buckets || []).map(bucket => [bucket.cost, bucket]));
 
     // 已入选的从者（含冠位/必选/15 绊 provider），同加成可选里必须排除它们
@@ -486,7 +484,7 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, modeC
             ? bucket.candidates
                 .filter(candidate => {
                     const candidateId = String(candidate.entry.svt.id);
-                    if (candidate.base !== points - radiationForEntry(entry)) return false;
+                    if (candidate.base !== points - radiation) return false;
                     if (chosenIds.has(candidateId)) return false;
                     if (candidate.entry.exclusiveGroup && chosenExclusiveGroups.has(candidate.entry.exclusiveGroup)) return false;
                     if (seenAltIds.has(candidateId)) return false;
@@ -1429,7 +1427,7 @@ function solvePrepared(prepared, onProgress, directShard = null) {
     for (const list of groups.values()) {
         for (const entry of list) if (entry.dpConflictMask) conflictEntryCount++;
     }
-    const choiceBufs = Array.from({length: groups.size * 2 + 1 + conflictEntryCount}, () => new Int8Array(dpStateCount));
+    const choiceBufs = Array.from({length: groups.size + 1 + conflictEntryCount}, () => new Int8Array(dpStateCount));
     // 柱子战的桶候选最多补到「最大收益位数 + 冠位保底数」，前缀缓冲按同一上限分配
     const bucketCandidateCap = activeOwnSlotCount * 2 + 1;
     const prefixBuf = new Int32Array(bucketCandidateCap + 1);
@@ -1562,8 +1560,7 @@ function solvePrepared(prepared, onProgress, directShard = null) {
 
                         const bucketsForPlan = [];
                         for (const [cost, list] of groups) {
-                            const normalMap = new Map();
-                            const radiatingMap = new Map();
+                            const candidateMap = new Map();
                             const groupPicks = new Map();
                             const providers = [];
                             const conflictCandidates = [];
@@ -1601,32 +1598,22 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                                     conflictCandidates.push({entry, base, zero: zeroEarner});
                                     continue;
                                 }
-                                // 15 绊可升级者（16 绊上限未来态）既是收益候选也提供辐射，单独成桶以兼容 DP 的辐射计数
-                                const radiating = entry.is15;
-                                const targetMap = radiating ? radiatingMap : normalMap;
                                 const key = entry.svtKey;
                                 if (entry.exclusiveGroup) {
-                                    const previousPick = groupPicks.get(entry.exclusiveGroup);
-                                    if (previousPick) {
-                                        const previousMap = previousPick.radiating ? radiatingMap : normalMap;
-                                        const previous = previousMap.get(previousPick.key);
-                                        if (previous && previous.base >= base) continue;
-                                        previousMap.delete(previousPick.key);
+                                    const previousKey = groupPicks.get(entry.exclusiveGroup);
+                                    if (previousKey !== undefined) {
+                                        if (candidateMap.get(previousKey).base >= base) continue;
+                                        candidateMap.delete(previousKey);
                                     }
-                                    groupPicks.set(entry.exclusiveGroup, {key, radiating});
+                                    groupPicks.set(entry.exclusiveGroup, key);
                                 }
-                                if (!targetMap.has(key) || base > targetMap.get(key).base) {
-                                    targetMap.set(key, {entry, base, zero: zeroEarner});
+                                if (!candidateMap.has(key) || base > candidateMap.get(key).base) {
+                                    candidateMap.set(key, {entry, base, zero: zeroEarner});
                                 }
                             }
-                            const sortedNormal = [...normalMap.values()]
+                            const sortedCandidates = [...candidateMap.values()]
                                 .sort((a, b) => (b.base - a.base) || (Number(b.entry.isGrand) - Number(a.entry.isGrand)));
-                            bucketsForPlan.push({cost, candidates: capCandidates(sortedNormal), providers, items: []});
-                            if (radiatingMap.size > 0) {
-                                const sortedRadiating = [...radiatingMap.values()]
-                                    .sort((a, b) => (b.base - a.base) || (Number(b.entry.isGrand) - Number(a.entry.isGrand)));
-                                bucketsForPlan.push({cost, candidates: capCandidates(sortedRadiating), providers: [], items: []});
-                            }
+                            bucketsForPlan.push({cost, candidates: capCandidates(sortedCandidates), providers, items: []});
                             for (const candidate of conflictCandidates) {
                                 bucketsForPlan.push({cost, candidates: [candidate], providers: [], items: []});
                             }
@@ -1720,8 +1707,6 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                                 // 辐射提供者总数 = 必选 15+ 成员 + 入选 15 绊 provider + DP 选中的 15 绊可升级收益者
                                 const totalProviders = mandatoryRadiators + q + targetR;
                                 const radiation = Math.floor(CONTEXT.baseBond * 25 * totalProviders / 100);
-                                // 15 绊可升级收益者自身不享受自己的 +25% 被动（只享受其他 15+ 成员提供的）
-                                const radiationRadiating = Math.floor(CONTEXT.baseBond * 25 * Math.max(0, totalProviders - 1) / 100);
                                 const maxBudget = budgetByG[gStateMax];
 
                                 // 统一 DP 表：冲突身份位 × 已选辐射收益者人数 × g 层 × 7 行 × 净 Cost；-1 表示不可达
@@ -1752,7 +1737,7 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                                     for (let i = 0; i < items.length; i++) {
                                         const item = items[i];
                                         prefixBuf[i + 1] = prefixBuf[i] + (item.dummy || item.zero ? 0
-                                            : item.base + (item.entry.is15 ? radiationRadiating : radiation));
+                                            : item.base + radiation);
                                     }
                                     const prefix = prefixBuf;
                                     // 每桶按当前顺序的前缀冠位数：take 件中有几个冠位 = g 状态转移量
@@ -1871,7 +1856,7 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                                         }
                                         seenIds.add(id);
                                         const base = item.base;
-                                        const points = item.zero ? 0 : base + (item.entry.is15 ? radiationRadiating : radiation);
+                                        const points = item.zero ? 0 : base + radiation;
                                         const forms = formsBySvt.get(id) || [item.entry];
                                         const formMatters = !item.zero && forms.some(other => other.form.k !== item.entry.form.k
                                             && (other.cost !== item.entry.cost
@@ -1920,8 +1905,7 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                                 // 按实际可用槽位/锁定槽位精确计分（锁定从者作为常数项，直接可用槽位移除了禁用/系统位）。
                                 const mandatoryPoints = mandatoryEarners.map(entry => {
                                     const extra = partyPercent + (eventSelfBonus.get(entry.svtKey) || 0);
-                                    return entryBasePoints(entry, rateVectorBuffer, contextUniversal, extra)
-                                        + (entry.is15 ? radiationRadiating : radiation);
+                                    return entryBasePoints(entry, rateVectorBuffer, contextUniversal, extra) + radiation;
                                 });
                                 chosen.sort((a, b) => b.points - a.points);
                                 for (const supportPos of supportScoringPositions) {

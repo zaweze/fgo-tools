@@ -941,11 +941,10 @@ export function calculateTeamBondGain(team, userOptions = null, partyProviders =
         const finalMultiplier = frontRowBonus + supportBonusForTeam;
 
         const isUpgradable = isServantUpgradable(servant);
-        const isSvt15 = Number(servant.friendshipRank) >= 15;
-        // 15 绊被动给「其余」从者 +25%：自己已到 15+ 时不计自己那一个提供者。
+        // 15 绊被动：15 绊可升级者自己也享受自己的 +25%（游戏实测口径）。
         // 16 绊上限开放后 15 绊从者可继续升级（isUpgradable=true），自身也参与收益计算。
-        const radiationCountForSelf = Math.max(0, bond15Count - (isSvt15 ? 1 : 0));
-        const svtBond15Bonus = isUpgradable ? radiationCountForSelf * 0.25 : 0;
+        const radiationCountForSelf = bond15Count;
+        const svtBond15Bonus = isUpgradable ? bond15Count * 0.25 : 0;
 
         // 活动加成统一换算成百分点（1300 → +30），与特性礼装同一乘区（已实测确认是加算）
         let eventBonusPercent = 0;
