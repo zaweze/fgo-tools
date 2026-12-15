@@ -1069,7 +1069,45 @@ test('槽位锁定优先于助战位：被从者锁定的槽位不会被选为�
     assert.ok(result.topResults.length > 0);
     const team = result.topResults[0].team;
     assert.equal(String(team[2].servant.id), '1');
-    assert.ok(team[3] && team[3].isSupport, '助战应落在未被锁定的另一个候选位');
+    const supportPos = team.findIndex(m => m && m.isSupport);
+    assert.ok(supportPos === 1 || supportPos === 3, '助战应落在空闲的前排/后排候选位，而非锁定槽');
+});
+
+test('未固定助战位时按空闲槽在前后排各保留一个候选（锁定/禁用位会灵活调整）', () => {
+    const servants = [1, 2, 3, 4, 5, 6].map(id => makeServant({id, name: 's' + id, cost: 12}));
+    const prepareSlots = ({inactiveSlots = [], servantSlotLocks = {}, supportSlot = null} = {}) => {
+        const prepared = prepareOptimization({
+            costLimit: 117, cePool: [], supportCEPool: [], servantPool: servants,
+            mode: 'normal', grandServants: [], currentEvents: [], baseBond: 1000,
+            partyProviders: [], constraints: {}, inactiveSlots, servantSlotLocks, supportSlot,
+            userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+        });
+        return prepared.supportScoringPositions;
+    };
+    assert.deepEqual(prepareSlots({}), [2, 3]);
+    assert.deepEqual(prepareSlots({inactiveSlots: [2]}), [1, 3]);
+    assert.deepEqual(prepareSlots({inactiveSlots: [0, 1, 2]}), [3]);
+    assert.deepEqual(prepareSlots({servantSlotLocks: {2: {svtId: '1'}}}), [1, 3]);
+    // 前排 3 个 + 后排 1 个（slot3）都被锁定：前排无可选，后排仍保留一个候选
+    assert.deepEqual(prepareSlots({servantSlotLocks: {
+        0: {svtId: '1'}, 1: {svtId: '2'}, 2: {svtId: '3'}, 3: {svtId: '4'}
+    }}), [4]);
+    // 前排全占满、后排全空：只保留后排候选
+    assert.deepEqual(prepareSlots({servantSlotLocks: {
+        0: {svtId: '1'}, 1: {svtId: '2'}, 2: {svtId: '3'}
+    }}), [3]);
+    // 后排全占满、前排全空：只保留前排候选
+    assert.deepEqual(prepareSlots({servantSlotLocks: {
+        3: {svtId: '1'}, 4: {svtId: '2'}, 5: {svtId: '3'}
+    }}), [2]);
+    // 全排/全槽被占满：没有候选位
+    assert.deepEqual(prepareSlots({servantSlotLocks: {
+        0: {svtId: '1'}, 1: {svtId: '2'}, 2: {svtId: '3'},
+        3: {svtId: '4'}, 4: {svtId: '5'}, 5: {svtId: '6'}
+    }}), []);
+    // 固定助战位仍只取该位（且不可用时去掉）
+    assert.deepEqual(prepareSlots({supportSlot: 4}), [4]);
+    assert.deepEqual(prepareSlots({supportSlot: 4, inactiveSlots: [4]}), []);
 });
 
 test('DP 身份位：跨 Cost 形态与跨 Cost 互斥组被提前规避', () => {

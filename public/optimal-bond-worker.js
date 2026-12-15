@@ -716,16 +716,31 @@ function prepareOptimization(payload) {
 
     const baseBond = Math.max(1, Number((payload && payload.baseBond) ?? userOptions.baseBond) || 1000);
     const activeIds = new Set(Array.from(userOptions.activeEventIds || []).map(String));
-    const supportPositions = Number.isInteger(supportSlot) && supportSlot >= 0 && supportSlot < 6
-        ? [supportSlot]
-        : [2, 3];
     const inactiveSet = new Set((inactiveSlots || []).map(Number).filter(i => i >= 0 && i < 6));
     const activePositions = [0, 1, 2, 3, 4, 5].filter(i => !inactiveSet.has(i));
-    let possibleSupportPositions = supportPositions.filter(pos => activePositions.includes(pos));
-    if (disableFriendSupport) {
-        possibleSupportPositions = [];
-    } else if (possibleSupportPositions.length === 0 && activePositions.length > 0 && !Number.isInteger(supportSlot)) {
-        possibleSupportPositions.push(activePositions[Math.min(2, activePositions.length - 1)]);
+    // 被己方从者槽位锁定的槽位不能作为助战位
+    const lockedOwnSlots = new Set();
+    for (const [slot, lock] of Object.entries(servantSlotLocks || {})) {
+        if (lock && lock.svtId !== undefined) {
+            const lockSlot = Number(slot);
+            if (Number.isInteger(lockSlot)) lockedOwnSlots.add(lockSlot);
+        }
+    }
+    let possibleSupportPositions = [];
+    if (!disableFriendSupport) {
+        if (Number.isInteger(supportSlot) && supportSlot >= 0 && supportSlot < 6) {
+            // 固定助战位：只允许该位，且必须可用、未被己方从者锁定
+            possibleSupportPositions = [supportSlot].filter(pos => activePositions.includes(pos) && !lockedOwnSlots.has(pos));
+        } else {
+            // 未固定助战位：原来默认前3后1（slot2/slot3）；当禁用/系统位或槽位锁占用时，
+            // 在当前空闲可用槽里为前排、后排各保留一个候选（优先原位置2/3，否则取该排最靠近的可用槽）。
+            // 只有某排被占满才去掉该排候选；全排占满时候选为空。
+            const freeSupportSlots = activePositions.filter(pos => !lockedOwnSlots.has(pos));
+            const freeFront = freeSupportSlots.filter(pos => pos < 3);
+            const freeBack = freeSupportSlots.filter(pos => pos >= 3);
+            if (freeFront.length > 0) possibleSupportPositions.push(freeFront.includes(2) ? 2 : freeFront[freeFront.length - 1]);
+            if (freeBack.length > 0) possibleSupportPositions.push(freeBack.includes(3) ? 3 : freeBack[0]);
+        }
     }
     if (activePositions.length === 0) {
         return {earlyResult: {topResults: [{totalScore: 0, team: new Array(6).fill(null), supportCEs: [], supportPos: 0}], evaluationCount: 1, dupSkipped: 0, cePruned: 0}};
@@ -1311,20 +1326,12 @@ function solvePrepared(prepared, onProgress, directShard = null) {
     globalThis.window.currentEvents = currentEvents || [];
     CONTEXT = {baseBond, inactiveSlots: new Set(inactiveSlots || []), ceSlotLocks: ceSlotLocks || {}, disableFriendSupport: !!disableFriendSupport};
     CONTEXT.servantSlotLocks = {};
-    const lockedOwnServantSlots = new Set();
     for (const [slot, lock] of Object.entries(servantSlotLocks || {})) {
         if (lock && lock.svtId !== undefined) {
             CONTEXT.servantSlotLocks[String(lock.svtId)] = Number(slot);
-            const lockSlot = Number(slot);
-            if (Number.isInteger(lockSlot)) lockedOwnServantSlots.add(lockSlot);
         }
     }
-    // 被己方从者锁定的槽位不能再作为助战候选位（否则 support 和锁定从者会抢同一槽）
-    let supportScoringPositions = (preparedSupportScoringPositions || []).filter(pos =>
-        pos === null || !lockedOwnServantSlots.has(pos));
-    if (supportScoringPositions.length === 0 && preparedSupportScoringPositions && preparedSupportScoringPositions.length > 0) {
-        supportScoringPositions = preparedSupportScoringPositions;
-    }
+    const supportScoringPositions = preparedSupportScoringPositions || [];
 
     // 进度上报：每次评估计一次，每满 1024 次检查一次时间，≥250ms 才回调，
     // 避免高频 postMessage 刷爆页面（按钮显示「计算中 (N)」）
