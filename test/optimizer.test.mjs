@@ -415,6 +415,49 @@ test('助战礼装排除后不会出现在方案里', () => {
     }
 });
 
+test('助战礼装通用支配：2 个助战位时跨 Cost 比较，且保留英灵肖像固定加成', () => {
+    // 一名星特性 + 一名无特性，让「星或恶」只覆盖部分形态，避免它反过来支配午茶
+    const servants = [
+        makeServant({id: 501, name: '星', traits: ['attributeStar']}),
+        makeServant({id: 502, name: '普通', traits: []})
+    ];
+    const tea = {type: 'universal', universalType: 'chaldea_teatime', name: '午茶', ownBonusRate: 0.05, supportBonusRate: 0.15, cost: 12};
+    const lunch = {type: 'universal', universalType: 'chaldea_lunchtime', name: '午餐', bonusRate: 0.1, cost: 0};
+    const bond5 = {type: 'universal', universalType: 'bond_5_ce', name: '5%', bonusRate: 0.05, cost: 9};
+    const portrait = {type: 'universal', universalType: 'hero_portrait', name: '肖像', directBonus: 50, cost: 5};
+    const trait = {type: 'trait', trait: 'starOrEvil', name: '星或恶', cost: 0};
+    const nameOf = combo => combo.map(ce => ce.universalType || ce.trait || ce.type).sort().join('+');
+    const prepare = (supportCEPool, required = []) => {
+        const prep = prepareOptimization({
+            costLimit: 60,
+            cePool: [],
+            supportCEPool,
+            servantPool: servants,
+            mode: 'pillar',
+            baseBond: 1000,
+            constraints: required.length ? {supportCE: {required}} : {},
+            userOptions: {servantOwned: true, servantUpgradable: true}
+        });
+        assert.ok(prep.supportCombos, prep.constraintError || '应生成助战组合');
+        return new Set(prep.supportCombos.map(nameOf));
+    };
+
+    const combos = prepare([tea, lunch, bond5, trait]);
+    assert.ok(combos.has('chaldea_lunchtime+chaldea_teatime'), '午茶 + 午餐仍是最佳两槽组合');
+    assert.ok(combos.has('chaldea_teatime+starOrEvil'), '特性礼装与午茶组合应保留');
+    assert.ok(!combos.has('chaldea_lunchtime'), '午餐单卡应被午茶支配（不再残留在 2 槽位模式）');
+    assert.ok(!combos.has('bond_5_ce'), '5% 被午茶/午餐两份更高加成支配（即使 Cost 不同）');
+    assert.ok(!combos.has('chaldea_lunchtime+starOrEvil'), '午餐 + 特性应被午茶 + 特性支配');
+
+    const requiredCombos = prepare([tea, lunch, bond5, trait], [{type: 'universal', universalType: 'bond_5_ce'}]);
+    assert.ok(requiredCombos.has('bond_5_ce+chaldea_teatime'), '必选 5% 时另一槽仍可选午茶');
+    assert.ok(!requiredCombos.has('bond_5_ce+chaldea_lunchtime'), '必选约束下午餐 + 5% 仍应被午茶 + 5% 剪掉');
+
+    const portraitCombos = prepare([tea, portrait]);
+    assert.ok(portraitCombos.has('hero_portrait'), '英灵肖像的 +50 固定加成不能被高百分比礼装误判为支配');
+    assert.ok(portraitCombos.has('chaldea_teatime'));
+});
+
 test('CE dominance chain: superset coverage prunes dominated combos', () => {
     // entry masks: starOrEvil covers all; livingHuman covers e0,e1; chaotic covers e0
     const entries = [

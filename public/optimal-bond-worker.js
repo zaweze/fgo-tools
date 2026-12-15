@@ -103,6 +103,7 @@ function buildCEDominance(ces, entries, traitIndex, requiredKeys, isSupport) {
             type: ce.type,
             cost: ce.cost || 12,
             bonus: getCEBonusValue(ce, !!isSupport) * 100,
+            direct: getCEDirectValue(ce),
             cover: coverOf(ce)
         });
     }
@@ -112,13 +113,18 @@ function buildCEDominance(ces, entries, traitIndex, requiredKeys, isSupport) {
     for (const a of list) {
         for (const b of list) {
             if (a.key === b.key) continue;
-            // 通用礼装已在池级按「更高加成的副本能否填满礼装位」整体剪枝，
-            // 这里不再逐组合做通用→通用支配，避免大组合表上的额外扫描开销。
-            if (a.type === 'universal' && b.type === 'universal') continue;
-            if (a.cost !== b.cost) continue; // 只做同 Cost 交换，避免改变礼装 Cost 配置
+            // 己方通用礼装已在池级按「更高加成的副本能否填满礼装位」整体剪枝，
+            // 这里不再逐组合做通用→通用支配，避免大组合表上的额外扫描开销；
+            // 助战礼装位固定 0 Cost 且数量少，逐组合比较通用礼装反而能剪掉
+            // 池级无法覆盖的「午茶 + 低档通用」等剩余支配关系。
+            if (a.type === 'universal' && b.type === 'universal' && !isSupport) continue;
+            // 己方只做同 Cost 交换，避免改变礼装 Cost 配置；助战位不占 Cost，跨 Cost 也可交换
+            if (!isSupport && a.cost !== b.cost) continue;
             if (a.bonus < b.bonus) continue;
+            // 固定点数（英灵肖像 +50）不受百分比加成影响，必须在支配比较中单独满足
+            if (a.direct < b.direct) continue;
             if (b.cover !== 0n && (b.cover & ~a.cover) !== 0n) continue;
-            const strict = a.bonus > b.bonus || a.cover !== b.cover;
+            const strict = a.bonus > b.bonus || a.direct > b.direct || a.cover !== b.cover;
             if (!strict) continue;
             if (!dominators.has(b.key)) dominators.set(b.key, new Set());
             dominators.get(b.key).add(a.key);
@@ -175,7 +181,8 @@ function pruneDominatedUniversalPool(ces, slots, requiredCounts, isSupport = fal
         const bonus = getCEBonusValue(ce, isSupport);
         let betterCopies = 0;
         for (const other of universals) {
-            if (other === ce || other.cost !== ce.cost) continue;
+            // 助战礼装位不占 Cost，跨 Cost 也按加成比较；己方仍需同 Cost 才能安全互换
+            if (other === ce || (!isSupport && other.cost !== ce.cost)) continue;
             if (getCEBonusValue(other, isSupport) <= bonus) continue;
             betterCopies += counts.get(ceConstraintKey(other)) || 0;
         }
