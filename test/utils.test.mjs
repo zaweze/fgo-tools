@@ -49,6 +49,20 @@ test('isBondPendingOpen：达开放上限但未满级为待开放，绝对满级
     assert.equal(isBondPendingOpen(null), false);
 });
 
+test('16 绊数据：15 绊待开放，开放到 16 后解除待开放，16 绊满级为 MAX', () => {
+    const pending = makeServant({rank: 15, exceed: 5, growth: 16});
+    assert.equal(getBondOpenCap(pending), 15);
+    assert.equal(isBondPendingOpen(pending), true);
+
+    const opened = makeServant({rank: 15, exceed: 6, growth: 16});
+    assert.equal(getBondOpenCap(opened), 16);
+    assert.equal(isBondPendingOpen(opened), false);
+
+    const maxed = makeServant({rank: 16, exceed: 6, growth: 16});
+    assert.equal(getBondOpenCap(maxed), 16);
+    assert.equal(isBondPendingOpen(maxed), false);
+});
+
 test('getBondMarkTarget：首次标记推到 10 级，之后逐级 +1', () => {
     const rank9 = makeServant({rank: 9});
     assert.deepEqual(getBondMarkTarget(rank9), {targetRank: 10, targetExp: 10000});

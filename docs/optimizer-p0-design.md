@@ -125,7 +125,7 @@ dedupe by (cost, sorted traits)，保留先出现的（再临优先于灵衣）
 percent_s = Σ 礼装百分比 + 活动自身型 + 活动全队型 + 活动乘区换算   # 单位：百分点；活动与礼装同一乘区，全部加算
 direct_s  = Σ 礼装固定值                                         # 单位：羁绊点
 base      = baseBond                                            # 关卡基础羁绊，整数
-P15       = 队内已满 15 绊人数（仅提供加成，自身不计收益）
+P15       = 队内达到 15 绊的己方成员数（每个提供者只对「其他」收益者 +25%）
 
 points_base_s = base + floor(base × percent_s / 100) + floor(base × 25 × P15 / 100)
 points_s      = points_base_s × rowMult(该从者所在位置) + direct_s
@@ -134,7 +134,7 @@ total         = Σ points_s
 
 - 固定值 `direct_s`（英灵肖像 +50）在**位次倍率之后**结算，不会被前排 `1.2` / 助战 `+0.04` 放大（游戏实测口径）；15 绊项仍属于百分比乘区，先并入 `points_base_s` 再乘倍率，且单独取整，不并入 `percent_s`。
 - `rowMult`：沿用现有模型，前排 `1.2`、后排 `1.0`，助战在前排时全队 `+0.04`。目前仍直接使用现有常量（尚未做成关卡预设的注入参数，见 TODO P3）。
-- 助战与 15 绊 provider 不产生 `points`。
+- 助战不产生 `points`；15 绊待开放/16 绊 MAX 成员不赚羁绊、仅作为 provider；16 绊上限开放后 15 绊可升级成员既赚羁绊（自身不享受自己的 +25%，可享受其他 15+ 成员提供的），16 绊 MAX 仍只提供辐射。
 
 ### 4.2 单位与取整约定
 
@@ -202,7 +202,7 @@ total         = Σ points_s
 
 - 普通/戴冠不做静态桶截断；柱子战每 Cost 桶保留 12 个形态（排序：可升级优先 → 15 绊 → `maxRate + 活动自身加成` → 冠位优先），且所有模式额外保留全部 15 绊从者，柱子战额外补回冠位候选。
 - 每个 DP 上下文（礼装组合 × 助战组合 × partyState × 必选形态指派 × 冠位候选）按当前上下文计算每个形态的 `base`，同 Cost 取前 `当前上下文最大收益位数 = 己方从者位 − 必选数` 个候选；柱子战冠位保底另行追加；动态上限不再固定前 8。
-- 15 绊不可升级从者只作为 provider 候选，不进收益桶；同一从者只取最便宜的 provider 形态。
+- 15 绊不可升级从者只作为 provider 候选，不进收益桶；15 绊可升级者（16 绊上限开放后）作为收益候选并同时计入辐射提供者（自身不计自己的 +25%）；同一从者只取最便宜的 provider 形态。
 - 同一从者同 Cost 多形态取当前上下文 `base` 最高者；互斥组在同一 Cost 桶内由 `groupPicks` 只留一个候选。
 
 ### 6.3 统一 DP
@@ -264,7 +264,7 @@ total         = Σ points_s
 
 - 现有测试文件：`test/servantForms.test.mjs`、`test/teamBondScore.test.mjs`、`test/bondBonusRules.test.mjs`、`test/bondCEs.test.mjs`、`test/servantExclusion.test.mjs`、`test/utils.test.mjs`、`test/openBrowser.test.mjs`。
 - `test/optimizer.test.mjs` 覆盖：小规模暴力枚举对照、必选/排除/指定形态、活动自身/party provider、15 绊 provider、戴冠战与柱子战、礼装支配剪枝、槽位锁定/禁用位、准备 Worker 编码与分片一致性、provider 形态/冠位选择、DP 身份冲突位等。
-- 当前 `node --test "test/**/*.test.mjs"`（或 `npm test`）共 84 项全部通过。
+- 当前 `node --test "test/**/*.test.mjs"`（或 `npm test`）共 90 项全部通过。
 
 ### 8.2 性能基准
 
@@ -312,5 +312,5 @@ P0 最初按「数据层 → 评分层 → 求解器 → 活动」四步落地�
 - **求解器**：效果匹配实现为「形态掩码 + 礼装组合速率向量」；选人最终为礼装组合枚举 + Cost 桶背包 DP，并演进为准备 Worker + 分片 DP Worker、约束/无约束统一 DP。早期「Cost 骨架 + 桶内计数」的耗时数字与设计目标已不适用。
 - **provider**：15 绊 provider 按 `(数量, 冠位, 互斥组)` 全子集取最小 Cost；活动 provider 枚举不同 `(Cost, 特性集合)` 形态并做子集状态（最多 4 个 / 16 状态上限与只接受可升级形态仍是已知近似，见 TODO.md）。
 - **槽位与倍率**：禁用/系统位与助战位从倍率中排除；锁定从者按固定槽位倍率作为常数项；未固定助战位时在空闲槽中尽量保留前排、后排各一个候选（优先 slot2/slot3，被占则取该排最近空闲槽）。
-- **测试**：`node --test "test/**/*.test.mjs"` 当前 84 项全通过（含暴力对照、分片一致性、准备 Worker 编码、戴冠/柱子战、provider/锁位/身份位用例）。
+- **测试**：`node --test "test/**/*.test.mjs"` 当前 90 项全通过（含暴力对照、分片一致性、准备 Worker 编码、戴冠/柱子战、provider/锁位/身份位，以及 16 绊上限/15 绊待开放/16 绊 MAX 用例）。
 - **已知近似**：DP 目标仍是未加权 `Σ(base+radiation)`，位次倍率与 `direct` 未进入 DP 转移；活动 provider 仍有 4 个/16 状态与可升级限制；柱子战静态桶仍保留每 Cost 12 个形态（普通/戴冠已取消截断，所有模式保留 15 绊从者，柱子战保留冠位保底）。完整清单与后续方案见 [TODO.md](../TODO.md)。

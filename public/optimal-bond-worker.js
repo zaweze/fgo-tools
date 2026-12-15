@@ -294,7 +294,8 @@ function buildEntries(servantPool, userOptions, constraints = {}) {
         const overrideForm = formOverrides[svtId];
         const forms = getServantForms(svt);
         const upgradable = isServantUpgradable(svt) || (allowUnowned && svt.status !== '2');
-        const is15 = Number(svt.friendshipRank) === 15;
+        // 达到 15 绊即获得 +25% 辐射被动（15 或未来 16 绊上限都成立）
+        const is15 = Number(svt.friendshipRank) >= 15;
         const isGrand = isTruthyFlag(svt.isGrandSvt);
         const exclusiveGroup = getExclusiveGroup(svt.id);
         for (const form of forms) {
@@ -443,7 +444,10 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, modeC
 
     const availableSlots = [0, 1, 2, 3, 4, 5].filter(i => i !== supportPos && !(CONTEXT.inactiveSlots && CONTEXT.inactiveSlots.has(i)));
     const usedSlots = new Set();
-    const radiation = Math.floor(CONTEXT.baseBond * 25 * (result.best.P || 0) / 100);
+    const radiationForEntry = (entry) => {
+        const providers = Math.max(0, (result.best.P || 0) - (entry && entry.is15 ? 1 : 0));
+        return Math.floor(CONTEXT.baseBond * 25 * providers / 100);
+    };
     const bucketByCost = new Map((result.buckets || []).map(bucket => [bucket.cost, bucket]));
 
     // 已入选的从者（含冠位/必选/15 绊 provider），同加成可选里必须排除它们
@@ -482,7 +486,7 @@ function buildTeamPlan(result, ownCEs, supportCEs, supportPos, grandEntry, modeC
             ? bucket.candidates
                 .filter(candidate => {
                     const candidateId = String(candidate.entry.svt.id);
-                    if (candidate.base !== points - radiation) return false;
+                    if (candidate.base !== points - radiationForEntry(entry)) return false;
                     if (chosenIds.has(candidateId)) return false;
                     if (candidate.entry.exclusiveGroup && chosenExclusiveGroups.has(candidate.entry.exclusiveGroup)) return false;
                     if (seenAltIds.has(candidateId)) return false;
@@ -1407,7 +1411,17 @@ function solvePrepared(prepared, onProgress, directShard = null) {
     // DP 状态增加冲突身份位：只对有「跨 Cost 桶身份冲突」的形态生效；无冲突时 maskCount=1，零额外开销
     const dpMaskCount = 1 << Math.max(0, dpConflictKeyCount || 0);
     const gStateStride = gAlloc * 7 * dpStride;
-    const dpStateCount = gStateStride * dpMaskCount; // 每层行 0..6：禁用好友助战时最多 6 个己方从者位
+    // 16 绊上限下的 15 绊可升级从者既赚羁绊又提供辐射：
+    // 只有存在这种候选时才增加「已选辐射收益者人数」维度，当前 CN 数据下 rStateDim=1、零额外开销。
+    let hasRadiatingCandidates = false;
+    for (const list of groups.values()) {
+        for (const entry of list) {
+            if (entry.is15 && entry.upgradable) { hasRadiatingCandidates = true; break; }
+        }
+        if (hasRadiatingCandidates) break;
+    }
+    const rStateDim = hasRadiatingCandidates ? Math.max(1, activeOwnSlotCount + 1) : 1;
+    const dpStateCount = gStateStride * rStateDim * dpMaskCount; // 每层行 0..6：禁用好友助战时最多 6 个己方从者位
     const dpBuf = new Int32Array(dpStateCount);
     const nextBuf = new Int32Array(dpStateCount);
     // 冲突身份候选会被拆成单候选桶（DP 需要能跳过与已选冲突的高分候选），因此桶数上界要额外加上它们
@@ -1415,7 +1429,7 @@ function solvePrepared(prepared, onProgress, directShard = null) {
     for (const list of groups.values()) {
         for (const entry of list) if (entry.dpConflictMask) conflictEntryCount++;
     }
-    const choiceBufs = Array.from({length: groups.size + 1 + conflictEntryCount}, () => new Int8Array(dpStateCount));
+    const choiceBufs = Array.from({length: groups.size * 2 + 1 + conflictEntryCount}, () => new Int8Array(dpStateCount));
     // 柱子战的桶候选最多补到「最大收益位数 + 冠位保底数」，前缀缓冲按同一上限分配
     const bucketCandidateCap = activeOwnSlotCount * 2 + 1;
     const prefixBuf = new Int32Array(bucketCandidateCap + 1);
@@ -1428,6 +1442,7 @@ function solvePrepared(prepared, onProgress, directShard = null) {
         const stride = dpStride;
         const gStride = 7 * stride;
         const gStateStrideLocal = gStateStride;
+        const maskStride = gStateStrideLocal * rStateDim;
         const capFree = modeCtx.ownExtraCESlots;
         const activeOwnSlots = Math.max(0, activePositions.length - supportSlotCount);
 
@@ -1538,7 +1553,8 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                         if (invalid) continue;
 
                         const mandatoryCost = mandatory.reduce((sum, entry) => sum + entry.cost, 0);
-                        const mandatoryFull = mandatory.filter(entry => entry.is15 && !entry.upgradable).length;
+                        // 辐射提供者：所有达到 15 绊的必选成员（15 绊可升级者既赚羁绊又提供辐射；待开放/16 绊 MAX 只提供辐射）
+                        const mandatoryRadiators = mandatory.filter(entry => entry.is15).length;
                         const mandatoryEarners = mandatory.filter(entry => entry.upgradable);
                         // 每 Cost 桶参与动态打分的候选数 = 当前上下文最大收益位数（己方从者位 − 必选数）。
                         // 超过这个数量的同桶候选不可能同时被选；柱子战冠位保底另外再加，前缀缓冲已按同一上限分配。
@@ -1546,10 +1562,28 @@ function solvePrepared(prepared, onProgress, directShard = null) {
 
                         const bucketsForPlan = [];
                         for (const [cost, list] of groups) {
-                            const candidateMap = new Map();
+                            const normalMap = new Map();
+                            const radiatingMap = new Map();
                             const groupPicks = new Map();
                             const providers = [];
                             const conflictCandidates = [];
+                            const capCandidates = (sortedCandidates) => {
+                                const candidates = sortedCandidates.slice(0, candidateLimit);
+                                // 柱子战保底：把没进前排的冠位从者补进桶（最多补到己方从者位数）。
+                                // 免费额外礼装位预算靠 g 状态维解锁，冠位被候选截断挤掉的话
+                                // g 永远上不去，DP 只会选出无冠位、买不起礼装的差队
+                                if (modeCtx.variableExtraSlots) {
+                                    const grandTotal = sortedCandidates.reduce((n, c) => n + (c.entry.isGrand ? 1 : 0), 0);
+                                    let missing = Math.min(activeOwnSlots, grandTotal) - candidates.reduce((n, c) => n + (c.entry.isGrand ? 1 : 0), 0);
+                                    for (const candidate of sortedCandidates) {
+                                        if (missing <= 0) break;
+                                        if (!candidate.entry.isGrand || candidates.includes(candidate)) continue;
+                                        candidates.push(candidate);
+                                        missing--;
+                                    }
+                                }
+                                return candidates;
+                            };
                             for (const entry of list) {
                                 if (mandatoryIds.has(entry.svtKey) || excludedIds.has(entry.svtKey)) continue;
                                 if (entry.exclusiveGroup && mandatoryGroups.has(entry.exclusiveGroup)) continue;
@@ -1557,7 +1591,6 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                                     providers.push(entry);
                                     continue;
                                 }
-                                if (entry.is15) continue;
                                 // 关闭「只选牵绊可升级」后，未满 15 的满级从者也可以入队，但自身收益为 0
                                 const zeroEarner = !entry.upgradable;
                                 const extra = partyPercent + (eventSelfBonus.get(entry.svtKey) || 0);
@@ -1568,41 +1601,45 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                                     conflictCandidates.push({entry, base, zero: zeroEarner});
                                     continue;
                                 }
+                                // 15 绊可升级者（16 绊上限未来态）既是收益候选也提供辐射，单独成桶以兼容 DP 的辐射计数
+                                const radiating = entry.is15;
+                                const targetMap = radiating ? radiatingMap : normalMap;
                                 const key = entry.svtKey;
                                 if (entry.exclusiveGroup) {
-                                    const previousKey = groupPicks.get(entry.exclusiveGroup);
-                                    if (previousKey !== undefined) {
-                                        if (candidateMap.get(previousKey).base >= base) continue;
-                                        candidateMap.delete(previousKey);
+                                    const previousPick = groupPicks.get(entry.exclusiveGroup);
+                                    if (previousPick) {
+                                        const previousMap = previousPick.radiating ? radiatingMap : normalMap;
+                                        const previous = previousMap.get(previousPick.key);
+                                        if (previous && previous.base >= base) continue;
+                                        previousMap.delete(previousPick.key);
                                     }
-                                    groupPicks.set(entry.exclusiveGroup, key);
+                                    groupPicks.set(entry.exclusiveGroup, {key, radiating});
                                 }
-                                if (!candidateMap.has(key) || base > candidateMap.get(key).base) {
-                                    candidateMap.set(key, {entry, base, zero: zeroEarner});
+                                if (!targetMap.has(key) || base > targetMap.get(key).base) {
+                                    targetMap.set(key, {entry, base, zero: zeroEarner});
                                 }
                             }
-                            const sortedCandidates = [...candidateMap.values()]
+                            const sortedNormal = [...normalMap.values()]
                                 .sort((a, b) => (b.base - a.base) || (Number(b.entry.isGrand) - Number(a.entry.isGrand)));
-                            const candidates = sortedCandidates.slice(0, candidateLimit);
-                            // 柱子战保底：把没进前排的冠位从者补进桶（最多补到己方从者位数）。
-                            // 免费额外礼装位预算靠 g 状态维解锁，冠位被候选截断挤掉的话
-                            // g 永远上不去，DP 只会选出无冠位、买不起礼装的差队
-                            if (modeCtx.variableExtraSlots) {
-                                const grandTotal = sortedCandidates.reduce((n, c) => n + (c.entry.isGrand ? 1 : 0), 0);
-                                let missing = Math.min(activeOwnSlots, grandTotal) - candidates.reduce((n, c) => n + (c.entry.isGrand ? 1 : 0), 0);
-                                for (const candidate of sortedCandidates) {
-                                    if (missing <= 0) break;
-                                    if (!candidate.entry.isGrand || candidates.includes(candidate)) continue;
-                                    candidates.push(candidate);
-                                    missing--;
-                                }
+                            bucketsForPlan.push({cost, candidates: capCandidates(sortedNormal), providers, items: []});
+                            if (radiatingMap.size > 0) {
+                                const sortedRadiating = [...radiatingMap.values()]
+                                    .sort((a, b) => (b.base - a.base) || (Number(b.entry.isGrand) - Number(a.entry.isGrand)));
+                                bucketsForPlan.push({cost, candidates: capCandidates(sortedRadiating), providers: [], items: []});
                             }
-                            bucketsForPlan.push({cost, candidates, providers, items: []});
                             for (const candidate of conflictCandidates) {
                                 bucketsForPlan.push({cost, candidates: [candidate], providers: [], items: []});
                             }
                         }
                         if (useDummySlots) bucketsForPlan.push(makeDummyBucket());
+                        let totalRadiatingCandidates = 0;
+                        if (hasRadiatingCandidates) {
+                            for (const bucket of bucketsForPlan) {
+                                for (const candidate of bucket.candidates) {
+                                    if (candidate.entry && candidate.entry.is15) totalRadiatingCandidates++;
+                                }
+                            }
+                        }
                         // 15 绊 provider：同一从者只取最便宜的形态（provider 自身不赚羁绊，
                         // Cost 更低者对任何上下文都不劣；冠位/互斥组/从者 id 各形态相同）
                         const providerBySvt = new Map();
@@ -1676,204 +1713,231 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                                 budgetByG[g] = costLimit - (ceCost - freePrefix[freeIdx]) - mandatoryCost - providerCost;
                             }
                             if (budgetByG[0] < 0) continue;
-                            const totalProviders = mandatoryFull + q;
-                            const radiation = Math.floor(CONTEXT.baseBond * 25 * totalProviders / 100);
-                            const maxBudget = budgetByG[gStateMax];
+                            const maxRadiatingTarget = hasRadiatingCandidates
+                                ? Math.min(earnerSlots, totalRadiatingCandidates)
+                                : 0;
+                            for (let targetR = 0; targetR <= maxRadiatingTarget; targetR++) {
+                                // 辐射提供者总数 = 必选 15+ 成员 + 入选 15 绊 provider + DP 选中的 15 绊可升级收益者
+                                const totalProviders = mandatoryRadiators + q + targetR;
+                                const radiation = Math.floor(CONTEXT.baseBond * 25 * totalProviders / 100);
+                                // 15 绊可升级收益者自身不享受自己的 +25% 被动（只享受其他 15+ 成员提供的）
+                                const radiationRadiating = Math.floor(CONTEXT.baseBond * 25 * Math.max(0, totalProviders - 1) / 100);
+                                const maxBudget = budgetByG[gStateMax];
 
-                            // 统一 DP 表：冲突身份位 × g 层 × 7 行（从者位）× 净 Cost；复用预分配缓冲，-1 表示不可达
-                            for (let mask = 0; mask < dpMaskCount; mask++) {
-                                const maskOff = mask * gStateStrideLocal;
-                                for (let g = 0; g <= gStateMax; g++) {
-                                    const gOff = maskOff + g * gStride;
-                                    for (let s = 0; s <= earnerSlots; s++) {
-                                        dpBuf.fill(-1, gOff + s * stride, gOff + s * stride + budgetByG[g] + 1);
-                                    }
-                                }
-                            }
-                            dpBuf[0] = 0;
-                            let current = dpBuf;
-                            let next = nextBuf;
-                            for (let b = 0; b < bucketsForPlan.length; b++) {
-                                const bucket = bucketsForPlan[b];
-                                const items = bucket.items;
-                                items.length = 0;
-                                for (const candidate of bucket.candidates) {
-                                    if (usedProviderIds.has(candidate.entry.svtKey)) continue;
-                                    if (candidate.entry.exclusiveGroup && providerGroups.has(candidate.entry.exclusiveGroup)) continue;
-                                    items.push(candidate);
-                                }
-                                prefixBuf[0] = 0;
-                                for (let i = 0; i < items.length; i++) {
-                                    prefixBuf[i + 1] = prefixBuf[i] + (items[i].dummy || items[i].zero ? 0 : items[i].base + radiation);
-                                }
-                                const prefix = prefixBuf;
-                                // 每桶按当前顺序的前缀冠位数：take 件中有几个冠位 = g 状态转移量
-                                const prefixGrand = [0];
-                                for (let i = 0; i < items.length; i++) {
-                                    prefixGrand.push(prefixGrand[i] + (items[i].dummy || !items[i].entry.isGrand ? 0 : 1));
-                                }
-                                // 前缀身份冲突位（同桶内已由 candidateMap/groupPicks 去重，这里仍做一次安全校验）
-                                const prefixMask = [0];
-                                const prefixMaskValid = [true];
-                                for (let i = 0; i < items.length; i++) {
-                                    const itemMask = items[i].dummy ? 0 : (items[i].entry.dpConflictMask || 0);
-                                    const previousMask = prefixMask[i];
-                                    prefixMask.push(previousMask | itemMask);
-                                    prefixMaskValid.push(prefixMaskValid[i] && (previousMask & itemMask) === 0);
-                                }
+                                // 统一 DP 表：冲突身份位 × 已选辐射收益者人数 × g 层 × 7 行 × 净 Cost；-1 表示不可达
                                 for (let mask = 0; mask < dpMaskCount; mask++) {
-                                    const maskOff = mask * gStateStrideLocal;
-                                    for (let g = 0; g <= gStateMax; g++) {
-                                        const gOff = maskOff + g * gStride;
-                                        for (let s = 0; s <= earnerSlots; s++) {
-                                            next.fill(-1, gOff + s * stride, gOff + s * stride + budgetByG[g] + 1);
+                                    for (let rUsed = 0; rUsed <= targetR; rUsed++) {
+                                        const stateOff = mask * maskStride + rUsed * gStateStrideLocal;
+                                        for (let g = 0; g <= gStateMax; g++) {
+                                            const gOff = stateOff + g * gStride;
+                                            for (let s = 0; s <= earnerSlots; s++) {
+                                                dpBuf.fill(-1, gOff + s * stride, gOff + s * stride + budgetByG[g] + 1);
+                                            }
                                         }
                                     }
                                 }
-                                choiceBufs[b].fill(-1);
-                                for (let mask = 0; mask < dpMaskCount; mask++) {
-                                    const maskOff = mask * gStateStrideLocal;
-                                    for (let g = 0; g <= gStateMax; g++) {
-                                        const gOff = maskOff + g * gStride;
-                                        for (let usedSlots = 0; usedSlots <= earnerSlots; usedSlots++) {
-                                            const row = gOff + usedSlots * stride;
-                                            const maxTake = Math.min(items.length, earnerSlots - usedSlots);
-                                            for (let cost = 0; cost <= budgetByG[g]; cost++) {
-                                                const value = current[row + cost];
-                                                if (value < 0) continue;
-                                                for (let take = 0; take <= maxTake; take++) {
-                                                    if (!prefixMaskValid[take]) break;
-                                                    const addMask = prefixMask[take];
-                                                    if ((mask & addMask) !== 0) continue;
-                                                    const newCost = cost + take * bucket.cost;
-                                                    if (newCost > maxBudget) break;
-                                                    const g2 = gActive ? g + prefixGrand[take] : 0;
-                                                    if (g2 > gStateMax || newCost > budgetByG[g2]) continue;
-                                                    const newValue = value + prefix[take];
-                                                    const newMask = mask | addMask;
-                                                    const idx = newMask * gStateStrideLocal + g2 * gStride + (usedSlots + take) * stride + newCost;
-                                                    if (newValue > next[idx]) {
-                                                        next[idx] = newValue;
-                                                        choiceBufs[b][idx] = take;
+                                dpBuf[0] = 0;
+                                let current = dpBuf;
+                                let next = nextBuf;
+                                for (let b = 0; b < bucketsForPlan.length; b++) {
+                                    const bucket = bucketsForPlan[b];
+                                    const items = bucket.items;
+                                    items.length = 0;
+                                    for (const candidate of bucket.candidates) {
+                                        if (usedProviderIds.has(candidate.entry.svtKey)) continue;
+                                        if (candidate.entry.exclusiveGroup && providerGroups.has(candidate.entry.exclusiveGroup)) continue;
+                                        items.push(candidate);
+                                    }
+                                    prefixBuf[0] = 0;
+                                    for (let i = 0; i < items.length; i++) {
+                                        const item = items[i];
+                                        prefixBuf[i + 1] = prefixBuf[i] + (item.dummy || item.zero ? 0
+                                            : item.base + (item.entry.is15 ? radiationRadiating : radiation));
+                                    }
+                                    const prefix = prefixBuf;
+                                    // 每桶按当前顺序的前缀冠位数：take 件中有几个冠位 = g 状态转移量
+                                    const prefixGrand = [0];
+                                    const prefixRadiating = [0];
+                                    for (let i = 0; i < items.length; i++) {
+                                        prefixGrand.push(prefixGrand[i] + (items[i].dummy || !items[i].entry.isGrand ? 0 : 1));
+                                        prefixRadiating.push(prefixRadiating[i] + (items[i].dummy || !items[i].entry.is15 ? 0 : 1));
+                                    }
+                                    // 前缀身份冲突位（同桶内已由 candidateMap/groupPicks 去重，这里仍做一次安全校验）
+                                    const prefixMask = [0];
+                                    const prefixMaskValid = [true];
+                                    for (let i = 0; i < items.length; i++) {
+                                        const itemMask = items[i].dummy ? 0 : (items[i].entry.dpConflictMask || 0);
+                                        const previousMask = prefixMask[i];
+                                        prefixMask.push(previousMask | itemMask);
+                                        prefixMaskValid.push(prefixMaskValid[i] && (previousMask & itemMask) === 0);
+                                    }
+                                    for (let mask = 0; mask < dpMaskCount; mask++) {
+                                        for (let rUsed = 0; rUsed <= targetR; rUsed++) {
+                                            const stateOff = mask * maskStride + rUsed * gStateStrideLocal;
+                                            for (let g = 0; g <= gStateMax; g++) {
+                                                const gOff = stateOff + g * gStride;
+                                                for (let s = 0; s <= earnerSlots; s++) {
+                                                    next.fill(-1, gOff + s * stride, gOff + s * stride + budgetByG[g] + 1);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    choiceBufs[b].fill(-1);
+                                    for (let mask = 0; mask < dpMaskCount; mask++) {
+                                        for (let rUsed = 0; rUsed <= targetR; rUsed++) {
+                                            const stateOff = mask * maskStride + rUsed * gStateStrideLocal;
+                                            for (let g = 0; g <= gStateMax; g++) {
+                                                const gOff = stateOff + g * gStride;
+                                                for (let usedSlots = 0; usedSlots <= earnerSlots; usedSlots++) {
+                                                    const row = gOff + usedSlots * stride;
+                                                    const maxTake = Math.min(items.length, earnerSlots - usedSlots);
+                                                    for (let cost = 0; cost <= budgetByG[g]; cost++) {
+                                                        const value = current[row + cost];
+                                                        if (value < 0) continue;
+                                                        for (let take = 0; take <= maxTake; take++) {
+                                                            if (!prefixMaskValid[take]) break;
+                                                            const addMask = prefixMask[take];
+                                                            if ((mask & addMask) !== 0) continue;
+                                                            const r2 = rUsed + prefixRadiating[take];
+                                                            if (r2 > targetR) continue;
+                                                            const newCost = cost + take * bucket.cost;
+                                                            if (newCost > maxBudget) break;
+                                                            const g2 = gActive ? g + prefixGrand[take] : 0;
+                                                            if (g2 > gStateMax || newCost > budgetByG[g2]) continue;
+                                                            const newValue = value + prefix[take];
+                                                            const newMask = mask | addMask;
+                                                            const idx = newMask * maskStride + r2 * gStateStrideLocal
+                                                                + g2 * gStride + (usedSlots + take) * stride + newCost;
+                                                            if (newValue > next[idx]) {
+                                                                next[idx] = newValue;
+                                                                choiceBufs[b][idx] = take;
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                     }
+                                    const swap = current;
+                                    current = next;
+                                    next = swap;
                                 }
-                                const swap = current;
-                                current = next;
-                                next = swap;
-                            }
 
-                            let bestCost = -1;
-                            let bestG = 0;
-                            let bestMask = 0;
-                            let bestValue = -1;
-                            for (let mask = 0; mask < dpMaskCount; mask++) {
-                                const maskOff = mask * gStateStrideLocal;
-                                for (let g = 0; g <= gStateMax; g++) {
-                                    for (let cost = 0; cost <= budgetByG[g]; cost++) {
-                                        const value = current[maskOff + g * gStride + earnerSlots * stride + cost];
-                                        if (value >= bestValue) {
-                                            bestValue = value;
-                                            bestCost = cost;
-                                            bestG = g;
-                                            bestMask = mask;
+                                let bestCost = -1;
+                                let bestG = 0;
+                                let bestMask = 0;
+                                let bestValue = -1;
+                                for (let mask = 0; mask < dpMaskCount; mask++) {
+                                    const stateOff = mask * maskStride + targetR * gStateStrideLocal;
+                                    for (let g = 0; g <= gStateMax; g++) {
+                                        for (let cost = 0; cost <= budgetByG[g]; cost++) {
+                                            const value = current[stateOff + g * gStride + earnerSlots * stride + cost];
+                                            if (value >= bestValue) {
+                                                bestValue = value;
+                                                bestCost = cost;
+                                                bestG = g;
+                                                bestMask = mask;
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            if (bestValue < 0) continue;
+                                if (bestValue < 0) continue;
 
-                            let remainingSlots = earnerSlots;
-                            let remainingCost = bestCost;
-                            let remainingG = bestG;
-                            let remainingMask = bestMask;
-                            const chosen = [];
-                            const seenIds = new Set();
-                            let duplicate = false;
-                            for (let b = bucketsForPlan.length - 1; b >= 0; b--) {
-                                const bucket = bucketsForPlan[b];
-                                const items = bucket.items;
-                                const take = choiceBufs[b][remainingMask * gStateStrideLocal + remainingG * gStride + remainingSlots * stride + remainingCost];
-                                if (take < 0) continue;
-                                let consumedMask = 0;
-                                for (let i = 0; i < take; i++) {
-                                    const item = items[i];
-                                    if (item.dummy) continue;
-                                    consumedMask |= (item.entry.dpConflictMask || 0);
-                                    const id = item.entry.svtKey;
-                                    if (usedProviderIds.has(id) || seenIds.has(id)) {
-                                        duplicate = true;
-                                        break;
-                                    }
-                                    seenIds.add(id);
-                                    const base = item.base;
-                                    const points = item.zero ? 0 : base + radiation;
-                                    const forms = formsBySvt.get(id) || [item.entry];
-                                    const formMatters = !item.zero && forms.some(other => other.form.k !== item.entry.form.k
-                                        && (other.cost !== item.entry.cost
-                                            || entryBasePoints(other, rateVectorBuffer, contextUniversal,
-                                                partyPercent + (eventSelfBonus.get(id) || 0)) !== base));
-                                    chosen.push({entry: item.entry, points, formMatters, zero: !!item.zero});
-                                }
-                                if (duplicate) break;
-                                remainingMask &= ~consumedMask;
-                                if (gActive) {
-                                    let gAdd = 0;
+                                let remainingSlots = earnerSlots;
+                                let remainingCost = bestCost;
+                                let remainingG = bestG;
+                                let remainingMask = bestMask;
+                                let remainingR = targetR;
+                                const chosen = [];
+                                const seenIds = new Set();
+                                let duplicate = false;
+                                for (let b = bucketsForPlan.length - 1; b >= 0; b--) {
+                                    const bucket = bucketsForPlan[b];
+                                    const items = bucket.items;
+                                    const take = choiceBufs[b][remainingMask * maskStride + remainingR * gStateStrideLocal
+                                        + remainingG * gStride + remainingSlots * stride + remainingCost];
+                                    if (take < 0) continue;
+                                    let consumedMask = 0;
+                                    let consumedRadiating = 0;
                                     for (let i = 0; i < take; i++) {
-                                        if (!items[i].dummy && items[i].entry.isGrand) gAdd++;
+                                        const item = items[i];
+                                        if (item.dummy) continue;
+                                        consumedMask |= (item.entry.dpConflictMask || 0);
+                                        if (item.entry.is15) consumedRadiating++;
+                                        const id = item.entry.svtKey;
+                                        if (usedProviderIds.has(id) || seenIds.has(id)) {
+                                            duplicate = true;
+                                            break;
+                                        }
+                                        seenIds.add(id);
+                                        const base = item.base;
+                                        const points = item.zero ? 0 : base + (item.entry.is15 ? radiationRadiating : radiation);
+                                        const forms = formsBySvt.get(id) || [item.entry];
+                                        const formMatters = !item.zero && forms.some(other => other.form.k !== item.entry.form.k
+                                            && (other.cost !== item.entry.cost
+                                                || entryBasePoints(other, rateVectorBuffer, contextUniversal,
+                                                    partyPercent + (eventSelfBonus.get(id) || 0)) !== base));
+                                        chosen.push({entry: item.entry, points, formMatters, zero: !!item.zero});
                                     }
-                                    remainingG -= gAdd;
+                                    if (duplicate) break;
+                                    remainingMask &= ~consumedMask;
+                                    remainingR -= consumedRadiating;
+                                    if (gActive) {
+                                        let gAdd = 0;
+                                        for (let i = 0; i < take; i++) {
+                                            if (!items[i].dummy && items[i].entry.isGrand) gAdd++;
+                                        }
+                                        remainingG -= gAdd;
+                                    }
+                                    remainingSlots -= take;
+                                    remainingCost -= take * bucket.cost;
                                 }
-                                remainingSlots -= take;
-                                remainingCost -= take * bucket.cost;
-                            }
-                            if (duplicate || remainingSlots !== 0 || remainingCost !== 0 || remainingMask !== 0) continue;
+                                if (duplicate || remainingSlots !== 0 || remainingCost !== 0 || remainingMask !== 0 || remainingR !== 0) continue;
 
-                            // 同人物互斥：岸波白野 男/女 这类不能同时进队（chosen 之间 + chosen/provider）
-                            const chosenGroups = new Set();
-                            let groupConflict = false;
-                            for (const item of chosen) {
-                                if (!item.entry.exclusiveGroup) continue;
-                                if (chosenGroups.has(item.entry.exclusiveGroup)) {
-                                    groupConflict = true;
-                                    break;
-                                }
-                                chosenGroups.add(item.entry.exclusiveGroup);
-                            }
-                            if (!groupConflict) {
-                                for (const provider of providers) {
-                                    if (!provider.exclusiveGroup) continue;
-                                    if (chosenGroups.has(provider.exclusiveGroup)) {
+                                // 同人物互斥：岸波白野 男/女 这类不能同时进队（chosen 之间 + chosen/provider）
+                                const chosenGroups = new Set();
+                                let groupConflict = false;
+                                for (const item of chosen) {
+                                    if (!item.entry.exclusiveGroup) continue;
+                                    if (chosenGroups.has(item.entry.exclusiveGroup)) {
                                         groupConflict = true;
                                         break;
                                     }
+                                    chosenGroups.add(item.entry.exclusiveGroup);
                                 }
-                            }
-                            if (groupConflict) continue;
+                                if (!groupConflict) {
+                                    for (const provider of providers) {
+                                        if (!provider.exclusiveGroup) continue;
+                                        if (chosenGroups.has(provider.exclusiveGroup)) {
+                                            groupConflict = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                if (groupConflict) continue;
 
-                            // 必选收益者（required/grand/party）的固定点数 + DP 选出的收益者，
-                            // 按实际可用槽位/锁定槽位精确计分（锁定从者作为常数项，直接可用槽位移除了禁用/系统位）。
-                            const mandatoryPoints = mandatoryEarners.map(entry => {
-                                const extra = partyPercent + (eventSelfBonus.get(entry.svtKey) || 0);
-                                return entryBasePoints(entry, rateVectorBuffer, contextUniversal, extra) + radiation;
-                            });
-                            chosen.sort((a, b) => b.points - a.points);
-                            for (const supportPos of supportScoringPositions) {
-                                const total = scoreTeamForSupportPos(supportPos, mandatory, mandatoryEarners,
-                                    mandatoryPoints, chosen, providers, contextDirect);
-                                const prev = bestByPos.get(supportPos);
-                                if (!prev || total > prev.total) {
-                                    bestByPos.set(supportPos, {
-                                        total,
-                                        P: totalProviders,
-                                        chosen,
-                                        providers: [...providers],
-                                        mandatory: [...mandatory],
-                                        mandatoryPointsById: new Map(mandatoryEarners.map((entry, index) => [entry, mandatoryPoints[index]]))
-                                    });
+                                // 必选收益者（required/grand/party）的固定点数 + DP 选出的收益者，
+                                // 按实际可用槽位/锁定槽位精确计分（锁定从者作为常数项，直接可用槽位移除了禁用/系统位）。
+                                const mandatoryPoints = mandatoryEarners.map(entry => {
+                                    const extra = partyPercent + (eventSelfBonus.get(entry.svtKey) || 0);
+                                    return entryBasePoints(entry, rateVectorBuffer, contextUniversal, extra)
+                                        + (entry.is15 ? radiationRadiating : radiation);
+                                });
+                                chosen.sort((a, b) => b.points - a.points);
+                                for (const supportPos of supportScoringPositions) {
+                                    const total = scoreTeamForSupportPos(supportPos, mandatory, mandatoryEarners,
+                                        mandatoryPoints, chosen, providers, contextDirect);
+                                    const prev = bestByPos.get(supportPos);
+                                    if (!prev || total > prev.total) {
+                                        bestByPos.set(supportPos, {
+                                            total,
+                                            P: totalProviders,
+                                            chosen,
+                                            providers: [...providers],
+                                            mandatory: [...mandatory],
+                                            mandatoryPointsById: new Map(mandatoryEarners.map((entry, index) => [entry, mandatoryPoints[index]]))
+                                        });
+                                    }
                                 }
                             }
                         }

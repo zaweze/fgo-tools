@@ -890,11 +890,11 @@ export function calculateTeamBondGain(team, userOptions = null, partyProviders =
         }
     }
 
-    // 5. 位次与 15 绊计数
+    // 5. 位次与 15+ 绊（辐射被动：达到 15 绊即获得，16 绊上限下依然生效）计数
     const supportPosition = team.findIndex(m => m && m.isSupport);
     const isSupportInFront = supportPosition !== -1 && supportPosition < 3;
     const supportBonusForTeam = isSupportInFront ? 0.04 : 0.0;
-    const bond15Count = team.filter(m => m && !m.isSupport && m.servant && m.servant.friendshipRank === 15).length;
+    const bond15Count = team.filter(m => m && !m.isSupport && m.servant && Number(m.servant.friendshipRank) >= 15).length;
 
     let adjustedTotalBondGain = 0;
     let totalPoints = 0;
@@ -941,8 +941,11 @@ export function calculateTeamBondGain(team, userOptions = null, partyProviders =
         const finalMultiplier = frontRowBonus + supportBonusForTeam;
 
         const isUpgradable = isServantUpgradable(servant);
-        const isSvt15 = servant.friendshipRank === 15;
-        const svtBond15Bonus = (isUpgradable && !isSvt15) ? bond15Count * 0.25 : 0;
+        const isSvt15 = Number(servant.friendshipRank) >= 15;
+        // 15 绊被动给「其余」从者 +25%：自己已到 15+ 时不计自己那一个提供者。
+        // 16 绊上限开放后 15 绊从者可继续升级（isUpgradable=true），自身也参与收益计算。
+        const radiationCountForSelf = Math.max(0, bond15Count - (isSvt15 ? 1 : 0));
+        const svtBond15Bonus = isUpgradable ? radiationCountForSelf * 0.25 : 0;
 
         // 活动加成统一换算成百分点（1300 → +30），与特性礼装同一乘区（已实测确认是加算）
         let eventBonusPercent = 0;
@@ -958,7 +961,7 @@ export function calculateTeamBondGain(team, userOptions = null, partyProviders =
             });
         });
 
-        const earnsBond = isUpgradable && !isSvt15;
+        const earnsBond = isUpgradable;
         // 浮点百分比会有 44.99999999999999 这种误差，直接 floor 会少 1 点基础羁绊；
         // 先按 1e-6 精度归一（仍保留 2.5% 这类小数加成）
         const percentPoints = Math.round((totalCeBonus + partyPercentPoints / 100 + eventBonusPercent / 100) * 100 * 1e6) / 1e6;
@@ -968,7 +971,7 @@ export function calculateTeamBondGain(team, userOptions = null, partyProviders =
                 baseBond,
                 percent: percentPoints,
                 direct: directTotal,
-                radiationCount: bond15Count,
+                radiationCount: radiationCountForSelf,
                 rowMultiplier: finalMultiplier
             })
             : 0;

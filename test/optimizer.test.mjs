@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { optimize, prepareOptimization, encodePreparedForTransfer, buildCEDominance, comboIsDominated, solveExactPositionAssignment } from '../public/optimal-bond-worker.js';
 import { computeServantPoints } from '../public/modules/teamBondScore.js';
 import { matchesBondCETrait, getTraitCEBonusRate } from '../public/modules/bondBonusRules.js';
+import { calculateTeamBondGain, isServantUpgradable } from '../public/modules/bondMath.js';
 
 function makeServant({id, name, cost = 12, rank = 0, traits = [], className = 'saber', forms = null}) {
     return {
@@ -59,14 +60,15 @@ function bruteForce({servants, cePool, supportCEPool, costLimit, baseBond}) {
             if (cost + ceCost > costLimit) continue;
 
             for (const supportPos of [2, 3]) {
-                const providers = subset.filter(svt => svt.friendshipRank === 15).length;
-                const earners = subset.filter(svt => svt.friendshipRank !== 15);
+                const providers = subset.filter(svt => Number(svt.friendshipRank) >= 15).length;
+                const earners = subset.filter(svt => isServantUpgradable(svt));
                 const points = earners.map(svt => {
                     const traits = svt.forms[0].t;
                     const percent = [...usedCEs, ...(support ? [support] : [])]
                         .reduce((sum, ce) => sum + (ce.type === 'trait' && matchesBondCETrait(ce.trait, traits, svt.className)
                             ? getTraitCEBonusRate(ce.trait) * 100 : 0), 0);
-                    return computeServantPoints({baseBond, percent, radiationCount: providers});
+                    const isRadiating = Number(svt.friendshipRank) >= 15;
+                    return computeServantPoints({baseBond, percent, radiationCount: providers - (isRadiating ? 1 : 0)});
                 }).sort((a, b) => b - a);
 
                 const mults = [];
@@ -1145,4 +1147,98 @@ test('DP 身份位：跨 Cost 形态与跨 Cost 互斥组被提前规避', () =>
         .filter(m => m && !m.isSupport)
         .map(m => String(m.servant.id)));
     assert.ok(!(groupIds.has('2300700') && groupIds.has('2300800')));
+});
+
+test('16 绊上限：15 绊待开放 vs 开放后可升级', () => {
+    const pending = makeServant({id: 5001, name: 'pending15', cost: 12, rank: 15});
+    pending.bondGrowth = Array.from({length: 16}, (_, i) => (i + 1) * 1000);
+    pending.friendshipExceedCount = 5; // 当前开放上限仍是 15
+    assert.equal(isServantUpgradable(pending), false, '15 绊待开放仍不可升级');
+
+    const opened = makeServant({id: 5002, name: 'opened15', cost: 12, rank: 15});
+    opened.bondGrowth = Array.from({length: 16}, (_, i) => (i + 1) * 1000);
+    opened.friendshipExceedCount = 6; // 上限开放到 16
+    assert.equal(isServantUpgradable(opened), true, '上限开放后 15 绊从者变为可升级');
+
+    const maxed = makeServant({id: 5003, name: 'max16', cost: 12, rank: 16});
+    maxed.bondGrowth = Array.from({length: 16}, (_, i) => (i + 1) * 1000);
+    maxed.friendshipExceedCount = 6;
+    assert.equal(isServantUpgradable(maxed), false, '16 绊满级不可再升级');
+});
+
+test('16 绊上限：15 绊可升级者既赚羁绊又提供辐射，且不享受自己的被动', () => {
+    const future15 = makeServant({id: 5010, name: 'future15', cost: 12, rank: 15});
+    future15.bondGrowth = Array.from({length: 16}, (_, i) => (i + 1) * 1000);
+    future15.friendshipExceedCount = 6;
+    const low = makeServant({id: 5011, name: 'low5', cost: 12, rank: 5});
+    const team = [null, null, null, null, null, null];
+    team[0] = {servant: future15, formKey: 'asc0', ce: null, extraCE: null, isSupport: false};
+    team[1] = {servant: low, formKey: 'asc0', ce: null, extraCE: null, isSupport: false};
+    const result = calculateTeamBondGain(team, {baseBond: 1000, activeEventIds: []}, []);
+    // future15 自身收益：不享受自己的 +25% → 1000 × 1.2；low5 享受 1 个 15 绊提供者 → 1250 × 1.2
+    assert.equal(result.details[0].points, 1200);
+    assert.equal(result.details[1].points, 1500);
+    assert.equal(result.totalPoints, 2700);
+});
+
+test('16 绊上限：15 绊待开放/16 绊 MAX 仍可提供辐射', () => {
+    const pending15 = makeServant({id: 5020, name: 'pending15', cost: 12, rank: 15});
+    pending15.bondGrowth = Array.from({length: 16}, (_, i) => (i + 1) * 1000);
+    pending15.friendshipExceedCount = 5;
+    const max16 = makeServant({id: 5021, name: 'max16', cost: 12, rank: 16});
+    max16.bondGrowth = Array.from({length: 16}, (_, i) => (i + 1) * 1000);
+    max16.friendshipExceedCount = 6;
+    const low = makeServant({id: 5022, name: 'low5', cost: 12, rank: 5});
+    const team = [null, null, null, null, null, null];
+    team[0] = {servant: pending15, formKey: 'asc0', ce: null, extraCE: null, isSupport: false};
+    team[1] = {servant: max16, formKey: 'asc0', ce: null, extraCE: null, isSupport: false};
+    team[2] = {servant: low, formKey: 'asc0', ce: null, extraCE: null, isSupport: false};
+    const result = calculateTeamBondGain(team, {baseBond: 1000, activeEventIds: []}, []);
+    assert.equal(result.details[0].points, 0, '待开放 15 绊不可赚羁绊');
+    assert.equal(result.details[1].points, 0, '16 绊 MAX 不可赚羁绊');
+    assert.equal(result.details[2].points, 1800, '低绊收益者应享受两个 15+ 提供者的 +50%（1500 × 1.2）');
+});
+
+test('16 绊上限：优化器能把 15 绊可升级者作为收益者选中', () => {
+    const future15 = makeServant({id: 5030, name: 'future15', cost: 12, rank: 15});
+    future15.bondGrowth = Array.from({length: 16}, (_, i) => (i + 1) * 1000);
+    future15.friendshipExceedCount = 6;
+    const others = Array.from({length: 5}, (_, i) => makeServant({id: 5031 + i, name: 'n' + i, cost: 12, rank: 5}));
+    const payload = {
+        costLimit: 120, cePool: [], supportCEPool: [],
+        servantPool: [future15, ...others],
+        mode: 'normal', grandServants: [], currentEvents: [], baseBond: 1000,
+        partyProviders: [], constraints: {},
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    };
+    const withFuture = optimize(payload);
+    const withoutFuture = optimize({...payload, servantPool: others});
+    assert.ok(withFuture.topResults.length > 0 && withoutFuture.topResults.length > 0);
+    const ids = new Set(withFuture.topResults[0].team
+        .filter(m => m && !m.isSupport)
+        .map(m => String(m.servant.id)));
+    assert.ok(ids.has('5030'), '15 绊可升级者应进入收益候选并可被选中');
+    assert.ok(withFuture.topResults[0].totalScore > withoutFuture.topResults[0].totalScore);
+});
+
+test('16 绊上限：优化器把 16 绊 MAX 继续作为辐射 provider', () => {
+    const max16 = makeServant({id: 5040, name: 'max16', cost: 12, rank: 16});
+    max16.bondGrowth = Array.from({length: 16}, (_, i) => (i + 1) * 1000);
+    max16.friendshipExceedCount = 6;
+    const others = Array.from({length: 5}, (_, i) => makeServant({id: 5041 + i, name: 'm' + i, cost: 12, rank: 5}));
+    const payload = {
+        costLimit: 120, cePool: [], supportCEPool: [],
+        servantPool: [max16, ...others],
+        mode: 'normal', grandServants: [], currentEvents: [], baseBond: 1000,
+        partyProviders: [], constraints: {},
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    };
+    const withMax = optimize(payload);
+    const withoutMax = optimize({...payload, servantPool: others});
+    assert.ok(withMax.topResults.length > 0 && withoutMax.topResults.length > 0);
+    const ids = new Set(withMax.topResults[0].team
+        .filter(m => m && !m.isSupport)
+        .map(m => String(m.servant.id)));
+    assert.ok(ids.has('5040'), '16 绊 MAX 应作为 provider 被选用并辐射');
+    assert.ok(withMax.topResults[0].totalScore >= withoutMax.topResults[0].totalScore);
 });

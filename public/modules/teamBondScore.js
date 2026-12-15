@@ -6,8 +6,9 @@
 //   points = (base + floor(base × percent / 100) + floor(base × 25 × P / 100)) × rowMultiplier
 //            + direct
 //
-// 其中 percent 的单位是"百分点"（20 表示 +20%），P 是队内已满 15 绊的人数
-// （每个提供者让每名收益者额外获得 base 的 25%，单独取整，不并入 percent）。
+// 其中 percent 的单位是"百分点"（20 表示 +20%），P 是队内达到 15 绊的己方人数
+// （每个提供者让「其他」收益者额外获得 base 的 25%，单独取整，不并入 percent；
+// 16 绊上限下达到 15 绊且仍可升级的成员自身不享受自己的 25%，只享受其他 15+ 成员提供的）。
 // 固定值礼装（英灵肖像 +50）在**位次倍率之后**结算：它不会被前排/助战的位次倍率放大。
 
 export const RADIATION_PERCENT_PER_PROVIDER = 25;
