@@ -961,3 +961,150 @@ test('准备 Worker 流程：准备结果编码→结构化克隆→分片 DP �
     assert.equal(badResult.topResults.length, 0);
     assert.ok(badResult.constraintError);
 });
+
+test('柱子战静态初筛：活动自身加成参与排序，不被同 Cost 的特性从者挤出', () => {
+    const traitServants = Array.from({length: 12}, (_, i) => makeServant({
+        id: 1200 + i, name: 'trait' + i, cost: 12, traits: ['havingAnimalsCharacteristics']
+    }));
+    const special = makeServant({id: 1300, name: 'event', cost: 12, traits: []});
+    const payload = {
+        costLimit: 120, ceSlotLimit: 10,
+        cePool: [{type: 'trait', trait: 'havingAnimalsCharacteristics', cost: 12}],
+        supportCEPool: [],
+        servantPool: [...traitServants, special],
+        mode: 'pillar', grandServants: [],
+        currentEvents: [{id: 'evt', campaigns: [{target: 'questFriendship', targetIds: [1300], value: 100}]}],
+        baseBond: 1000, partyProviders: [], constraints: {},
+        userOptions: {activeEventIds: ['evt'], servantOwned: true, servantUpgradable: true}
+    };
+    const withSpecial = optimize(payload);
+    const withoutSpecial = optimize({...payload, servantPool: traitServants});
+    assert.ok(withSpecial.topResults.length > 0 && withoutSpecial.topResults.length > 0);
+    const ids = new Set(withSpecial.topResults[0].team
+        .filter(m => m && !m.isSupport)
+        .map(m => String(m.servant.id)));
+    assert.ok(ids.has('1300'), '带高额活动加成的从者应保留在静态候选里并被选中');
+    assert.ok(withSpecial.topResults[0].totalScore > withoutSpecial.topResults[0].totalScore);
+});
+
+test('柱子战静态初筛：额外保留 15 绊 provider（即使可升级从者超过 12 个同 Cost）', () => {
+    const upgradable = Array.from({length: 13}, (_, i) => makeServant({id: 1400 + i, name: 'u' + i, cost: 12}));
+    const provider = makeServant({id: 1500, name: 'provider', cost: 12, rank: 15});
+    const payload = {
+        costLimit: 120, ceSlotLimit: 10, cePool: [], supportCEPool: [],
+        servantPool: [...upgradable, provider],
+        mode: 'pillar', grandServants: [], currentEvents: [], baseBond: 1000,
+        partyProviders: [], constraints: {},
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: false}
+    };
+    const result = optimize(payload);
+    assert.ok(result.topResults.length > 0);
+    const ids = new Set(result.topResults[0].team
+        .filter(m => m && !m.isSupport)
+        .map(m => String(m.servant.id)));
+    assert.ok(ids.has('1500'), '15 绊 provider 不应被静态初筛裁掉');
+});
+
+test('活动 provider 形态枚举：选中与礼装组合匹配的形态', () => {
+    const providerServant = makeServant({
+        id: 10, name: 'partyProvider', cost: 1,
+        forms: [
+            {k: 'formA', n: 'A', c: 1, t: ['havingAnimalsCharacteristics']},
+            {k: 'formB', n: 'B', c: 1, t: ['FSNServant']}
+        ]
+    });
+    const others = Array.from({length: 4}, (_, i) => makeServant({
+        id: 11 + i, name: 'fsn' + i, cost: 1, traits: ['FSNServant']
+    }));
+    const result = optimize({
+        costLimit: 24,
+        cePool: [
+            {type: 'trait', trait: 'havingAnimalsCharacteristics', cost: 12},
+            {type: 'trait', trait: 'FSNServant', cost: 9}
+        ],
+        supportCEPool: [],
+        servantPool: [providerServant, ...others],
+        mode: 'normal', grandServants: [], currentEvents: [], baseBond: 1000,
+        partyProviders: [{svtId: '10', percent: 0}],
+        constraints: {},
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    });
+    assert.ok(result.topResults.length > 0);
+    const member = result.topResults[0].team.find(m => m && !m.isSupport && String(m.servant.id) === '10');
+    assert.ok(member, '活动 provider 必须在队');
+    assert.equal(member.formKey, 'formB', '应枚举 provider 形态并选用与礼装匹配的形态');
+});
+
+test('柱子战 provider 选择：考虑冠位 provider 解锁免费礼装位，不只取最便宜', () => {
+    const earners = Array.from({length: 5}, (_, i) => makeServant({id: 1600 + i, name: 'e' + i, cost: 12}));
+    const grandProvider = {...makeServant({id: 1700, name: 'grandProvider', cost: 16, rank: 15}), isGrandSvt: true};
+    const cheapProvider = makeServant({id: 1701, name: 'cheapProvider', cost: 5, rank: 15});
+    const result = optimize({
+        costLimit: 64, ceSlotLimit: 10,
+        cePool: [{type: 'universal', universalType: 'chaldea_lunchtime', cost: 12}],
+        supportCEPool: [],
+        servantPool: [...earners, grandProvider, cheapProvider],
+        mode: 'pillar', grandServants: [], currentEvents: [], baseBond: 1000,
+        partyProviders: [], constraints: {},
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: false}
+    });
+    assert.ok(result.topResults.length > 0);
+    const ids = new Set(result.topResults[0].team
+        .filter(m => m && !m.isSupport)
+        .map(m => String(m.servant.id)));
+    assert.ok(ids.has('1700'), '应选择冠位 provider 以解锁柱子战免费礼装位');
+    assert.ok(!ids.has('1701'), '不应选择更便宜但无免费礼装位的 provider');
+});
+
+test('槽位锁定优先于助战位：被从者锁定的槽位不会被选为助战位', () => {
+    const servants = [1, 2, 3, 4, 5].map(id => makeServant({id, name: 'lock' + id, cost: 12}));
+    const result = optimize({
+        costLimit: 117, cePool: [], supportCEPool: [], servantPool: servants,
+        mode: 'normal', grandServants: [], currentEvents: [], baseBond: 1000,
+        partyProviders: [], constraints: {requiredServantIds: ['1']},
+        servantSlotLocks: {2: {svtId: '1'}},
+        inactiveSlots: [],
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    });
+    assert.ok(result.topResults.length > 0);
+    const team = result.topResults[0].team;
+    assert.equal(String(team[2].servant.id), '1');
+    assert.ok(team[3] && team[3].isSupport, '助战应落在未被锁定的另一个候选位');
+});
+
+test('DP 身份位：跨 Cost 形态与跨 Cost 互斥组被提前规避', () => {
+    const multi = makeServant({
+        id: 1000, name: 'multiCost', cost: 5,
+        forms: [
+            {k: 'f5', n: '5', c: 5, t: ['FSNServant']},
+            {k: 'f10', n: '10', c: 10, t: ['FSNServant']}
+        ]
+    });
+    const others = Array.from({length: 4}, (_, i) => makeServant({id: 1001 + i, name: 'o' + i, cost: 5, traits: ['FSNServant']}));
+    const payload = {
+        costLimit: 40, cePool: [], supportCEPool: [],
+        servantPool: [multi, ...others],
+        mode: 'normal', grandServants: [], currentEvents: [], baseBond: 1000,
+        partyProviders: [], constraints: {},
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    };
+    const prepared = prepareOptimization(payload);
+    assert.ok(prepared.dpConflictKeyCount >= 1);
+    const result = optimize(payload);
+    const own = result.topResults[0].team.filter(m => m && !m.isSupport);
+    assert.ok(own.filter(m => String(m.servant.id) === '1000').length <= 1);
+
+    const a = makeServant({id: 2300700, name: '岸波白野A', cost: 5, traits: ['FSNServant']});
+    const b = makeServant({id: 2300800, name: '岸波白野B', cost: 10, traits: ['FSNServant']});
+    const groupPayload = {
+        ...payload, cePool: [],
+        servantPool: [a, b, ...others.slice(0, 3)]
+    };
+    const groupPrepared = prepareOptimization(groupPayload);
+    assert.ok(groupPrepared.dpConflictKeyCount >= 1);
+    const groupResult = optimize(groupPayload);
+    const groupIds = new Set(groupResult.topResults[0].team
+        .filter(m => m && !m.isSupport)
+        .map(m => String(m.servant.id)));
+    assert.ok(!(groupIds.has('2300700') && groupIds.has('2300800')));
+});

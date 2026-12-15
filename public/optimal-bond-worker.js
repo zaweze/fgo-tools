@@ -15,8 +15,7 @@ import { classKeyOf, buildAllowedClassKeys, matchGrandClassFor } from './modules
 
 const OPTIMIZE_LIMIT = 5;
 const MAX_PARTY_STATES = 16;
-const MAX_BUCKET_CANDIDATES = 8; // 每个 Cost 桶最多参与打分的候选数（=最多上阵人数 6+2；柱子战另按冠位保底补位）
-const STATIC_CANDIDATES_PER_COST = 12; // 静态预筛：每桶按理论上限保留的形态数
+const STATIC_CANDIDATES_PER_COST = 12; // 静态预筛：柱子战每桶按理论上限保留的形态数（普通/戴冠不截断）
 
 // 每次 calculate 的上下文
 let CONTEXT = null;
@@ -647,8 +646,15 @@ function buildPartyStates(providers, entries) {
         const id = String(provider.svtId);
         const forms = entries.filter(entry => String(entry.svt.id) === id && entry.upgradable);
         if (forms.length === 0) continue;
-        forms.sort((a, b) => b.maxRate - a.maxRate || a.cost - b.cost);
-        configs.push({entry: forms[0], percent: Number(provider.percent) || 0});
+        // 同一从者只保留 (Cost, 特性集合) 不同的形态：这些形态的计分/花费可能不同，需要逐个枚举；
+        // 仅立绘/名称不同但 Cost 与特性相同的形态在计分上完全等价，去重避免状态膨胀。
+        const byForm = new Map();
+        for (const entry of forms) {
+            const key = `${entry.cost}|${(entry.form.t || []).slice().sort().join(',')}`;
+            if (!byForm.has(key)) byForm.set(key, entry);
+        }
+        const distinctForms = [...byForm.values()].sort((a, b) => b.maxRate - a.maxRate || a.cost - b.cost);
+        configs.push({svtId: id, forms: distinctForms, percent: Number(provider.percent) || 0});
     }
 
     if (configs.length === 0) return [{entries: [], percent: 0, excluded: new Set()}];
@@ -657,20 +663,31 @@ function buildPartyStates(providers, entries) {
     const limited = configs.slice(0, 4);
     const others = configs.slice(4);
     const states = [];
-    for (let mask = 0; mask < (1 << limited.length) && states.length < MAX_PARTY_STATES; mask++) {
-        const entriesForState = [];
+    for (let mask = 0; mask < (1 << limited.length) && mask < MAX_PARTY_STATES; mask++) {
         let percent = 0;
         const excluded = new Set();
+        const selectedForms = [];
         for (let i = 0; i < limited.length; i++) {
             if (mask & (1 << i)) {
-                entriesForState.push(limited[i].entry);
                 percent += limited[i].percent;
+                selectedForms.push(limited[i].forms);
             } else {
-                excluded.add(String(limited[i].entry.svt.id));
+                excluded.add(String(limited[i].svtId));
             }
         }
-        for (const other of others) excluded.add(String(other.entry.svt.id));
-        states.push({entries: entriesForState, percent, excluded});
+        for (const other of others) excluded.add(String(other.svtId));
+        // provider 形态枚举：对已选 provider 的每个具体形态做笛卡尔积
+        let combos = [[]];
+        for (const options of selectedForms) {
+            const next = [];
+            for (const combo of combos) {
+                for (const entry of options) next.push([...combo, entry]);
+            }
+            combos = next;
+        }
+        for (const entriesForState of combos) {
+            states.push({entries: entriesForState, percent, excluded});
+        }
     }
     return states;
 }
@@ -912,14 +929,23 @@ function prepareOptimization(payload) {
         if (!groups.has(entry.cost)) groups.set(entry.cost, []);
         groups.get(entry.cost).push(entry);
     }
-    // 静态剪枝：每个 Cost 桶只保留"理论上限"最高的若干形态，避免每次评估都对整桶排序
-    // 但可升级从者/15绊 provider 必须优先保留，否则关闭「只选可升级」后
-    // 大量 0 收益的满级从者可能把真正能赚羁绊的从者挤出候选。
-    // 同分时冠位从者优先（柱子战的免费礼装位预算靠它们解锁）。
+    // 活动自身加成必须在静态桶截断前参与排序：它和特性礼装加成同属「该形态的理论加成」，
+    // 只看 maxRate 会把带高额活动加成的从者误判为低优先而裁掉。
+    const eventSelfBonus = buildEventSelfBonus(currentEvents, activeIds);
+    // 静态剪枝：每个 Cost 桶只保留"理论上限"最高的若干形态，避免每次评估都对整桶排序。
+    // - 普通/戴冠：不截断（模式池较小，保留全部候选避免误删）；
+    // - 柱子战：保留 STATIC_CANDIDATES_PER_COST，控组合/DP 规模；
+    // - 15 绊从者（provider 候选）数量通常很少，所有模式都额外保留；
+    // - 同分时冠位从者优先（柱子战的免费礼装位预算靠它们解锁）。
+    const staticLimit = modeCtx.variableExtraSlots ? STATIC_CANDIDATES_PER_COST : Infinity;
     const entryPriority = entry => entry.upgradable ? 2 : (entry.is15 ? 1 : 0);
+    const staticRank = entry => entry.maxRate + (eventSelfBonus.get(entry.svtKey) || 0);
     for (const [cost, list] of groups) {
-        list.sort((a, b) => (entryPriority(b) - entryPriority(a)) || (b.maxRate - a.maxRate) || (Number(b.isGrand) - Number(a.isGrand)));
-        const kept = list.slice(0, STATIC_CANDIDATES_PER_COST);
+        list.sort((a, b) => (entryPriority(b) - entryPriority(a)) || (staticRank(b) - staticRank(a)) || (Number(b.isGrand) - Number(a.isGrand)));
+        const kept = list.slice(0, staticLimit);
+        for (const entry of list) {
+            if (entry.is15 && !kept.includes(entry)) kept.push(entry);
+        }
         // 柱子战保底：静态截断后再补回冠位候选（最多补到己方从者位数），
         // 否则冠位被挤出候选后 g 状态维永远没有候选，免费礼装位预算解不开
         if (modeCtx.variableExtraSlots) {
@@ -936,14 +962,53 @@ function prepareOptimization(payload) {
         groups.set(cost, kept);
     }
 
+    // DP 身份冲突位：只标记「同一从者有多个 Cost 形态（可能被不同 Cost 桶各选一次）」和
+    // 「互斥组跨多个 Cost 桶」。同一 Cost 桶内的互斥已由 groupPicks / candidateMap 按 svtKey 处理；
+    // 同 Cost 的互斥组也由 groupPicks 保证只留一个候选，不需要 DP 状态位。
+    // 普通/戴冠不截断后这类冲突形态都可能出现，提前在 DP 状态里规避，避免回溯后才发现冲突丢弃最优解。
+    const conflictKeys = [];
+    {
+        const costsBySvt = new Map();
+        const costsByGroup = new Map();
+        for (const [cost, list] of groups) {
+            for (const entry of list) {
+                let svtCosts = costsBySvt.get(entry.svtKey);
+                if (!svtCosts) { svtCosts = new Set(); costsBySvt.set(entry.svtKey, svtCosts); }
+                svtCosts.add(cost);
+                if (entry.exclusiveGroup) {
+                    let groupCosts = costsByGroup.get(entry.exclusiveGroup);
+                    if (!groupCosts) { groupCosts = new Set(); costsByGroup.set(entry.exclusiveGroup, groupCosts); }
+                    groupCosts.add(cost);
+                }
+            }
+        }
+        for (const [svtKey, costs] of costsBySvt) {
+            if (costs.size > 1) conflictKeys.push('svt:' + svtKey);
+        }
+        for (const [group, costs] of costsByGroup) {
+            if (costs.size > 1) conflictKeys.push('group:' + group);
+        }
+        if (conflictKeys.length > 0) {
+            const bitByKey = new Map(conflictKeys.map((key, i) => [key, 1 << i]));
+            for (const entry of entries) {
+                let mask = 0;
+                const svtBit = bitByKey.get('svt:' + entry.svtKey);
+                if (svtBit) mask |= svtBit;
+                if (entry.exclusiveGroup) {
+                    const groupBit = bitByKey.get('group:' + entry.exclusiveGroup);
+                    if (groupBit) mask |= groupBit;
+                }
+                entry.dpConflictMask = mask;
+            }
+        }
+    }
+    const dpConflictKeyCount = conflictKeys.length;
+
     // 池内冠位从者（按从者去重）：柱子战免费额外礼装位的上界与 DP g 状态维上界都由它决定
     const grandPoolIds = new Set();
     for (const entry of entries) {
         if (entry.isGrand) grandPoolIds.add(entry.svtKey);
     }
-
-
-    const eventSelfBonus = buildEventSelfBonus(currentEvents, activeIds);
 
 
     // 冠位候选：七骑单职阶按游戏设定只有 1 名冠位（数据保证）；ExtraⅠ/Ⅱ 分组可能 2 名同组
@@ -1161,6 +1226,7 @@ function prepareOptimization(payload) {
         grandCandidates,
         partyStates,
         requiredAssignments,
+        dpConflictKeyCount,
         combos: allCombos,
         cePruned
     };
@@ -1234,19 +1300,30 @@ function solvePrepared(prepared, onProgress, directShard = null) {
     if (prepared.earlyResult) return prepared.earlyResult;
     const {
         modeCtx, costLimit, baseBond, activePositions, supportSlotCount,
-        supportScoringPositions, activeOwnSlotCount, inactiveSlots, ceSlotLocks,
+        supportScoringPositions: preparedSupportScoringPositions, activeOwnSlotCount, inactiveSlots, ceSlotLocks,
         disableFriendSupport, servantSlotLocks, exactScoreOptions, partyProvidersForScoring,
         currentEvents, entries, traitIndex, rates, supportCombos, groups,
         grandPoolIds, eventSelfBonus, grandCandidates, partyStates, requiredAssignments,
-        cePruned
+        dpConflictKeyCount = 0, cePruned
     } = prepared;
 
     if (typeof window === 'undefined') globalThis.window = {};
     globalThis.window.currentEvents = currentEvents || [];
     CONTEXT = {baseBond, inactiveSlots: new Set(inactiveSlots || []), ceSlotLocks: ceSlotLocks || {}, disableFriendSupport: !!disableFriendSupport};
     CONTEXT.servantSlotLocks = {};
+    const lockedOwnServantSlots = new Set();
     for (const [slot, lock] of Object.entries(servantSlotLocks || {})) {
-        if (lock && lock.svtId !== undefined) CONTEXT.servantSlotLocks[String(lock.svtId)] = Number(slot);
+        if (lock && lock.svtId !== undefined) {
+            CONTEXT.servantSlotLocks[String(lock.svtId)] = Number(slot);
+            const lockSlot = Number(slot);
+            if (Number.isInteger(lockSlot)) lockedOwnServantSlots.add(lockSlot);
+        }
+    }
+    // 被己方从者锁定的槽位不能再作为助战候选位（否则 support 和锁定从者会抢同一槽）
+    let supportScoringPositions = (preparedSupportScoringPositions || []).filter(pos =>
+        pos === null || !lockedOwnServantSlots.has(pos));
+    if (supportScoringPositions.length === 0 && preparedSupportScoringPositions && preparedSupportScoringPositions.length > 0) {
+        supportScoringPositions = preparedSupportScoringPositions;
     }
 
     // 进度上报：每次评估计一次，每满 1024 次检查一次时间，≥250ms 才回调，
@@ -1320,23 +1397,21 @@ function solvePrepared(prepared, onProgress, directShard = null) {
     const gAlloc = modeCtx.ownExtraCESlots > 0
         ? Math.min(activeOwnSlotCount, grandPoolIds.size) + 1
         : 1;
-    const dpStateCount = gAlloc * 7 * dpStride; // 每层行 0..6：禁用好友助战时最多 6 个己方从者位
+    // DP 状态增加冲突身份位：只对有「跨 Cost 桶身份冲突」的形态生效；无冲突时 maskCount=1，零额外开销
+    const dpMaskCount = 1 << Math.max(0, dpConflictKeyCount || 0);
+    const gStateStride = gAlloc * 7 * dpStride;
+    const dpStateCount = gStateStride * dpMaskCount; // 每层行 0..6：禁用好友助战时最多 6 个己方从者位
     const dpBuf = new Int32Array(dpStateCount);
     const nextBuf = new Int32Array(dpStateCount);
-    const choiceBufs = Array.from({length: groups.size + 1}, () => new Int8Array(dpStateCount));
-    // 柱子战的桶候选最多补到 MAX_BUCKET_CANDIDATES + 己方从者位数，前缀缓冲按同一上限分配
-    const bucketCandidateCap = MAX_BUCKET_CANDIDATES
-        + (modeCtx.variableExtraSlots ? activeOwnSlotCount : 0);
+    // 冲突身份候选会被拆成单候选桶（DP 需要能跳过与已选冲突的高分候选），因此桶数上界要额外加上它们
+    let conflictEntryCount = 0;
+    for (const list of groups.values()) {
+        for (const entry of list) if (entry.dpConflictMask) conflictEntryCount++;
+    }
+    const choiceBufs = Array.from({length: groups.size + 1 + conflictEntryCount}, () => new Int8Array(dpStateCount));
+    // 柱子战的桶候选最多补到「最大收益位数 + 冠位保底数」，前缀缓冲按同一上限分配
+    const bucketCandidateCap = activeOwnSlotCount * 2 + 1;
     const prefixBuf = new Int32Array(bucketCandidateCap + 1);
-    const multipliersFor = (supportPos) => {
-        const teamBonus = !CONTEXT.disableFriendSupport && supportPos < 3 ? 0.04 : 0;
-        const multipliers = [];
-        const multiplierLimit = CONTEXT.disableFriendSupport ? 6 : 5;
-        for (let i = 0; i < 6 && multipliers.length < multiplierLimit; i++) {
-            if (supportPos === null || i !== supportPos) multipliers.push((i < 3 ? 1.2 : 1.0) + teamBonus);
-        }
-        return multipliers.sort((a, b) => b - a);
-    };
 
     const runDPOptimize = (dpGrandEntry = null) => {
         const useDummySlots = true;
@@ -1345,8 +1420,60 @@ function solvePrepared(prepared, onProgress, directShard = null) {
         let dupSkipped = 0;
         const stride = dpStride;
         const gStride = 7 * stride;
+        const gStateStrideLocal = gStateStride;
         const capFree = modeCtx.ownExtraCESlots;
         const activeOwnSlots = Math.max(0, activePositions.length - supportSlotCount);
+
+        // 槽位倍率（只在真正可用的己方槽上取，排除禁用/系统位与助战位）
+        const slotMultiplierAt = (slot, teamBonus) => (slot < 3 ? 1.2 : 1.0) + teamBonus;
+        // 统一按页面精确口径给一个扫描到的方案计分：
+        // - 被槽位锁定的从者（必选/冠位/活动 provider/已选）当作常数项，按锁定槽位倍率计分；
+        // - 其余收益者按点数降序填入剩余可用槽位（前排倍率优先）；
+        // - 固定值礼装 direct 对每名正收益成员各计一次（与页面一致）。
+        const scoreTeamForSupportPos = (supportPos, mandatoryMembers, mandatoryEarners, mandatoryPoints, chosen, providers, contextDirect) => {
+            const teamBonus = !CONTEXT.disableFriendSupport && supportPos !== null && supportPos < 3 ? 0.04 : 0;
+            const ownSlots = supportPos === null ? activePositions.slice() : activePositions.filter(pos => pos !== supportPos);
+            const lockSlotBySvt = new Map();
+            const lockedSlots = new Set();
+            const tryLock = (entry) => {
+                if (!entry) return;
+                const id = String(entry.svt.id);
+                if (lockSlotBySvt.has(id)) return;
+                const raw = CONTEXT.servantSlotLocks?.[id];
+                if (raw === undefined) return;
+                const slot = Number(raw);
+                if (!Number.isInteger(slot) || !ownSlots.includes(slot) || lockedSlots.has(slot)) return;
+                lockedSlots.add(slot);
+                lockSlotBySvt.set(id, slot);
+            };
+            for (const entry of mandatoryMembers) tryLock(entry);
+            for (const item of chosen) tryLock(item.entry);
+            for (const entry of providers) tryLock(entry);
+
+            const freeMultipliers = ownSlots
+                .filter(pos => !lockedSlots.has(pos))
+                .map(pos => slotMultiplierAt(pos, teamBonus))
+                .sort((a, b) => b - a);
+            let total = 0;
+            const freePoints = [];
+            for (let i = 0; i < mandatoryEarners.length; i++) {
+                const entry = mandatoryEarners[i];
+                const lockedSlot = lockSlotBySvt.get(String(entry.svt.id));
+                if (lockedSlot !== undefined) total += mandatoryPoints[i] * slotMultiplierAt(lockedSlot, teamBonus) + contextDirect;
+                else freePoints.push(mandatoryPoints[i]);
+            }
+            for (const item of chosen) {
+                if (item.zero) continue;
+                const lockedSlot = lockSlotBySvt.get(String(item.entry.svt.id));
+                if (lockedSlot !== undefined) total += item.points * slotMultiplierAt(lockedSlot, teamBonus) + contextDirect;
+                else freePoints.push(item.points);
+            }
+            freePoints.sort((a, b) => b - a);
+            for (let i = 0; i < freePoints.length; i++) {
+                total += freePoints[i] * (freeMultipliers[i] ?? 1) + contextDirect;
+            }
+            return total;
+        };
 
         for (const {ces, ceCost, freePrefix} of shardCombos) {
             const rateVector = new Float64Array(rates.length);
@@ -1406,12 +1533,16 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                         const mandatoryCost = mandatory.reduce((sum, entry) => sum + entry.cost, 0);
                         const mandatoryFull = mandatory.filter(entry => entry.is15 && !entry.upgradable).length;
                         const mandatoryEarners = mandatory.filter(entry => entry.upgradable);
+                        // 每 Cost 桶参与动态打分的候选数 = 当前上下文最大收益位数（己方从者位 − 必选数）。
+                        // 超过这个数量的同桶候选不可能同时被选；柱子战冠位保底另外再加，前缀缓冲已按同一上限分配。
+                        const candidateLimit = Math.max(1, activeOwnSlots - mandatory.length);
 
                         const bucketsForPlan = [];
                         for (const [cost, list] of groups) {
                             const candidateMap = new Map();
                             const groupPicks = new Map();
                             const providers = [];
+                            const conflictCandidates = [];
                             for (const entry of list) {
                                 if (mandatoryIds.has(entry.svtKey) || excludedIds.has(entry.svtKey)) continue;
                                 if (entry.exclusiveGroup && mandatoryGroups.has(entry.exclusiveGroup)) continue;
@@ -1424,6 +1555,12 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                                 const zeroEarner = !entry.upgradable;
                                 const extra = partyPercent + (eventSelfBonus.get(entry.svtKey) || 0);
                                 const base = zeroEarner ? 0 : entryBasePoints(entry, rateVectorBuffer, contextUniversal, extra);
+                                // 带身份冲突位的候选拆成独立单候选桶：DP 才能跳过与已选冲突的高分候选，
+                                // 正常同 Cost 候选仍用前缀取 top-t（无冲突、同 Cost，取前缀最优）。
+                                if (entry.dpConflictMask) {
+                                    conflictCandidates.push({entry, base, zero: zeroEarner});
+                                    continue;
+                                }
                                 const key = entry.svtKey;
                                 if (entry.exclusiveGroup) {
                                     const previousKey = groupPicks.get(entry.exclusiveGroup);
@@ -1439,7 +1576,7 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                             }
                             const sortedCandidates = [...candidateMap.values()]
                                 .sort((a, b) => (b.base - a.base) || (Number(b.entry.isGrand) - Number(a.entry.isGrand)));
-                            const candidates = sortedCandidates.slice(0, MAX_BUCKET_CANDIDATES);
+                            const candidates = sortedCandidates.slice(0, candidateLimit);
                             // 柱子战保底：把没进前排的冠位从者补进桶（最多补到己方从者位数）。
                             // 免费额外礼装位预算靠 g 状态维解锁，冠位被候选截断挤掉的话
                             // g 永远上不去，DP 只会选出无冠位、买不起礼装的差队
@@ -1454,18 +1591,52 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                                 }
                             }
                             bucketsForPlan.push({cost, candidates, providers, items: []});
-                        }
-                        if (useDummySlots) bucketsForPlan.push(makeDummyBucket());
-                        const providerIds = new Set();
-                        const uniqueProviders = [];
-                        for (const bucket of bucketsForPlan) {
-                            for (const entry of bucket.providers) {
-                                if (providerIds.has(entry.svtKey)) continue;
-                                providerIds.add(entry.svtKey);
-                                uniqueProviders.push(entry);
+                            for (const candidate of conflictCandidates) {
+                                bucketsForPlan.push({cost, candidates: [candidate], providers: [], items: []});
                             }
                         }
-                        uniqueProviders.sort((a, b) => a.cost - b.cost);
+                        if (useDummySlots) bucketsForPlan.push(makeDummyBucket());
+                        // 15 绊 provider：同一从者只取最便宜的形态（provider 自身不赚羁绊，
+                        // Cost 更低者对任何上下文都不劣；冠位/互斥组/从者 id 各形态相同）
+                        const providerBySvt = new Map();
+                        for (const bucket of bucketsForPlan) {
+                            for (const entry of bucket.providers) {
+                                const previous = providerBySvt.get(entry.svtKey);
+                                if (!previous || entry.cost < previous.cost) providerBySvt.set(entry.svtKey, entry);
+                            }
+                        }
+                        const uniqueProviders = [...providerBySvt.values()].sort((a, b) => a.cost - b.cost);
+
+                        // provider 通常很少：不再只取「最便宜的前 q 个」，而是按
+                        // (数量 q, 冠位数, 互斥组集合) 求最小 Cost 的可行 provider 子集。
+                        // 这样能考虑冠位 provider 解锁柱子战免费礼装位、provider 间互斥与与已选从者的互斥。
+                        const providerOptions = [];
+                        {
+                            const options = new Map();
+                            const putOption = (key, option) => {
+                                const prev = options.get(key);
+                                if (!prev || option.cost < prev.cost) options.set(key, option);
+                            };
+                            putOption('0|0|', {cost: 0, providers: [], groups: [], grand: 0});
+                            for (const entry of uniqueProviders) {
+                                const group = entry.exclusiveGroup ? String(entry.exclusiveGroup) : '';
+                                for (const option of [...options.values()]) {
+                                    if (option.providers.length >= activeOwnSlots) continue;
+                                    if (group && option.groups.includes(group)) continue;
+                                    const nextProviders = [...option.providers, entry];
+                                    const nextGroups = group ? [...option.groups, group].sort() : option.groups;
+                                    const nextGrand = option.grand + (entry.isGrand ? 1 : 0);
+                                    const key = `${nextProviders.length}|${nextGrand}|${nextGroups.join(',')}`;
+                                    putOption(key, {
+                                        cost: option.cost + entry.cost,
+                                        providers: nextProviders,
+                                        groups: nextGroups,
+                                        grand: nextGrand
+                                    });
+                                }
+                            }
+                            providerOptions.push(...options.values());
+                        }
 
                         const bestByPos = new Map();
                         // 必选从者里的冠位（去重）：柱子战必选中的冠位同样占一个免费额外礼装位
@@ -1473,23 +1644,23 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                         for (const entry of mandatory) {
                             if (entry.isGrand) grandMandIds.add(entry.svtKey);
                         }
-                        for (let q = 0; q <= uniqueProviders.length && mandatory.length + q <= activeOwnSlots; q++) {
-                            const providers = uniqueProviders.slice(0, q);
-                            const providerCost = providers.reduce((sum, entry) => sum + entry.cost, 0);
+                        for (const providerOption of providerOptions) {
+                            const providers = providerOption.providers;
+                            const q = providers.length;
+                            if (mandatory.length + q > activeOwnSlots) continue;
+                            const providerCost = providerOption.cost;
                             const earnerSlots = activeOwnSlots - mandatory.length - q;
-                            if (earnerSlots < 0) break;
+                            if (earnerSlots < 0) continue;
                             const usedProviderIds = new Set(providers.map(entry => entry.svtKey));
+                            const providerGroups = new Set(providerOption.groups);
+                            const grandProvCount = providerOption.grand;
                             // 队内已有冠位 gBase = 必选冠位 + provider 冠位；
                             // 免费额度 = min(ownExtraCESlots 上限, gBase + 队内挣分从者里的冠位数)
-                            const grandProvIds = new Set();
-                            for (const entry of providers) {
-                                if (entry.isGrand) grandProvIds.add(entry.svtKey);
-                            }
-                            const gBase = grandMandIds.size + grandProvIds.size;
+                            const gBase = grandMandIds.size + grandProvCount;
                             // g 状态维只在「上限>0 且还没用满」时激活：
                             // 普通(上限0)/戴冠(必选冠位已占满 1)恒折叠为单层
                             const gActive = capFree > 0 && gBase < capFree;
-                            const grandPoolRemaining = Math.max(0, grandPoolIds.size - grandMandIds.size - grandProvIds.size);
+                            const grandPoolRemaining = Math.max(0, grandPoolIds.size - grandMandIds.size - grandProvCount);
                             const gStateMax = gActive ? Math.min(earnerSlots, grandPoolRemaining) : 0;
                             // 每个 g 层的净 Cost 上限（g 越大免费额度越多，单调不减）
                             const budgetByG = new Int32Array(gStateMax + 1);
@@ -1502,11 +1673,14 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                             const radiation = Math.floor(CONTEXT.baseBond * 25 * totalProviders / 100);
                             const maxBudget = budgetByG[gStateMax];
 
-                            // 统一 DP 表：g 层 × 7 行（从者位）× 净 Cost；复用预分配缓冲，-1 表示不可达
-                            for (let g = 0; g <= gStateMax; g++) {
-                                const gOff = g * gStride;
-                                for (let s = 0; s <= earnerSlots; s++) {
-                                    dpBuf.fill(-1, gOff + s * stride, gOff + s * stride + budgetByG[g] + 1);
+                            // 统一 DP 表：冲突身份位 × g 层 × 7 行（从者位）× 净 Cost；复用预分配缓冲，-1 表示不可达
+                            for (let mask = 0; mask < dpMaskCount; mask++) {
+                                const maskOff = mask * gStateStrideLocal;
+                                for (let g = 0; g <= gStateMax; g++) {
+                                    const gOff = maskOff + g * gStride;
+                                    for (let s = 0; s <= earnerSlots; s++) {
+                                        dpBuf.fill(-1, gOff + s * stride, gOff + s * stride + budgetByG[g] + 1);
+                                    }
                                 }
                             }
                             dpBuf[0] = 0;
@@ -1517,7 +1691,9 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                                 const items = bucket.items;
                                 items.length = 0;
                                 for (const candidate of bucket.candidates) {
-                                    if (!usedProviderIds.has(candidate.entry.svtKey)) items.push(candidate);
+                                    if (usedProviderIds.has(candidate.entry.svtKey)) continue;
+                                    if (candidate.entry.exclusiveGroup && providerGroups.has(candidate.entry.exclusiveGroup)) continue;
+                                    items.push(candidate);
                                 }
                                 prefixBuf[0] = 0;
                                 for (let i = 0; i < items.length; i++) {
@@ -1529,31 +1705,50 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                                 for (let i = 0; i < items.length; i++) {
                                     prefixGrand.push(prefixGrand[i] + (items[i].dummy || !items[i].entry.isGrand ? 0 : 1));
                                 }
-                                for (let g = 0; g <= gStateMax; g++) {
-                                    const gOff = g * gStride;
-                                    for (let s = 0; s <= earnerSlots; s++) {
-                                        next.fill(-1, gOff + s * stride, gOff + s * stride + budgetByG[g] + 1);
+                                // 前缀身份冲突位（同桶内已由 candidateMap/groupPicks 去重，这里仍做一次安全校验）
+                                const prefixMask = [0];
+                                const prefixMaskValid = [true];
+                                for (let i = 0; i < items.length; i++) {
+                                    const itemMask = items[i].dummy ? 0 : (items[i].entry.dpConflictMask || 0);
+                                    const previousMask = prefixMask[i];
+                                    prefixMask.push(previousMask | itemMask);
+                                    prefixMaskValid.push(prefixMaskValid[i] && (previousMask & itemMask) === 0);
+                                }
+                                for (let mask = 0; mask < dpMaskCount; mask++) {
+                                    const maskOff = mask * gStateStrideLocal;
+                                    for (let g = 0; g <= gStateMax; g++) {
+                                        const gOff = maskOff + g * gStride;
+                                        for (let s = 0; s <= earnerSlots; s++) {
+                                            next.fill(-1, gOff + s * stride, gOff + s * stride + budgetByG[g] + 1);
+                                        }
                                     }
                                 }
                                 choiceBufs[b].fill(-1);
-                                for (let g = 0; g <= gStateMax; g++) {
-                                    const gOff = g * gStride;
-                                    for (let usedSlots = 0; usedSlots <= earnerSlots; usedSlots++) {
-                                        const row = gOff + usedSlots * stride;
-                                        const maxTake = Math.min(items.length, earnerSlots - usedSlots);
-                                        for (let cost = 0; cost <= budgetByG[g]; cost++) {
-                                            const value = current[row + cost];
-                                            if (value < 0) continue;
-                                            for (let take = 0; take <= maxTake; take++) {
-                                                const newCost = cost + take * bucket.cost;
-                                                if (newCost > maxBudget) break;
-                                                const g2 = gActive ? g + prefixGrand[take] : 0;
-                                                if (g2 > gStateMax || newCost > budgetByG[g2]) continue;
-                                                const newValue = value + prefix[take];
-                                                const idx = g2 * gStride + (usedSlots + take) * stride + newCost;
-                                                if (newValue > next[idx]) {
-                                                    next[idx] = newValue;
-                                                    choiceBufs[b][idx] = take;
+                                for (let mask = 0; mask < dpMaskCount; mask++) {
+                                    const maskOff = mask * gStateStrideLocal;
+                                    for (let g = 0; g <= gStateMax; g++) {
+                                        const gOff = maskOff + g * gStride;
+                                        for (let usedSlots = 0; usedSlots <= earnerSlots; usedSlots++) {
+                                            const row = gOff + usedSlots * stride;
+                                            const maxTake = Math.min(items.length, earnerSlots - usedSlots);
+                                            for (let cost = 0; cost <= budgetByG[g]; cost++) {
+                                                const value = current[row + cost];
+                                                if (value < 0) continue;
+                                                for (let take = 0; take <= maxTake; take++) {
+                                                    if (!prefixMaskValid[take]) break;
+                                                    const addMask = prefixMask[take];
+                                                    if ((mask & addMask) !== 0) continue;
+                                                    const newCost = cost + take * bucket.cost;
+                                                    if (newCost > maxBudget) break;
+                                                    const g2 = gActive ? g + prefixGrand[take] : 0;
+                                                    if (g2 > gStateMax || newCost > budgetByG[g2]) continue;
+                                                    const newValue = value + prefix[take];
+                                                    const newMask = mask | addMask;
+                                                    const idx = newMask * gStateStrideLocal + g2 * gStride + (usedSlots + take) * stride + newCost;
+                                                    if (newValue > next[idx]) {
+                                                        next[idx] = newValue;
+                                                        choiceBufs[b][idx] = take;
+                                                    }
                                                 }
                                             }
                                         }
@@ -1566,14 +1761,19 @@ function solvePrepared(prepared, onProgress, directShard = null) {
 
                             let bestCost = -1;
                             let bestG = 0;
+                            let bestMask = 0;
                             let bestValue = -1;
-                            for (let g = 0; g <= gStateMax; g++) {
-                                for (let cost = 0; cost <= budgetByG[g]; cost++) {
-                                    const value = current[g * gStride + earnerSlots * stride + cost];
-                                    if (value >= bestValue) {
-                                        bestValue = value;
-                                        bestCost = cost;
-                                        bestG = g;
+                            for (let mask = 0; mask < dpMaskCount; mask++) {
+                                const maskOff = mask * gStateStrideLocal;
+                                for (let g = 0; g <= gStateMax; g++) {
+                                    for (let cost = 0; cost <= budgetByG[g]; cost++) {
+                                        const value = current[maskOff + g * gStride + earnerSlots * stride + cost];
+                                        if (value >= bestValue) {
+                                            bestValue = value;
+                                            bestCost = cost;
+                                            bestG = g;
+                                            bestMask = mask;
+                                        }
                                     }
                                 }
                             }
@@ -1582,17 +1782,20 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                             let remainingSlots = earnerSlots;
                             let remainingCost = bestCost;
                             let remainingG = bestG;
+                            let remainingMask = bestMask;
                             const chosen = [];
                             const seenIds = new Set();
                             let duplicate = false;
                             for (let b = bucketsForPlan.length - 1; b >= 0; b--) {
                                 const bucket = bucketsForPlan[b];
                                 const items = bucket.items;
-                                const take = choiceBufs[b][remainingG * gStride + remainingSlots * stride + remainingCost];
+                                const take = choiceBufs[b][remainingMask * gStateStrideLocal + remainingG * gStride + remainingSlots * stride + remainingCost];
                                 if (take < 0) continue;
+                                let consumedMask = 0;
                                 for (let i = 0; i < take; i++) {
                                     const item = items[i];
                                     if (item.dummy) continue;
+                                    consumedMask |= (item.entry.dpConflictMask || 0);
                                     const id = item.entry.svtKey;
                                     if (usedProviderIds.has(id) || seenIds.has(id)) {
                                         duplicate = true;
@@ -1609,6 +1812,7 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                                     chosen.push({entry: item.entry, points, formMatters, zero: !!item.zero});
                                 }
                                 if (duplicate) break;
+                                remainingMask &= ~consumedMask;
                                 if (gActive) {
                                     let gAdd = 0;
                                     for (let i = 0; i < take; i++) {
@@ -1619,7 +1823,7 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                                 remainingSlots -= take;
                                 remainingCost -= take * bucket.cost;
                             }
-                            if (duplicate || remainingSlots !== 0 || remainingCost !== 0) continue;
+                            if (duplicate || remainingSlots !== 0 || remainingCost !== 0 || remainingMask !== 0) continue;
 
                             // 同人物互斥：岸波白野 男/女 这类不能同时进队（chosen 之间 + chosen/provider）
                             const chosenGroups = new Set();
@@ -1643,20 +1847,16 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                             }
                             if (groupConflict) continue;
 
-                            // 必选收益者（required/grand/party）与 DP 选出的收益者合并后统一排序计分
+                            // 必选收益者（required/grand/party）的固定点数 + DP 选出的收益者，
+                            // 按实际可用槽位/锁定槽位精确计分（锁定从者作为常数项，直接可用槽位移除了禁用/系统位）。
                             const mandatoryPoints = mandatoryEarners.map(entry => {
                                 const extra = partyPercent + (eventSelfBonus.get(entry.svtKey) || 0);
                                 return entryBasePoints(entry, rateVectorBuffer, contextUniversal, extra) + radiation;
                             });
                             chosen.sort((a, b) => b.points - a.points);
-                            const allPoints = [...mandatoryPoints, ...chosen.map(item => item.points)].sort((a, b) => b - a);
-                            const directEarnerCount = allPoints.length - chosen.filter(item => item.zero).length;
                             for (const supportPos of supportScoringPositions) {
-                                const multipliers = multipliersFor(supportPos);
-                                let total = 0;
-                                for (let i = 0; i < allPoints.length; i++) {
-                                    total += allPoints[i] * multipliers[i] + (i < directEarnerCount ? contextDirect : 0);
-                                }
+                                const total = scoreTeamForSupportPos(supportPos, mandatory, mandatoryEarners,
+                                    mandatoryPoints, chosen, providers, contextDirect);
                                 const prev = bestByPos.get(supportPos);
                                 if (!prev || total > prev.total) {
                                     bestByPos.set(supportPos, {
