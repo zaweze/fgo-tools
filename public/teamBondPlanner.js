@@ -2418,7 +2418,9 @@ function renderSlotPlanBadges() {
 function cancelSlotCalculation() {
     if (typeof stopActiveCalc === 'function') stopActiveCalc();
     if (typeof clearTopResults === 'function') clearTopResults();
-    currentTeamData = null;
+    // 不清 currentTeamData：它是锁定行的数据源（getQuickLockState / lockCurrentCalculatedSlot 都读它）。
+    // 一旦置空，点过一次锁定后本槽与其他槽的锁定行会全部消失，同一份结果上剩下的部分也没法继续锁；
+    // 它只在下次套用新计算结果时被 updateTeamDisplay 覆盖。
 }
 
 function resetSlotPlan(index) {
@@ -3175,8 +3177,8 @@ function optimizeTeamSlotPositions(team, userOptions) {
     return bestTeam;
 }
 
-function slotCEFromPlan(index, field = 'ce') {
-    const plan = slotPlans[index];
+function slotCEFromPlan(index, field = 'ce', planOverride = null) {
+    const plan = planOverride || slotPlans[index];
     const value = plan && plan[field];
     if (!value) return null;
     if (value.kind === 'custom') {
@@ -3225,8 +3227,8 @@ function clearSlotCE(index, field = 'ce') {
     syncSlotConstraintChips(index);
 }
 
-function ensureGrandSupportExtraCE(index) {
-    const plan = slotPlans[index];
+function ensureGrandSupportExtraCE(index, planOverride = null) {
+    const plan = planOverride || slotPlans[index];
     // 柱子战同样按「冠位从者/助战冠位」多一个额外礼装位
     if ((currentTeamMode !== 'grand' && currentTeamMode !== 'pillar') || !plan) return;
     const svt = plan.servantId ? allServants.find(item => String(item.id) === String(plan.servantId)) : null;
@@ -3260,7 +3262,7 @@ function ensureGrandSupportExtraCE(index) {
             clearSlotCE(index, 'ce2');
         });
     }
-    const ce2 = slotCEFromPlan(index, 'ce2');
+    const ce2 = slotCEFromPlan(index, 'ce2', plan);
     const ph = extra.querySelector('.slot-placeholder');
     if (ph) {
         ph.textContent = ce2 ? (ce2.custom ? '自定义礼装' : getCETeamLabel(ce2)) : '未设置';
@@ -3268,6 +3270,8 @@ function ensureGrandSupportExtraCE(index) {
     }
     const cost = extra.querySelector('.slot-cost');
     if (cost) cost.textContent = ce2 ? String(ce2.cost || 0) : '0';
+    const rate = extra.querySelector('.slot-bonus-rate');
+    if (rate) rate.textContent = ce2 ? formatCEBonus(ce2, plan.role === 'support') : '+0%';
     const clear = extra.querySelector('.slot-ce-btn-clear');
     if (clear) clear.disabled = !ce2;
 }
@@ -3275,7 +3279,20 @@ function ensureGrandSupportExtraCE(index) {
 function renderSlotPreview(index) {
     const slot = document.querySelector(`.team-slot[data-slot="${index + 1}"]`);
     if (!slot) return;
-    const plan = slotPlans[index];
+    const rawPlan = slotPlans[index];
+    // 未锁定的从者/礼装回退到已套用的计算结果：锁定其中一项不应把槽位上其余内容清空，
+    // 也才能在同一份结果上继续锁下一项。锁标记仍按 rawPlan 判定（renderSlotLockMarks 直接读 slotPlans）。
+    const calcMember = Array.isArray(currentTeamData) ? currentTeamData[index] : null;
+    const plan = {...rawPlan};
+    if (calcMember && plan.role !== 'system' && plan.role !== 'disabled'
+        && (plan.role === 'support' ? !!calcMember.isSupport : !calcMember.isSupport)) {
+        if (plan.role === 'normal' && !plan.servantId && calcMember.servant) {
+            plan.servantId = String(calcMember.servant.id);
+            plan.formKey = calcMember.formKey || null;
+        }
+        if (!plan.ce && calcMember.ce) plan.ce = ceToPlanLock(calcMember.ce);
+        if (!plan.ce2 && calcMember.extraCE) plan.ce2 = ceToPlanLock(calcMember.extraCE);
+    }
     slot.removeAttribute('data-calc-support');
     const servantPlaceholder = slot.querySelector('.slot-servant .slot-placeholder');
     const slotServant = slot.querySelector('.slot-servant');
@@ -3424,7 +3441,7 @@ function renderSlotPreview(index) {
         if (emptyCost) emptyCost.textContent = '0';
     }
 
-    const ce = slotCEFromPlan(index);
+    const ce = slotCEFromPlan(index, 'ce', plan);
     if (cePlaceholder) {
         if (ce) {
             cePlaceholder.textContent = ce.custom ? '自定义礼装' : getCETeamLabel(ce);
@@ -3436,7 +3453,10 @@ function renderSlotPreview(index) {
     }
     const ceCost = slot.querySelector('.slot-ce .slot-cost');
     if (ceCost) ceCost.textContent = ce ? String(ce.cost ?? 0) : '0';
-    ensureGrandSupportExtraCE(index);
+    // 开头把加成率重置成了 +0%，这里按实际显示的礼装还原，否则锁定后加成率会归零
+    const mainCERate = slot.querySelector('.slot-ce:not(.slot-ce-extra) .slot-bonus-rate');
+    if (mainCERate) mainCERate.textContent = ce ? formatCEBonus(ce, plan.role === 'support') : '+0%';
+    ensureGrandSupportExtraCE(index, plan);
     const finalSupportBadge = slot.querySelector('.support-badge');
     if (finalSupportBadge) finalSupportBadge.style.display = plan.role === 'support' ? 'block' : 'none';
     renderSlotLockMarks();
