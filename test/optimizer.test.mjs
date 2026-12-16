@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 
 import { optimize, prepareOptimization, encodePreparedForTransfer, buildCEDominance, comboIsDominated, solveExactPositionAssignment } from '../public/optimal-bond-worker.js';
 import { computeServantPoints } from '../public/modules/teamBondScore.js';
-import { matchesBondCETrait, getTraitCEBonusRate } from '../public/modules/bondBonusRules.js';
+import { matchesBondCETrait, getTraitCEBonusRate, getUniversalCEBonusValue, getCEDirectValue } from '../public/modules/bondBonusRules.js';
 import { calculateTeamBondGain, isServantUpgradable } from '../public/modules/bondMath.js';
 
 function makeServant({id, name, cost = 12, rank = 0, traits = [], className = 'saber', forms = null}) {
@@ -38,45 +38,69 @@ function runOptimize({servants, cePool = [], supportCEPool = [], costLimit = 56,
     });
 }
 
-// 独立实现的暴力枚举（只支持单形态），用于对照
+// 独立实现的暴力枚举（单形态），用于对照：支持特性/通用/固定值礼装与多个助战候选
 function bruteForce({servants, cePool, supportCEPool, costLimit, baseBond}) {
-    const support = supportCEPool[0];
     let best = 0;
     const n = servants.length;
-    for (let mask = 0; mask < (1 << n); mask++) {
-        const subset = [];
-        let cost = 0;
-        for (let i = 0; i < n; i++) {
-            if (mask & (1 << i)) {
-                subset.push(servants[i]);
-                cost += servants[i].forms[0].c;
-            }
-        }
-        if (subset.length === 0 || subset.length > 5) continue;
-
-        for (let ceMask = 0; ceMask < (1 << cePool.length); ceMask++) {
-            const usedCEs = cePool.filter((_, i) => ceMask & (1 << i));
-            const ceCost = usedCEs.reduce((sum, ce) => sum + (ce.cost || 12), 0);
-            if (cost + ceCost > costLimit) continue;
-
-            for (const supportPos of [2, 3]) {
-                const providers = subset.filter(svt => Number(svt.friendshipRank) >= 15).length;
-                const earners = subset.filter(svt => isServantUpgradable(svt));
-                const points = earners.map(svt => {
-                    const traits = svt.forms[0].t;
-                    const percent = [...usedCEs, ...(support ? [support] : [])]
-                        .reduce((sum, ce) => sum + (ce.type === 'trait' && matchesBondCETrait(ce.trait, traits, svt.className)
-                            ? getTraitCEBonusRate(ce.trait) * 100 : 0), 0);
-                    return computeServantPoints({baseBond, percent, radiationCount: providers});
-                }).sort((a, b) => b - a);
-
-                const mults = [];
-                for (let i = 0; i < 6 && mults.length < subset.length; i++) {
-                    if (i !== supportPos) mults.push((i < 3 ? 1.2 : 1.0) + (supportPos < 3 ? 0.04 : 0));
+    // 助战位只有 1 个：逐个助战礼装分别求最优后取最大；空池则视为不上助战
+    const supportOptions = (supportCEPool && supportCEPool.length > 0) ? supportCEPool : [null];
+    for (const support of supportOptions) {
+        for (let mask = 0; mask < (1 << n); mask++) {
+            const subset = [];
+            let cost = 0;
+            for (let i = 0; i < n; i++) {
+                if (mask & (1 << i)) {
+                    subset.push(servants[i]);
+                    cost += servants[i].forms[0].c;
                 }
-                mults.sort((a, b) => b - a);
-                const total = points.reduce((sum, p, i) => sum + p * (mults[i] ?? 1), 0);
-                if (total > best) best = total;
+            }
+            if (subset.length === 0 || subset.length > 5) continue;
+
+            for (let ceMask = 0; ceMask < (1 << cePool.length); ceMask++) {
+                const usedCEs = cePool.filter((_, i) => ceMask & (1 << i));
+                const ceCost = usedCEs.reduce((sum, ce) => sum + (ce.cost || 12), 0);
+                if (cost + ceCost > costLimit) continue;
+                // 普通模式 ownExtraCESlots=0：没有免费额外礼装位，每名从者最多挂 1 张己方礼装
+                if (usedCEs.length > subset.length) continue;
+
+                // 固定值礼装（英灵肖像 +50）加在位次倍率之外，每名正收益成员各计一次
+                const direct = [...usedCEs, ...(support ? [support] : [])]
+                    .reduce((sum, ce) => sum + getCEDirectValue(ce), 0);
+
+                for (const supportPos of [2, 3]) {
+                    const providers = subset.filter(svt => Number(svt.friendshipRank) >= 15).length;
+                    const earners = subset.filter(svt => isServantUpgradable(svt));
+                    const points = earners.map(svt => {
+                        const traits = svt.forms[0].t;
+                        const ownPercent = usedCEs.reduce((sum, ce) => {
+                            if (ce.type === 'trait') {
+                                return sum + (matchesBondCETrait(ce.trait, traits, svt.className)
+                                    ? getTraitCEBonusRate(ce.trait) * 100 : 0);
+                            }
+                            if (ce.type === 'universal') return sum + getUniversalCEBonusValue(ce, false) * 100;
+                            return sum;
+                        }, 0);
+                        let percent = ownPercent;
+                        if (support) {
+                            if (support.type === 'trait') {
+                                percent += matchesBondCETrait(support.trait, traits, svt.className)
+                                    ? getTraitCEBonusRate(support.trait) * 100 : 0;
+                            } else if (support.type === 'universal') {
+                                percent += getUniversalCEBonusValue(support, true) * 100;
+                            }
+                        }
+                        return computeServantPoints({baseBond, percent, radiationCount: providers});
+                    }).sort((a, b) => b - a);
+
+                    const mults = [];
+                    for (let i = 0; i < 6 && mults.length < subset.length; i++) {
+                        if (i !== supportPos) mults.push((i < 3 ? 1.2 : 1.0) + (supportPos < 3 ? 0.04 : 0));
+                    }
+                    mults.sort((a, b) => b - a);
+                    const total = points.reduce((sum, p, i) => sum + p * (mults[i] ?? 1), 0)
+                        + direct * earners.length;
+                    if (total > best) best = total;
+                }
             }
         }
     }
@@ -100,6 +124,135 @@ test('优化器与暴力枚举结果一致（小规模）', () => {
     assert.ok(result.topResults.length > 0);
     assert.ok(Math.abs(result.topResults[0].totalScore - expected) < 1e-6,
         `worker=${result.topResults[0].totalScore} brute=${expected}`);
+});
+
+test('交叉剪枝：助战特性 A + 己方同 Cost 通用 B 时跳过，结果仍与暴力枚举一致', () => {
+    const servants = [
+        makeServant({id: 1, name: '星A', traits: ['attributeStar']}),
+        makeServant({id: 2, name: '普通B', traits: []}),
+        makeServant({id: 3, name: '星C', traits: ['attributeStar']})
+    ];
+    const traitCE = {type: 'trait', trait: 'starOrEvil', cost: 12};
+    const lunch = {type: 'universal', universalType: 'chaldea_lunchtime', bonusRate: 0.1, cost: 12};
+    const config = {
+        servants,
+        cePool: [traitCE, lunch],
+        supportCEPool: [traitCE, lunch],
+        costLimit: 60,
+        baseBond: 1000
+    };
+
+    const result = runOptimize(config);
+    assert.ok(result.topResults.length > 0);
+    assert.ok((result.crossPruned || 0) > 0, '应触发交叉剪枝');
+
+    const expected = bruteForce(config);
+    assert.ok(Math.abs(result.topResults[0].totalScore - expected) < 1e-6,
+        `worker=${result.topResults[0].totalScore} brute=${expected}`);
+});
+
+test('交叉剪枝：助战池没有空闲午餐/午茶时前提不成立，不剪', () => {
+    const servants = [
+        makeServant({id: 1, name: '星A', traits: ['attributeStar']}),
+        makeServant({id: 2, name: '普通B', traits: []})
+    ];
+    const traitCE = {type: 'trait', trait: 'starOrEvil', cost: 12};
+    const lunch = {type: 'universal', universalType: 'chaldea_lunchtime', bonusRate: 0.1, cost: 12};
+    const result = runOptimize({
+        servants,
+        cePool: [traitCE, lunch],
+        supportCEPool: [traitCE],
+        costLimit: 60,
+        baseBond: 1000
+    });
+    assert.ok(result.topResults.length > 0);
+    assert.equal(result.crossPruned || 0, 0, '没有空闲午餐/午茶就没有等价替代，不应剪枝');
+});
+
+test('交叉剪枝：通用礼装 B 是必选、移除后不满足必选时不剪', () => {
+    const servants = [
+        makeServant({id: 1, name: '星A', traits: ['attributeStar']}),
+        makeServant({id: 2, name: '普通B', traits: []})
+    ];
+    const traitCE = {type: 'trait', trait: 'starOrEvil', cost: 12};
+    const lunch = {type: 'universal', universalType: 'chaldea_lunchtime', bonusRate: 0.1, cost: 12};
+    const result = runOptimize({
+        servants,
+        cePool: [traitCE, lunch],
+        supportCEPool: [traitCE, lunch],
+        costLimit: 60,
+        baseBond: 1000,
+        constraints: {ownCE: {required: [{type: 'universal', universalType: 'chaldea_lunchtime'}]}}
+    });
+    assert.ok(result.topResults.length > 0);
+    assert.equal(result.crossPruned || 0, 0, 'B 被必选占住时换入 A 的组合不存在，不能剪');
+});
+
+test('交叉剪枝：1-5 名从者规模（覆盖 / 半覆盖 / 未覆盖）都与暴力枚举一致', () => {
+    const traitCE = {type: 'trait', trait: 'starOrEvil', cost: 12};
+    const lunch = {type: 'universal', universalType: 'chaldea_lunchtime', bonusRate: 0.1, cost: 12};
+    // 两种覆盖形态：仅首人有特性（k ≤ N/2，走「A→午餐」替代表分支）、隔一人有特性（k ≥ N/2，走「B→A」分支）
+    const patterns = [
+        count => (i) => (i === 0 ? ['attributeStar'] : []),
+        count => (i) => (i % 2 === 0 ? ['attributeStar'] : [])
+    ];
+    for (const pattern of patterns) {
+        for (let count = 1; count <= 5; count++) {
+            const servants = Array.from({length: count}, (_, i) => makeServant({
+                id: i + 1, name: `从者${i + 1}`, cost: 6, traits: pattern(count)(i)
+            }));
+            const config = {
+                servants,
+                cePool: [traitCE, lunch],
+                supportCEPool: [traitCE, lunch],
+                costLimit: 60,
+                baseBond: 1000
+            };
+            const result = runOptimize(config);
+            assert.ok(result.topResults.length > 0, `N=${count} 应有结果`);
+            // N=1 时唯一从者被特性完全覆盖 → 特性礼装支配午餐，两个池里都没有 [午餐]，无从剪枝
+            if (count >= 2) {
+                assert.ok((result.crossPruned || 0) > 0, `N=${count} 应触发交叉剪枝`);
+            }
+            const expected = bruteForce(config);
+            assert.ok(Math.abs(result.topResults[0].totalScore - expected) < 1e-6,
+                `N=${count}: worker=${result.topResults[0].totalScore} brute=${expected}`);
+        }
+    }
+});
+
+test('A3：基础羁绊 >500 时空闲午餐/午茶可替换肖像；边界与必选情形保留', () => {
+    const servants = [
+        makeServant({id: 501, name: '星', traits: ['attributeStar']}),
+        makeServant({id: 502, name: '普通', traits: []})
+    ];
+    const tea = {type: 'universal', universalType: 'chaldea_teatime', name: '午茶', ownBonusRate: 0.05, supportBonusRate: 0.15, cost: 12};
+    const lunch = {type: 'universal', universalType: 'chaldea_lunchtime', name: '午餐', bonusRate: 0.1, cost: 12};
+    const portrait = {type: 'universal', universalType: 'hero_portrait', name: '肖像', directBonus: 50, cost: 5};
+    const nameOf = combo => combo.map(ce => ce.universalType || ce.trait || ce.type).sort().join('+');
+    const prepare = (supportCEPool, baseBond, required = []) => {
+        const prep = prepareOptimization({
+            costLimit: 60, cePool: [], supportCEPool, servantPool: servants, mode: 'pillar', baseBond,
+            constraints: required.length ? {supportCE: {required}} : {},
+            userOptions: {servantOwned: true, servantUpgradable: true}
+        });
+        assert.ok(prep.supportCombos, prep.constraintError || '应生成助战组合');
+        return new Set(prep.supportCombos.map(nameOf));
+    };
+
+    // baseBond>500：肖像组合全被剪，只剩 [午餐+午茶]
+    assert.deepEqual([...prepare([portrait, lunch, tea], 1000)].sort(),
+        ['chaldea_lunchtime+chaldea_teatime'], 'baseBond=1000 应剪掉含肖像的组合');
+    // 边界：baseBond=500 不触发
+    assert.ok(prepare([portrait, lunch, tea], 500).has('chaldea_teatime+hero_portrait'),
+        'baseBond=500 不满足 >500，应保留肖像组合');
+    // 肖像必选：替换组合过不了必选过滤
+    assert.ok(prepare([portrait, lunch, tea], 1000,
+        [{type: 'universal', universalType: 'hero_portrait'}]).has('chaldea_teatime+hero_portrait'),
+        '肖像必选时不能剪');
+    // 池里没有空闲的午餐/午茶（午餐已被本组合占用且无午茶）：无合法替换
+    assert.deepEqual([...prepare([portrait, lunch], 1000)].sort(),
+        ['chaldea_lunchtime+hero_portrait'], '没有空闲替换时应保留肖像组合');
 });
 
 test('15 绊 provider 会在划算时入队', () => {

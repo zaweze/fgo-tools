@@ -958,7 +958,74 @@ function prepareOptimization(payload) {
         }
         return true;
     });
+    // A3：基础羁绊 > 500 时，助战组合里的英灵肖像（固定 +50）必定不优于换成午餐(+10%)/午茶(+15%)。
+    // 每名正收益成员的百分比增益 floor(baseBond·10/100) ≥ 50，且百分比乘在行倍率(≥1.0)之前，
+    // 固定 +50 加在倍率之外，因此替换后逐成员点数不降（最坏持平）。零收益成员与辐射提供者
+    // 在计分时被跳过、不计 direct，也不吃百分比，故整队分数同样不降。
+    // 只在池里还有「未被本组合占用」的午餐/午茶、且肖像非必选时才剪：这保证替换组合一定能
+    // 通过必选/单副本过滤进入最终列表（若它被通用支配剪掉，其支配链末端也逐成员不劣）。
+    if (baseBond > 500) {
+        const portraitKeys = new Set();
+        for (const ce of supportCEPoolPruned) {
+            if (ce && ce.universalType === 'hero_portrait') portraitKeys.add(ceConstraintKey(ce));
+        }
+        const portraitRequired = [...portraitKeys].some(key => requiredSupportCECounts.has(key));
+        if (portraitKeys.size > 0 && !portraitRequired) {
+            const twinKeys = new Set();
+            for (const ce of supportCEPoolPruned) {
+                if (ce && (ce.universalType === 'chaldea_lunchtime' || ce.universalType === 'chaldea_teatime')) {
+                    twinKeys.add(ceConstraintKey(ce));
+                }
+            }
+            if (twinKeys.size > 0) {
+                const before = supportCombos.length;
+                supportCombos = supportCombos.filter(combo => {
+                    if (!combo.some(ce => ce && ce.universalType === 'hero_portrait')) return true;
+                    const usedKeys = new Set(combo.map(ce => ceConstraintKey(ce)));
+                    // 替换 = 去肖像 + 加一张池里未被本组合占用的午餐/午茶；占满则无合法替换，保留
+                    return ![...twinKeys].some(key => !usedKeys.has(key));
+                });
+                cePruned += before - supportCombos.length;
+            }
+        }
+    }
     if (supportCombos.length === 0) return reject('助战礼装约束下没有可用组合');
+
+    // 交叉剪枝（B）预处理：对每个助战组合记录「可被己方换入的特性礼装 A」候选。
+    // 剪枝成立需要三个守恒条件，缺一不可，全部在此逐组合卡死：
+    //  1) 组合外还有空闲的午餐/午茶 —— 覆盖人数偏少时「A→午餐」是等价更优的替代；
+    //     没有它，「A 至少覆盖一半从者位」的前提不成立，低覆盖队伍会被误剪。
+    //  2) A 也在己方礼装池里 —— 换入 A 得到的己方组合才存在，才能当替代方案。
+    //  3) A 不是助战必选 —— 否则替换组合过不了必选过滤，进不了最终列表。
+    // cost 取己方池里 A 的价格，用于匹配「同 Cost 的通用礼装 B」。
+    const ownTraitPoolCosts = new Map();
+    for (const ce of ownCEPool) {
+        if (ce && ce.type === 'trait' && ce.trait) ownTraitPoolCosts.set(ceConstraintKey(ce), ce.cost || 12);
+    }
+    const supportTwinPoolKeys = new Set();
+    for (const ce of supportCEPoolPruned) {
+        if (ce && (ce.universalType === 'chaldea_lunchtime' || ce.universalType === 'chaldea_teatime')) {
+            supportTwinPoolKeys.add(ceConstraintKey(ce));
+        }
+    }
+    // 取整安全下界：floor 的逐成员误差 <1 点、全队合计 <N 点，名义增益必须 ≥ N 才保证不丢最优。
+    // 最紧的是「A→午餐」替代表分支，其名义增益 = baseBond×(N−2k)/10 ≥ baseBond/10，
+    // 需 ≥ N，故 baseBond ≥ 10×己方从者位数时才启用交叉剪枝（实际羁绊值远高于此）。
+    const ownSlotBound = Math.max(1, activePositions.length - supportSlotCount);
+    const crossBaseSafe = baseBond / 10 >= ownSlotBound;
+    const supportCrossMeta = !crossBaseSafe ? supportCombos.map(() => []) : supportCombos.map(combo => {
+        const usedKeys = new Set(combo.map(ce => ceConstraintKey(ce)));
+        if (![...supportTwinPoolKeys].some(key => !usedKeys.has(key))) return [];
+        const list = [];
+        for (const ce of combo) {
+            if (!ce || ce.type !== 'trait' || !ce.trait) continue;
+            const key = ceConstraintKey(ce);
+            const cost = ownTraitPoolCosts.get(key);
+            if (cost === undefined || requiredSupportCECounts.has(key)) continue;
+            list.push({key, cost});
+        }
+        return list;
+    });
 
     const formsBySvt = new Map();
     for (const entry of entries) {
@@ -1270,6 +1337,8 @@ function prepareOptimization(payload) {
         partyStates,
         requiredAssignments,
         dpConflictKeyCount,
+        supportCrossMeta,
+        requiredOwnCECounts,
         combos: allCombos,
         cePruned
     };
@@ -1334,20 +1403,23 @@ function optimize(payload, onProgress) {
 }
 
 function solvePrepared(prepared, onProgress, directShard = null) {
+    // 交叉剪枝计数：与礼装支配剪枝分开统计，便于在页面日志里单独观察
+    let crossPruned = 0;
     if (!prepared) {
-        return {topResults: [], evaluationCount: 0, dupSkipped: 0, constraintError: '缺少预处理数据'};
+        return {topResults: [], evaluationCount: 0, dupSkipped: 0, crossPruned: 0, constraintError: '缺少预处理数据'};
     }
     if (prepared.constraintError) {
-        return {topResults: [], evaluationCount: 0, dupSkipped: 0, constraintError: prepared.constraintError};
+        return {topResults: [], evaluationCount: 0, dupSkipped: 0, crossPruned: 0, constraintError: prepared.constraintError};
     }
-    if (prepared.earlyResult) return prepared.earlyResult;
+    if (prepared.earlyResult) return {...prepared.earlyResult, crossPruned: 0};
     const {
         modeCtx, costLimit, baseBond, activePositions, supportSlotCount,
         supportScoringPositions: preparedSupportScoringPositions, activeOwnSlotCount, inactiveSlots, ceSlotLocks,
         disableFriendSupport, servantSlotLocks, exactScoreOptions, partyProvidersForScoring,
         currentEvents, entries, traitIndex, rates, supportCombos, groups,
         grandPoolIds, eventSelfBonus, grandCandidates, partyStates, requiredAssignments,
-        dpConflictKeyCount = 0, cePruned
+        dpConflictKeyCount = 0, cePruned,
+        supportCrossMeta = null, requiredOwnCECounts = null
     } = prepared;
 
     if (typeof window === 'undefined') globalThis.window = {};
@@ -1463,6 +1535,9 @@ function solvePrepared(prepared, onProgress, directShard = null) {
         const topResults = [];
         let evaluationCount = 0;
         let dupSkipped = 0;
+        // 戴冠战会按「冠位候选 × 形态」重复跑同一份 shardCombos，而交叉剪枝只取决于
+        // 己方/助战组合本身，与冠位无关：每轮重置，避免同一对组合被重复计数
+        crossPruned = 0;
         const stride = dpStride;
         const gStride = 7 * stride;
         const gStateStrideLocal = gStateStride;
@@ -1521,6 +1596,9 @@ function solvePrepared(prepared, onProgress, directShard = null) {
             return total;
         };
 
+        // 交叉剪枝（B）：是否存在「助战里出现、己方池也有」的特性礼装候选
+        const hasCrossMeta = !!(supportCrossMeta && supportCrossMeta.some(meta => meta && meta.length > 0));
+
         for (const {ces, ceCost, freePrefix} of shardCombos) {
             const rateVector = new Float64Array(rates.length);
             let universal = 0;
@@ -1535,7 +1613,46 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                 }
             }
 
-            for (const supportCEs of supportCombos) {
+            // 本己方组合的两个前置量：已持有的特性集合、以及「移除一张后仍满足必选」的同 Cost 通用位。
+            // 只要助战组合里有一个候选 A 满足「本组合没有 A + 有可移除的同 Cost 通用 B」，
+            // 换入 A 对任何队伍都不更差，该助战组合即可跳过。
+            let crossSkip = null;
+            if (hasCrossMeta) {
+                const traitKeysInCombo = new Set();
+                const keyCounts = new Map();
+                for (const ce of ces) {
+                    const key = ceConstraintKey(ce);
+                    if (key) keyCounts.set(key, (keyCounts.get(key) || 0) + 1);
+                    if (ce.type === 'trait' && key) traitKeysInCombo.add(key);
+                }
+                const removableCosts = new Set();
+                for (const ce of ces) {
+                    if (!ce || ce.type !== 'universal' || getCEDirectValue(ce) !== 0) continue;
+                    // B 必须是纯百分比通用礼装且加成不超过午餐档（10%），固定值礼装不参与
+                    const rPct = getCEBonusValue(ce, false) * 100;
+                    if (rPct > 10 + 1e-9) continue;
+                    // k=N/2 边界的取整余量：rB 恰为 10% 时「B→A + 助战A→午餐」双替换与原组合
+                    // 逐点相等，无需余量；否则该分支名义增益 = baseBond×(10−rB)/100 必须 ≥ 1
+                    // 才盖得住逐成员 <1 点的 floor 误差
+                    if (rPct < 10 - 1e-9 && baseBond * (10 - rPct) / 100 < 1) continue;
+                    const key = ceConstraintKey(ce);
+                    if (!key) continue;
+                    if ((keyCounts.get(key) || 0) > ((requiredOwnCECounts && requiredOwnCECounts.get(key)) || 0)) {
+                        removableCosts.add(ce.cost || 12);
+                    }
+                }
+                if (removableCosts.size > 0) crossSkip = {traitKeysInCombo, removableCosts};
+            }
+
+            for (let supportIdx = 0; supportIdx < supportCombos.length; supportIdx++) {
+                const supportCEs = supportCombos[supportIdx];
+                if (crossSkip) {
+                    const meta = supportCrossMeta[supportIdx];
+                    if (meta && meta.some(item => !crossSkip.traitKeysInCombo.has(item.key) && crossSkip.removableCosts.has(item.cost))) {
+                        crossPruned++;
+                        continue;
+                    }
+                }
                 const rateVectorBuffer = new Float64Array(rateVector);
                 let contextUniversal = universal;
                 let contextDirect = direct;
@@ -1998,6 +2115,7 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                         topResults: [],
                         evaluationCount: 0,
                         dupSkipped: 0,
+                        crossPruned,
                         cePruned: 0,
                         constraintError: `冠位从者 ${grand.name || grand.id} 在当前池中没有可用形态`
                     };
@@ -2023,6 +2141,7 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                 topResults: merged,
                 evaluationCount,
                 dupSkipped,
+                crossPruned,
                 cePruned,
                 ...(merged.length === 0 ? {
                     constraintError: '当前约束下没有可行方案（检查必选从者/礼装的 Cost、礼装位与职阶限制）'
@@ -2033,7 +2152,7 @@ function solvePrepared(prepared, onProgress, directShard = null) {
         if (result.topResults.length === 0) {
             result.constraintError = '当前约束下没有可行方案（检查必选从者/礼装的 Cost、礼装位与职阶限制）';
         }
-        return result;
+        return {...result, crossPruned};
 }
 
 if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {

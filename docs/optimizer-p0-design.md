@@ -231,6 +231,7 @@ total         = Σ points_s
 
 - 戴冠战：按 `grandCandidates × 该从者全部可用形态` 逐个 `runDPOptimize(grandEntry)` 合并 top5；普通/柱子战直接调用一次。
 - `runDPOptimize` 内按 `supportPos` 保存当前上下文最优方案，再用 `buildTeamPlan` 生成队伍、`calculateTeamBondGain` 精确计分、`insertTopResult` 保留 top5；Worker 返回 `{topResults, evaluationCount, dupSkipped, cePruned}`（或 `constraintError`）。
+- `runDPOptimize` 内按 `supportPos` 保存当前上下文最优方案，再用 `buildTeamPlan` 生成队伍、`calculateTeamBondGain` 精确计分、`insertTopResult` 保留 top5；Worker 返回 `{topResults, evaluationCount, dupSkipped, cePruned, crossPruned}`（或 `constraintError`）。`crossPruned` 是交叉剪枝（助战特性 A × 己方同 Cost 通用 B）跳过的「己方组合 × 助战组合」对数，与礼装支配剪枝分开统计。
 
 ## 7. 页面与接口
 
@@ -249,7 +250,7 @@ total         = Σ points_s
 ### 7.3 Worker 消息
 
 - 两阶段请求：页面先发 `{action:'prepare', payload, shardCount}` 给准备 Worker；收到准备结果后各 DP Worker 发 `{action:'calculate', payload:{prepared:{...base, shardCombos: 本分片}}}`。`payload` 字段以 `teamBondPlanner.js` 的 `basePayload` 为准（含 constraints、inactiveSlots、servantSlotLocks、ceSlotLocks、supportSlot、disableFriendSupport、partyProviders 等）。
-- 响应：准备 Worker 返回 `{status:'prepared', data:{base, comboShards}}`（或 `constraintError`/`earlyResult`）；DP Worker 返回 `{status:'done', data:{topResults, evaluationCount, dupSkipped, cePruned}}`（或 `constraintError`）；进度为 `{status:'progress', data:{count}}`。
+- 响应：准备 Worker 返回 `{status:'prepared', data:{base, comboShards}}`（或 `constraintError`/`earlyResult`）；DP Worker 返回 `{status:'done', data:{topResults, evaluationCount, dupSkipped, cePruned, crossPruned}}`（或 `constraintError`）；进度为 `{status:'progress', data:{count}}`。
 - `team[i]` 含 `formKey`/`formName`/`formCost`/`formMatters`/`ce`/`extraCE` 等，`totalScore` 为点数；顶层保留 `supportCEs`/`supportPos` 便于回显。
 
 ### 7.4 `event-detail` 增补（P0-4）

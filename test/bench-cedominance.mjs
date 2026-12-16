@@ -91,6 +91,7 @@ function run(useDominance) {
         ms: Math.round(ms),
         evals: result.evaluationCount,
         cePruned: result.cePruned || 0,
+        crossPruned: result.crossPruned || 0,
         score: result.topResults[0] && result.topResults[0].totalScore,
         results: result.topResults.length
     };

@@ -899,6 +899,7 @@ function calculateOptimalBond() {
         let evaluationCount = 0;
         let dupSkipped = 0;
         let cePruned = 0;
+        let crossPruned = 0;
         let constraintError = null;
         const bySignature = new Map();
         for (const data of shardResults) {
@@ -906,6 +907,7 @@ function calculateOptimalBond() {
             evaluationCount += data.evaluationCount || 0;
             dupSkipped += data.dupSkipped || 0;
             cePruned += data.cePruned || 0;
+            crossPruned += data.crossPruned || 0;
             if (data.constraintError) constraintError = data.constraintError;
             for (const item of data.topResults || []) {
                 const signature = item.sig || `${item.totalScore}`;
@@ -926,7 +928,7 @@ function calculateOptimalBond() {
             .slice(0, 5);
         const elapsedMs = Math.round(performance.now() - calcStartedAt);
         window.__lastCalcMs = elapsedMs;
-        console.log(`[Team Planner] 计算完成：保留 ${topResults.length} 个不同方案，去重丢弃 ${dupSkipped} 次等价枚举，礼装支配剪枝 ${cePruned} 组，共评估 ${evaluationCount} 次，${shardCount} 个 Worker，用时 ${elapsedMs}ms`);
+        console.log(`[Team Planner] 计算完成：保留 ${topResults.length} 个不同方案，去重丢弃 ${dupSkipped} 次等价枚举，礼装支配剪枝 ${cePruned} 组，交叉剪枝 ${crossPruned} 组，共评估 ${evaluationCount} 次，${shardCount} 个 Worker，用时 ${elapsedMs}ms`);
         if (topResults.length > 0) {
             // 一致性检查：优化器分数与页面结算函数必须给出同一个数，否则说明两处公式已经漂移
             const mismatches = topResults.map((result, index) => ({
