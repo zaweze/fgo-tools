@@ -3081,6 +3081,20 @@ h1 {
 }
 .slot-hover-menu button:hover { background: #007bff; border-color: #007bff; color: #fff; }
 .slot-hover-menu button:disabled { opacity: .45; cursor: not-allowed; }
+/* 锁定行：文字标签 + 从者/礼装/全部 三个按钮，横向一排 */
+.slot-lock-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+/* display:flex 会盖掉 [hidden] 的默认 display:none，必须显式补回 */
+.slot-lock-row[hidden] { display: none; }
+.slot-lock-label {
+    font-size: 14px;
+    color: #6c757d;
+    padding: 0 2px;
+    user-select: none;
+}
 .slot-ce-hover-actions {
     position: absolute;
     top: 30px;

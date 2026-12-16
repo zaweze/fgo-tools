@@ -2400,11 +2400,16 @@ function renderSlotPlanBadges() {
         if (supportQuickAction) supportQuickAction.disabled = !!readUserOptions().disableFriendSupport;
         const servantQuickAction = slot.querySelector('[data-slot-quick-action="servant"]');
         if (servantQuickAction) servantQuickAction.disabled = plan.role === 'support' || plan.role === 'system' || plan.role === 'disabled';
-        const lockQuickAction = slot.querySelector('[data-slot-quick-action="lock-current"]');
-        if (lockQuickAction) {
+        const resetServantAction = slot.querySelector('[data-slot-quick-action="reset-servant"]');
+        if (resetServantAction) resetServantAction.hidden = !plan.servantId;
+        const lockRow = slot.querySelector('.slot-lock-row');
+        if (lockRow) {
             const lockState = getQuickLockState(i);
-            lockQuickAction.hidden = !lockState.show;
-            lockQuickAction.textContent = lockState.support ? '锁定好友助战位和礼装' : '锁定当前位置从者和礼装';
+            lockRow.hidden = !lockState.show;
+            const lockServantBtn = lockRow.querySelector('[data-slot-quick-action="lock-servant"]');
+            if (lockServantBtn) lockServantBtn.disabled = lockState.servantLocked;
+            const lockCEBtn = lockRow.querySelector('[data-slot-quick-action="lock-ce"]');
+            if (lockCEBtn) lockCEBtn.disabled = lockState.ceLocked;
         }
     }
     renderSlotLockMarks();
@@ -2874,49 +2879,71 @@ function ceToPlanLock(ce) {
 }
 
 function getQuickLockState(index) {
-    if (!Array.isArray(currentTeamData)) return {show: false, support: false};
+    if (!Array.isArray(currentTeamData)) return {show: false, support: false, servantLocked: true, ceLocked: true};
     const member = currentTeamData[index];
-    if (!member) return {show: false, support: false};
+    if (!member) return {show: false, support: false, servantLocked: true, ceLocked: true};
     const plan = slotPlans[index];
+    // 礼装是否已固定：计算结果里有该侧礼装而槽位上还没有，就还没锁
+    const ceLocked = !(member.ce && !plan.ce) && !(member.extraCE && !plan.ce2);
     if (member.isSupport) {
-        const show = plan.role !== 'support'
-            || (!!member.ce && !plan.ce)
-            || (!!member.extraCE && !plan.ce2);
-        return {show, support: true};
+        // 好友助战位没有「从者」，锁从者 = 把该位设为助战位
+        const servantLocked = plan.role === 'support';
+        return {show: !servantLocked || !ceLocked, support: true, servantLocked, ceLocked};
     }
-    if (plan.role === 'system' || plan.role === 'disabled') return {show: false, support: false};
-    const show = !plan.servantId
-        || (!!member.formKey && plan.formKey !== member.formKey)
-        || (!!member.ce && !plan.ce)
-        || (!!member.extraCE && !plan.ce2);
-    return {show, support: false};
+    if (plan.role === 'system' || plan.role === 'disabled') return {show: false, support: false, servantLocked: true, ceLocked: true};
+    const servantLocked = !!plan.servantId
+        && !(member.formKey && plan.formKey !== member.formKey);
+    return {show: !servantLocked || !ceLocked, support: false, servantLocked, ceLocked};
 }
 
-function lockCurrentCalculatedSlot(index) {
+// scope: 'servant' 只锁从者（好友助战位则只锁助战位身份）、'ce' 只锁礼装、'all' 两者都锁
+function lockCurrentCalculatedSlot(index, scope = 'all') {
     if (!Array.isArray(currentTeamData)) return;
     const member = currentTeamData[index];
     if (!member) return;
     const plan = slotPlans[index];
-    const nextCE = ceToPlanLock(member.ce);
-    let nextCE2 = ceToPlanLock(member.extraCE);
-    if (nextCE?.key && nextCE2?.key === nextCE.key && (nextCE.key.startsWith('trait:') || nextCE.key.includes('chaldea_lunchtime') || nextCE.key.includes('chaldea_teatime') || nextCE.key.includes('hero_portrait'))) {
-        nextCE2 = null;
+    const lockServant = scope === 'servant' || scope === 'all';
+    const lockCE = scope === 'ce' || scope === 'all';
+    let nextCE = plan.ce;
+    let nextCE2 = plan.ce2;
+    if (lockCE) {
+        nextCE = ceToPlanLock(member.ce);
+        nextCE2 = ceToPlanLock(member.extraCE);
+        if (nextCE?.key && nextCE2?.key === nextCE.key && (nextCE.key.startsWith('trait:') || nextCE.key.includes('chaldea_lunchtime') || nextCE.key.includes('chaldea_teatime') || nextCE.key.includes('hero_portrait'))) {
+            nextCE2 = null;
+        }
     }
     cancelSlotCalculation();
     if (member.isSupport) {
-        slotPlans.forEach((other, i) => {
-            if (i !== index && other.role === 'support') resetSlotPlan(i);
-        });
-        Object.assign(plan, {role: 'support', servantId: null, formKey: null, ce: nextCE, ce2: nextCE2});
+        // 助战礼装只能挂在助战位上，所以只锁礼装也要先确立助战位
+        if (lockServant || lockCE) {
+            slotPlans.forEach((other, i) => {
+                if (i !== index && other.role === 'support') resetSlotPlan(i);
+            });
+            plan.role = 'support';
+            plan.servantId = null;
+            plan.formKey = null;
+        }
+        if (lockCE) { plan.ce = nextCE; plan.ce2 = nextCE2; }
     } else {
-        Object.assign(plan, {
-            role: 'normal',
-            servantId: String(member.servant.id),
-            formKey: member.formKey || null,
-            ce: nextCE,
-            ce2: nextCE2
-        });
+        if (lockServant) {
+            plan.role = 'normal';
+            plan.servantId = String(member.servant.id);
+            plan.formKey = member.formKey || null;
+        }
+        if (lockCE) { plan.ce = nextCE; plan.ce2 = nextCE2; }
     }
+    renderSlotPlanBadges();
+    renderSlotPreview(index);
+    syncSlotConstraintChips(index);
+}
+
+// 只清掉固定从者，保留该位已锁的礼装
+function clearSlotServant(index) {
+    cancelSlotCalculation();
+    const plan = slotPlans[index];
+    plan.servantId = null;
+    plan.formKey = null;
     renderSlotPlanBadges();
     renderSlotPreview(index);
     syncSlotConstraintChips(index);
@@ -2933,8 +2960,14 @@ function initSlotActions() {
             hoverMenu = document.createElement('div');
             hoverMenu.className = 'slot-hover-menu';
             hoverMenu.innerHTML = `
-                <button type="button" data-slot-quick-action="lock-current" class="slot-quick-lock">锁定当前位置从者和礼装</button>
+                <div class="slot-lock-row">
+                    <span class="slot-lock-label">锁定</span>
+                    <button type="button" data-slot-quick-action="lock-servant">从者</button>
+                    <button type="button" data-slot-quick-action="lock-ce">礼装</button>
+                    <button type="button" data-slot-quick-action="lock-current">全部</button>
+                </div>
                 <button type="button" data-slot-quick-action="servant">指定从者…</button>
+                <button type="button" data-slot-quick-action="reset-servant" hidden>重置从者</button>
                 <button type="button" data-slot-quick-action="support">设为好友助战位</button>
                 <button type="button" data-slot-quick-action="system">设为系统助战位</button>
                 <button type="button" data-slot-quick-action="disabled">禁用该位置</button>
@@ -2948,8 +2981,11 @@ function initSlotActions() {
                 const action = event.target.closest('[data-slot-quick-action]')?.dataset.slotQuickAction;
                 if (!action) return;
                 event.stopPropagation();
-                if (action === 'lock-current') lockCurrentCalculatedSlot(index);
+                if (action === 'lock-servant') lockCurrentCalculatedSlot(index, 'servant');
+                else if (action === 'lock-ce') lockCurrentCalculatedSlot(index, 'ce');
+                else if (action === 'lock-current') lockCurrentCalculatedSlot(index, 'all');
                 else if (action === 'servant') openSlotServantPicker(index);
+                else if (action === 'reset-servant') clearSlotServant(index);
                 else if (action === 'clear') resetSlotPlan(index);
                 else setSlotRole(index, action);
             });
