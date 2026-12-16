@@ -886,7 +886,8 @@ function calculateOptimalBond() {
     calculateButtonState = btnCalculate ? {button: btnCalculate, text: originalText} : null;
 
     // 多 Worker 分片：按 Cost 骨架序号取模拆分，各分片独立求前五，最后合并
-    const shardCount = Math.max(1, Math.min(4, navigator.hardwareConcurrency || 4));
+    // 按 CPU 核数分片，不再封顶 4：分片按 ordinal % shardCount 均分，核数越多并行度越高
+    const shardCount = Math.max(1, navigator.hardwareConcurrency || 4);
     const shardResults = new Array(shardCount).fill(null);
     const shardProgress = new Array(shardCount).fill(0);
     let finishedShards = 0;

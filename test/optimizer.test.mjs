@@ -7,7 +7,7 @@ import { computeServantPoints } from '../public/modules/teamBondScore.js';
 import { matchesBondCETrait, getTraitCEBonusRate, getUniversalCEBonusValue, getCEDirectValue } from '../public/modules/bondBonusRules.js';
 import { calculateTeamBondGain, isServantUpgradable } from '../public/modules/bondMath.js';
 
-function makeServant({id, name, cost = 12, rank = 0, traits = [], className = 'saber', forms = null}) {
+function makeServant({id, name, cost = 12, rank = 0, traits = [], className = 'saber', forms = null, isGrandSvt = false}) {
     return {
         id,
         name,
@@ -16,6 +16,7 @@ function makeServant({id, name, cost = 12, rank = 0, traits = [], className = 's
         status: '2',
         friendshipRank: rank,
         friendship: 0,
+        isGrandSvt,
         bondGrowth: Array.from({length: 15}, (_, i) => (i + 1) * 1000),
         forms: forms || [{k: 'asc0', n: '第一阶段', c: cost, t: traits}]
     };
@@ -253,6 +254,44 @@ test('A3：基础羁绊 >500 时空闲午餐/午茶可替换肖像；边界与�
     // 池里没有空闲的午餐/午茶（午餐已被本组合占用且无午茶）：无合法替换
     assert.deepEqual([...prepare([portrait, lunch], 1000)].sort(),
         ['chaldea_lunchtime+hero_portrait'], '没有空闲替换时应保留肖像组合');
+});
+
+test('低加成通用礼装剪枝：超过从者位数且池里有更高加成时剪掉', () => {
+    // 柱子战要池内有冠位才发放免 Cost 礼装位（maxFreeSlots>0），否则规则不生效
+    const grand = makeServant({id: 900, name: '冠位', isGrandSvt: true, traits: ['attributeStar']});
+    const other = makeServant({id: 901, name: '普通'});
+    const low2 = {type: 'universal', universalType: 'bond_2_ce', bonusRate: 0.02, cost: 9};
+    const lunch = {type: 'universal', universalType: 'chaldea_lunchtime', bonusRate: 0.1, cost: 12};
+    const comboNames = (prep) => prep.combos.map(c => {
+        const counts = new Map();
+        for (const ce of c.ces) {
+            const k = ce.universalType || ce.trait || ce.type;
+            counts.set(k, (counts.get(k) || 0) + 1);
+        }
+        return [...counts.entries()].map(([k, n]) => (n === 1 ? k : `${k}x${n}`)).join('+');
+    });
+    const prepare = (cePool) => {
+        const prep = prepareOptimization({
+            costLimit: 56, cePool, supportCEPool: [], servantPool: [grand, other],
+            mode: 'pillar', baseBond: 1000, constraints: {},
+            userOptions: {servantOwned: true, servantUpgradable: true}
+        });
+        assert.ok(prep.combos, prep.constraintError || '应生成组合');
+        return comboNames(prep);
+    };
+    const six = Array.from({length: 6}, () => low2);
+
+    // 6 张 2% > 己方从者位 5，且池里还有午餐可换 → 剪掉
+    const withLunch = prepare([...six, lunch]);
+    assert.ok(!withLunch.includes('bond_2_cex6'), `6 张 2% 应被剪掉: ${withLunch}`);
+
+    // 池里没有更高加成通用礼装 → 无处可换，保留
+    const noBetter = prepare([...six]);
+    assert.ok(noBetter.includes('bond_2_cex6'), '没有更高加成可换时应保留 6 张 2%');
+
+    // 只有 5 张（不超过从者位数 5）→ 条件不成立，保留
+    const fiveOnly = prepare([...six.slice(0, 5), lunch]);
+    assert.ok(fiveOnly.includes('bond_2_cex5'), '不超过从者位数时应保留');
 });
 
 test('15 绊 provider 会在划算时入队', () => {

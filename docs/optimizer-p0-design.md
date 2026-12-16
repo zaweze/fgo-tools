@@ -269,7 +269,7 @@ total         = Σ points_s
 
 ### 8.2 性能基准
 
-- 准备阶段只做一次共享预处理；DP 按礼装组合分片最多 4 个 Worker。`evaluationCount` 与浏览器 `__lastCalcMs` 作为回归基线。
+- 准备阶段只做一次共享预处理；DP 按礼装组合分片，分片数取 `hardwareConcurrency`（不再封顶 4）。`evaluationCount` 与浏览器 `__lastCalcMs` 作为回归基线。
 - 默认数据下：普通约 4,458 个己方组合 × 11 个助战组合，戴冠（Saber）约 1,791 × 29，柱子战默认全特性约 65,398 × 56（该规模可能触发页面 60s 超时，见 TODO.md）。
 - 早期「Cost 骨架 + 桶内 top7」的性能数字与验收目标已不适用。
 

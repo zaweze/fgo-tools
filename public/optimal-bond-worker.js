@@ -1244,6 +1244,23 @@ function prepareOptimization(payload) {
             return ids.length > 0 ? ids : null;
         });
 
+        // 低加成通用礼装剪枝（有免 Cost 礼装位的模式：柱子战 / 戴冠战）：
+        // 组合里加成 ≤2.5% 的纯百分比通用礼装（非必选）超过己方从者位数 m 时，任意分配下
+        // 从者位最多放 m 张，必有超出部分落在免 Cost 礼装位上；而净价按「最贵 n 张免费」计
+        // （n ≤ maxFreeSlots），被换走的那张必然在最贵 n 张里，换成池中加成更高的午餐/5% 后
+        // 原价与免费前缀同增、净价不升，且每名成员百分比严格更高 → 该组合必不优于替换组合。
+        const isLowBonusUniversal = (ce) => !!ce && ce.type === 'universal'
+            && getCEDirectValue(ce) === 0 && getCEBonusValue(ce, false) <= 0.025 + 1e-9;
+        const betterUniversalKeys = new Set();
+        if (maxFreeSlots > 0) {
+            for (const type of dpTypes) {
+                const ce = type.ce;
+                if (!ce || ce.type !== 'universal' || getCEDirectValue(ce) !== 0) continue;
+                if (getCEBonusValue(ce, false) < 0.05 - 1e-9) continue;
+                betterUniversalKeys.add(ceConstraintKey(ce));
+            }
+        }
+
         const addCombo = (ces) => {
             const prices = ces.map(ce => ce.cost || 12);
             const rawSum = prices.reduce((sum, p) => sum + p, 0);
@@ -1256,6 +1273,23 @@ function prepareOptimization(payload) {
             if (requiredOwnCECounts.size > 0 && !comboMeetsRequiredCEs(ces, requiredOwnCECounts)) return;
             // 正常情况下支配剪枝已在 DFS 层完成；只有保守回落的场景才需要逐组合检查
             if (ownCEDominance && !dominanceComplete && comboIsDominated(ces, ownCEDominance)) return;
+            // 低加成通用礼装超过从者位数 → 至少一张在免 Cost 位上，可换成池里更高的午餐/5%
+            if (betterUniversalKeys.size > 0) {
+                let lowCount = 0;
+                for (const ce of ces) {
+                    if (isLowBonusUniversal(ce) && !requiredOwnCECounts.has(ceConstraintKey(ce))) lowCount++;
+                }
+                if (lowCount > activeOwnSlotCount) {
+                    const keyCount = new Map();
+                    for (const ce of ces) {
+                        const key = ceConstraintKey(ce);
+                        if (key) keyCount.set(key, (keyCount.get(key) || 0) + 1);
+                    }
+                    for (const key of betterUniversalKeys) {
+                        if ((keyCount.get(key) || 0) < (keyPoolCounts[keyIdOf.get(key)] || 0)) return;
+                    }
+                }
+            }
             allCombos.push({ces, ceCost: rawSum, freePrefix});
         };
         const usedCounts = new Int32Array(keyIdList.length);
