@@ -12,6 +12,65 @@ let appDataReady = false;
 let serverSwitchToken = 0;
 let eventsLoadToken = 0;
 let catalogLoadToken = 0;
+const APP_STATE_KEY = 'fgo-tools.codexState.v1';
+let appStateRestoring = false;
+
+function loadPersistedAppState() {
+    try {
+        const raw = localStorage.getItem(APP_STATE_KEY);
+        return raw ? JSON.parse(raw) : null;
+    } catch (err) {
+        return null;
+    }
+}
+
+function savePersistedAppState() {
+    if (appStateRestoring) return;
+    try {
+        const state = {
+            filters: {},
+            sortColumn: currentSortColumn,
+            sortDirection: currentSortDirection,
+            bondOnly: !!document.getElementById('filter-bond-only')?.checked
+        };
+        Object.entries(filters).forEach(([key, value]) => {
+            if (key === 'search') state.filters.search = String(value || '');
+            else state.filters[key] = [...value];
+        });
+        localStorage.setItem(APP_STATE_KEY, JSON.stringify(state));
+    } catch (err) {
+        // localStorage 不可用时不影响页面功能
+    }
+}
+
+function restorePersistedAppState() {
+    const state = loadPersistedAppState();
+    if (!state || typeof state !== 'object') return false;
+    appStateRestoring = true;
+    try {
+        if (state.filters && typeof state.filters === 'object') {
+            Object.keys(filters).forEach(key => {
+                if (key === 'search') {
+                    filters.search = typeof state.filters.search === 'string' ? state.filters.search : '';
+                    return;
+                }
+                if (!Array.isArray(state.filters[key])) return;
+                filters[key].clear();
+                state.filters[key].forEach(value => {
+                    if (value !== null && value !== undefined) filters[key].add(String(value));
+                });
+            });
+        }
+        if (state.sortColumn === null || typeof state.sortColumn === 'string') currentSortColumn = state.sortColumn;
+        if (state.sortDirection === 'asc' || state.sortDirection === 'desc') currentSortDirection = state.sortDirection;
+        const bondOnlyCheckbox = document.getElementById('filter-bond-only');
+        if (bondOnlyCheckbox && typeof state.bondOnly === 'boolean') bondOnlyCheckbox.checked = state.bondOnly;
+        if (servantSearchInput && typeof filters.search === 'string') servantSearchInput.value = filters.search;
+        return true;
+    } finally {
+        appStateRestoring = false;
+    }
+}
 
 function serverQuery(server = currentGameServer) {
     return `?server=${encodeURIComponent(server)}`;
@@ -97,9 +156,13 @@ function initApp() {
                 window.allServants = allServants;
                 filteredServants = [...allServants]; // 初始时显示所有从者
 
-                // 设置默认排序：按 No.倒序
-                currentSortColumn = 'no';
-                currentSortDirection = 'desc';
+                const restoredAppState = restorePersistedAppState();
+
+                // 没有持久化状态时使用默认排序：按 No.倒序
+                if (!restoredAppState) {
+                    currentSortColumn = 'no';
+                    currentSortDirection = 'desc';
+                }
 
                 collectTraits(); // 收集所有特性
                 populateFilters(); // 填充筛选选项
@@ -107,13 +170,11 @@ function initApp() {
                 bindSelectAllEvents(); // 绑定全选/反选事件
                 bindFilterSectionEvents(); // 绑定筛选分组折叠展开事件
 
-                // 设置默认筛选：选中"拥有"选项
-                filters.owned.add('owned');
-                // 找到"拥有"选项并添加 selected 类
-                const ownedOption = document.querySelector('#owned-filters .filter-option[data-value="owned"]');
-                if (ownedOption) {
-                    ownedOption.classList.add('selected');
+                // 没有持久化状态时使用默认筛选：选中"拥有"选项
+                if (!restoredAppState) {
+                    filters.owned.add('owned');
                 }
+                restoreFilterSelectionUI();
 
                 // 应用筛选
                 applyFilters();
@@ -131,13 +192,18 @@ function initApp() {
                     }
                 }
 
-                // 加载完整羁绊礼装目录，供助战礼装池/约束使用
-                loadBondCECatalog(currentGameServer);
-
-                // 加载活动信息（保证此时从者数据已完全载入内存）
-                loadCurrentEvents(currentGameServer);
                 appDataReady = true;
                 updateServerSwitchButtons();
+
+                // 加载礼装目录与活动后，再恢复规划器的持久化状态
+                Promise.all([
+                    loadBondCECatalog(currentGameServer),
+                    loadCurrentEvents(currentGameServer)
+                ]).then(() => {
+                    if (typeof window.restorePlannerPersistedState === 'function') {
+                        window.restorePlannerPersistedState();
+                    }
+                });
             } else {
                 const errorMsg = (servants && servants.error) ? servants.error : '返回的从者数据格式不正确';
                 throw new Error(errorMsg);
@@ -225,8 +291,13 @@ function initApp() {
     // 绑定边栏勾选事件
     const filterBondOnlyCheckbox = document.getElementById('filter-bond-only');
     if (filterBondOnlyCheckbox) {
-        filterBondOnlyCheckbox.addEventListener('change', refreshEventVisibility);
+        filterBondOnlyCheckbox.addEventListener('change', () => {
+            refreshEventVisibility();
+            savePersistedAppState();
+        });
     }
+
+    window.addEventListener('pagehide', savePersistedAppState);
 }
 
 function updateServerSwitchButtons() {
@@ -457,7 +528,7 @@ function loadCurrentEvents(server = currentGameServer) {
                     });
 
                     // 等待所有详情请求均完成后一次性进行渲染
-                    Promise.all(fetchPromises).then(() => {
+                    return Promise.all(fetchPromises).then(() => {
                         if (token !== eventsLoadToken || currentGameServer !== server) return;
                         eventsList.innerHTML = '';
 
@@ -1116,6 +1187,7 @@ function applyFilters(keepPage = false) {
 
     showPage(currentPage);
     setupPagination();
+    savePersistedAppState();
 }
 
 function sortTable(column) {
@@ -1140,6 +1212,7 @@ function sortTable(column) {
     currentPage = 1;
     showPage(currentPage);
     setupPagination();
+    savePersistedAppState();
 }
 
 // getValidCostumes 已移至 modules/utils.js

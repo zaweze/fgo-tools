@@ -236,6 +236,25 @@ const slotPlans = Array.from({length: 6}, () => ({
     ce: null
 }));
 
+// 面板选项 localStorage 持久化状态
+const PLANNER_STATE_KEY = 'fgo-tools.plannerState.v1';
+const PLANNER_STATE_SECTION_IDS = [
+    'grand-class-section',
+    'global-constraint-section',
+    'constraint-section',
+    'activity-section',
+    'quest-section'
+];
+const PLANNER_NUMBER_INPUT_IDS = [
+    'own-bond5-max',
+    'own-universal-2_5-max',
+    'own-bond-2-max'
+];
+let plannerStateRestored = false;
+let plannerPersistenceReady = false;
+let plannerStateRestoring = false;
+let plannerSaveTimer = null;
+
 function getServantVerticalImageCandidates(servant, {formKey = null, formImg = null, formRemoteImg = null} = {}) {
     if (!servant) return [];
     const forms = Array.isArray(servant.forms) ? servant.forms : [];
@@ -2331,6 +2350,323 @@ function collectSearchConstraints() {
     };
 }
 
+// ==================== 面板选项 localStorage 持久化 ====================
+function loadPlannerPersistedState() {
+    try {
+        const raw = localStorage.getItem(PLANNER_STATE_KEY);
+        return raw ? JSON.parse(raw) : null;
+    } catch (err) {
+        return null;
+    }
+}
+
+function writePlannerPersistedState(state) {
+    try {
+        localStorage.setItem(PLANNER_STATE_KEY, JSON.stringify(state));
+    } catch (err) {
+        // localStorage 不可用时不影响功能
+    }
+}
+
+function getPersistedServerKey() {
+    return (typeof window !== 'undefined' && window.currentGameServer === 'JP') ? 'JP' : 'CN';
+}
+
+function readCurrentEventSelection() {
+    return {
+        limit: [...document.querySelectorAll('.limit-event-chk:checked')].map(chk => String(chk.dataset.eventId)),
+        campaign: [...document.querySelectorAll('.campaign-event-chk:checked')].map(chk => String(chk.dataset.eventId))
+    };
+}
+
+function saveCurrentEventSelectionForServer() {
+    const state = loadPlannerPersistedState() || {version: 1};
+    const eventsByServer = {...(state.eventsByServer || {})};
+    eventsByServer[getPersistedServerKey()] = readCurrentEventSelection();
+    writePlannerPersistedState({...state, eventsByServer});
+}
+
+function readPersistedClassConstraints() {
+    const states = {};
+    if (currentTeamMode === 'grand' && classConstraintBackup.size > 0) {
+        // 戴冠战下按钮被强制改写成「当前职阶必选、其余排除」，
+        // 持久化保存用户进入戴冠战前的手动选择，避免恢复正常模式后污染约束。
+        classConstraintBackup.forEach((state, classKey) => {
+            if (state) states[classKey] = state;
+        });
+        return states;
+    }
+    document.querySelectorAll('#constraint-class-row .constraint-class-btn').forEach(button => {
+        if (button.dataset.state) states[button.dataset.classKey] = button.dataset.state;
+    });
+    return states;
+}
+
+function savePlannerPersistedStateNow() {
+    if (!plannerPersistenceReady || plannerStateRestoring) return;
+    const previous = loadPlannerPersistedState() || {};
+    const eventsByServer = {...(previous.eventsByServer || {})};
+
+    const globalChecks = {};
+    (typeof CONSTRAINT_CE_OPTION_IDS !== 'undefined' ? CONSTRAINT_CE_OPTION_IDS : []).forEach(id => {
+        const checkbox = document.getElementById(id);
+        if (checkbox) globalChecks[id] = !!checkbox.checked;
+    });
+    const traitChecks = {};
+    document.querySelectorAll('#trait-ce-options input[type="checkbox"]').forEach(checkbox => {
+        if (checkbox.value) traitChecks[checkbox.value] = !!checkbox.checked;
+    });
+    const numberInputs = {};
+    PLANNER_NUMBER_INPUT_IDS.forEach(id => {
+        const input = document.getElementById(id);
+        if (input) numberInputs[id] = input.value;
+    });
+    const sections = {};
+    PLANNER_STATE_SECTION_IDS.forEach(id => {
+        const section = document.getElementById(id);
+        if (section) sections[id] = section.classList.contains('collapsed');
+    });
+
+    const readCEChips = side => getCEConstraintChips(side).map(chip => ({
+        kind: chip.dataset.ceKind,
+        id: chip.dataset.ceId,
+        state: chip.dataset.state
+    }));
+    const state = {
+        version: 1,
+        globalChecks,
+        numberInputs,
+        traitChecks,
+        baseBondPreset: document.getElementById('base-bond-preset')?.value ?? '',
+        baseBond: document.getElementById('base-bond')?.value ?? '',
+        disableFriendSupport: !!document.getElementById('disable-friend-support')?.checked,
+        servantFilter: document.getElementById('servant-filter-select')?.value || 'ownedUpgradable',
+        grandClass: currentGrandClass,
+        sections,
+        constraints: {
+            servantChips: getConstraintServantChips().map(chip => ({
+                svtId: String(chip.dataset.svtId),
+                state: chip.dataset.state
+            })),
+            formChips: getConstraintFormChips().map(chip => ({
+                svtId: String(chip.dataset.svtId),
+                formKey: chip.querySelector('select')?.value || chip.dataset.formKey || null
+            })),
+            classConstraints: readPersistedClassConstraints(),
+            ownCE: readCEChips('own'),
+            supportCE: readCEChips('support')
+        },
+        slots: slotPlans.map(plan => ({
+            role: plan.role,
+            servantId: plan.servantId,
+            formKey: plan.formKey,
+            ce: plan.ce ? {...plan.ce} : null,
+            ce2: plan.ce2 ? {...plan.ce2} : null
+        })),
+        eventsByServer
+    };
+    writePlannerPersistedState(state);
+}
+
+function schedulePlannerStateSave() {
+    if (!plannerPersistenceReady || plannerStateRestoring) return;
+    if (plannerSaveTimer) clearTimeout(plannerSaveTimer);
+    plannerSaveTimer = setTimeout(() => {
+        plannerSaveTimer = null;
+        savePlannerPersistedStateNow();
+    }, 180);
+}
+
+function applyPersistedEventSelections() {
+    const state = loadPlannerPersistedState();
+    const server = getPersistedServerKey();
+    const saved = state?.eventsByServer?.[server];
+    if (!saved) return;
+    const selected = new Set([...(saved.limit || []), ...(saved.campaign || [])].map(String));
+    const eventsById = new Map((window.currentEvents || []).map(evt => [String(evt.id), evt]));
+    const now = Math.floor(Date.now() / 1000);
+    document.querySelectorAll('.limit-event-chk, .campaign-event-chk').forEach(checkbox => {
+        const id = String(checkbox.dataset.eventId);
+        const evt = eventsById.get(id);
+        const stillValid = !!evt && (evt.isPermanent || now <= Number(evt.endedAt));
+        checkbox.checked = selected.has(id) && stillValid;
+    });
+    // 已结束/已不在当前活动列表中的勾选项从持久化记录里清掉
+    const nextState = {...state, eventsByServer: {...(state.eventsByServer || {})}};
+    nextState.eventsByServer[server] = readCurrentEventSelection();
+    writePlannerPersistedState(nextState);
+}
+
+function normalizeSavedCELock(lock, side) {
+    if (!lock || typeof lock !== 'object') return null;
+    if (lock.kind === 'custom') return {kind: 'custom', cost: Math.max(0, Number(lock.cost) || 0)};
+    if (lock.kind === 'bond' && typeof lock.key === 'string') {
+        const pool = getCEConstraintPool(side);
+        return pool.some(ce => ceConstraintKeyOf(ce) === lock.key)
+            ? {kind: 'bond', key: lock.key}
+            : null;
+    }
+    return null;
+}
+
+function normalizeSavedSlotPlan(saved) {
+    const plan = {role: 'normal', servantId: null, formKey: null, ce: null, ce2: null};
+    if (!saved || typeof saved !== 'object') return plan;
+    const role = ['normal', 'support', 'system', 'disabled'].includes(saved.role) ? saved.role : 'normal';
+    plan.role = role;
+    if (role === 'normal') {
+        const svt = saved.servantId
+            ? allServants.find(servant => String(servant.id) === String(saved.servantId))
+            : null;
+        if (svt) {
+            plan.servantId = String(svt.id);
+            if (saved.formKey && getServantForms(svt).some(form => form.k === saved.formKey)) {
+                plan.formKey = saved.formKey;
+            }
+        }
+        plan.ce = normalizeSavedCELock(saved.ce, 'own');
+        const isGrand = svt && (svt.isGrandSvt === true || svt.isGrandSvt === 'true' || svt.isGrandSvt === 1 || svt.isGrandSvt === '1');
+        if (isGrand) plan.ce2 = normalizeSavedCELock(saved.ce2, 'own');
+    } else if (role === 'support') {
+        plan.ce = normalizeSavedCELock(saved.ce, 'support');
+        plan.ce2 = normalizeSavedCELock(saved.ce2, 'support');
+    }
+    return plan;
+}
+
+function initPlannerPersistence() {
+    if (window.__plannerPersistenceBound) return;
+    window.__plannerPersistenceBound = true;
+    ['click', 'change', 'input', 'drop', 'dragend'].forEach(type => {
+        document.addEventListener(type, schedulePlannerStateSave, true);
+    });
+    window.addEventListener('pagehide', () => {
+        if (!plannerPersistenceReady) return;
+        if (plannerSaveTimer) {
+            clearTimeout(plannerSaveTimer);
+            plannerSaveTimer = null;
+        }
+        savePlannerPersistedStateNow();
+    });
+}
+
+window.restorePlannerPersistedState = function() {
+    if (plannerStateRestored) return;
+    plannerStateRestored = true;
+    const state = loadPlannerPersistedState();
+    plannerStateRestoring = true;
+    try {
+        if (!state || typeof state !== 'object') return;
+
+        PLANNER_STATE_SECTION_IDS.forEach(id => {
+            const section = document.getElementById(id);
+            if (!section || typeof state.sections?.[id] !== 'boolean') return;
+            section.classList.toggle('collapsed', state.sections[id]);
+        });
+
+        Object.entries(state.globalChecks || {}).forEach(([id, checked]) => {
+            const checkbox = document.getElementById(id);
+            if (checkbox) checkbox.checked = !!checked;
+        });
+        Object.entries(state.numberInputs || {}).forEach(([id, value]) => {
+            const input = document.getElementById(id);
+            if (!input) return;
+            const numeric = Number(value);
+            if (!Number.isFinite(numeric)) return;
+            const min = Number(input.min) || 1;
+            const max = Number(input.max) || numeric;
+            input.value = String(Math.max(min, Math.min(max, numeric)));
+        });
+        Object.entries(state.traitChecks || {}).forEach(([traitKey, checked]) => {
+            const checkbox = document.getElementById(`trait-${traitKey}`);
+            if (checkbox) checkbox.checked = !!checked;
+        });
+        const baseBondPreset = document.getElementById('base-bond-preset');
+        if (baseBondPreset && typeof state.baseBondPreset === 'string'
+            && [...baseBondPreset.options].some(option => option.value === state.baseBondPreset)) {
+            baseBondPreset.value = state.baseBondPreset;
+        }
+        const baseBondInput = document.getElementById('base-bond');
+        if (baseBondInput && state.baseBond !== undefined && state.baseBond !== null && state.baseBond !== '') {
+            baseBondInput.value = String(state.baseBond);
+        }
+        const disableSupport = document.getElementById('disable-friend-support');
+        if (disableSupport && typeof state.disableFriendSupport === 'boolean') {
+            disableSupport.checked = state.disableFriendSupport;
+        }
+        const servantFilter = document.getElementById('servant-filter-select');
+        if (servantFilter && typeof state.servantFilter === 'string'
+            && [...servantFilter.options].some(option => option.value === state.servantFilter)) {
+            servantFilter.value = state.servantFilter;
+        }
+        if (typeof state.grandClass === 'string') {
+            const buttons = [...document.querySelectorAll('#grand-class-selector .class-selector-btn')];
+            if (buttons.some(button => button.dataset.class === state.grandClass)) {
+                currentGrandClass = state.grandClass;
+                window.currentGrandClass = currentGrandClass;
+                buttons.forEach(button => button.classList.toggle('active', button.dataset.class === currentGrandClass));
+            }
+        }
+
+        // 职阶约束
+        const savedClassStates = state.constraints?.classConstraints || {};
+        document.querySelectorAll('#constraint-class-row .constraint-class-btn').forEach(button => {
+            const savedState = savedClassStates[button.dataset.classKey];
+            if (savedState === 'required' || savedState === 'excluded' || savedState === '') {
+                setClassConstraintButtonState(button, savedState);
+            }
+        });
+
+        // 从者/形态/礼装约束 chip
+        for (const entry of (state.constraints?.servantChips || [])) {
+            const svt = allServants.find(servant => String(servant.id) === String(entry.svtId));
+            if (svt && (entry.state === 'required' || entry.state === 'excluded')) {
+                addConstraintServantChip(entry.state, svt);
+            }
+        }
+        for (const entry of (state.constraints?.formChips || [])) {
+            const svt = allServants.find(servant => String(servant.id) === String(entry.svtId));
+            if (svt && entry.formKey) addConstraintFormChip(svt, entry.formKey);
+        }
+        const addSavedCEChips = (side, entries) => {
+            for (const entry of (entries || [])) {
+                if (!entry || (entry.state !== 'required' && entry.state !== 'excluded')) continue;
+                const ce = entry.kind === 'universal'
+                    ? {type: 'universal', universalType: entry.id}
+                    : {type: 'trait', trait: entry.id};
+                addCEConstraintChip(side, ce, entry.state, 'user');
+            }
+        };
+        addSavedCEChips('own', state.constraints?.ownCE);
+        addSavedCEChips('support', state.constraints?.supportCE);
+
+        // 槽位锁定
+        const savedSlots = Array.isArray(state.slots) ? state.slots : [];
+        let supportSeen = false;
+        for (let i = 0; i < 6; i++) {
+            const plan = normalizeSavedSlotPlan(savedSlots[i]);
+            if (plan.role === 'support') {
+                if (supportSeen) {
+                    slotPlans[i] = {role: 'normal', servantId: null, formKey: null, ce: null, ce2: null};
+                } else {
+                    supportSeen = true;
+                    slotPlans[i] = plan;
+                }
+            } else {
+                slotPlans[i] = plan;
+            }
+        }
+        renderSlotPlanBadges();
+        for (let i = 0; i < 6; i++) {
+            renderSlotPreview(i);
+            syncSlotConstraintChips(i);
+        }
+    } finally {
+        plannerStateRestoring = false;
+        plannerPersistenceReady = true;
+    }
+};
+
 if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => {
         initTraitCEOptions();
@@ -2341,6 +2677,7 @@ if (document.readyState === 'loading') {
         initPlannerMarkBtnEvents();
         initConstraintUI();
         initSlotActions();
+        initPlannerPersistence();
         updateMasterLevelDisplay();
     });
 } else {
@@ -2352,6 +2689,7 @@ if (document.readyState === 'loading') {
     initPlannerMarkBtnEvents();
     initConstraintUI();
     initSlotActions();
+    initPlannerPersistence();
     updateMasterLevelDisplay();
 }
 
@@ -2453,6 +2791,7 @@ window.initPlannerEventsUI = function() {
     if (bondEvents.length === 0) {
         limitContainer.innerHTML = '<div style="font-size: 12px; color: #999;">暂无加成活动</div>';
         campaignContainer.innerHTML = '<div style="font-size: 12px; color: #999;">暂无加成活动</div>';
+        applyPersistedEventSelections();
         return;
     }
 
@@ -2523,6 +2862,7 @@ window.initPlannerEventsUI = function() {
             if (currentTeamData) {
                 updateTeamDisplay(currentTeamData);
             }
+            saveCurrentEventSelectionForServer();
         });
 
         if (isLimitTime) {
@@ -2540,6 +2880,7 @@ window.initPlannerEventsUI = function() {
     if (campaignCount === 0) {
         campaignContainer.innerHTML = '<div style="font-size: 12px; color: #999;">暂无加成活动</div>';
     }
+    applyPersistedEventSelections();
 };
 
 // ==================== 槽位操作：指定从者/好友助战/系统助战/禁用/指定礼装 ====================

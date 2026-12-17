@@ -926,6 +926,8 @@ async function rebuildDerivedData(basicServants, fullServants) {
             outputPath: consolidatedJpPath,
             label: 'JP'
         });
+        // JP 从者同样落本地头像/窄幅立绘/形态立绘，页面与规划器优先使用静态资源
+        await downloadAllServantImages(basicServantsJp, fullServantsJp);
         rebuilt = true;
     }
 
