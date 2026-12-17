@@ -1756,7 +1756,7 @@ if (teamBondPanel) {
 // 暴露刷新数据方法至全局，供组队规划器同步使用
 window.refreshServantsData = refreshServantsData;
 
-// ==================== 本地配置（config.local.json，不入库） ====================
+// ==================== 本地配置（config.local.json） ====================
 let localConfigState = {topLoginDir: '', adbPath: '', initialSetupDone: false};
 let localConfigLoaded = false;
 
@@ -1800,15 +1800,15 @@ async function openLocalConfigModal(options = {}) {
     if (options.notice) {
         setLocalConfigNotice(options.notice, true);
     } else if (!config.initialSetupDone) {
-        setLocalConfigNotice('首次使用提示：以下配置均为可选，仅保存在本机 config.local.json 中，不会提交到 Git。');
+        setLocalConfigNotice('首次使用提示：以下配置均为可选，仅保存在本机 config.local.json 中。');
     } else {
-        setLocalConfigNotice('以下配置仅保存在本机 config.local.json 中，不会提交到 Git；均为可选，未配置时相关功能会提示。');
+        setLocalConfigNotice('以下配置仅保存在本机 config.local.json 中；均为可选，未配置时相关功能会提示。');
     }
     modal.classList.add('open');
     modal.setAttribute('aria-hidden', 'false');
     const focusId = options.focusField === 'adbPath'
-        ? 'local-config-adb'
-        : (options.focusField === 'topLoginDir' ? 'local-config-toplogin' : null);
+        ? 'local-config-pick-adb'
+        : (options.focusField === 'topLoginDir' ? 'local-config-pick-toplogin' : null);
     if (focusId) {
         setTimeout(() => {
             const input = document.getElementById(focusId);
@@ -1882,6 +1882,45 @@ async function saveLocalConfig() {
     }
 }
 
+async function pickLocalConfigPath(type) {
+    const isDirectory = type === 'directory';
+    const input = document.getElementById(isDirectory ? 'local-config-toplogin' : 'local-config-adb');
+    const button = document.getElementById(isDirectory ? 'local-config-pick-toplogin' : 'local-config-pick-adb');
+    const pickButtons = ['local-config-pick-toplogin', 'local-config-pick-adb']
+        .map(id => document.getElementById(id))
+        .filter(Boolean);
+    const originalText = button ? button.textContent : '';
+    pickButtons.forEach(item => { item.disabled = true; });
+    if (button) button.textContent = '选择中...';
+    setLocalConfigNotice('请在弹出的系统窗口中选择；若未看到窗口，请查看运行本服务的电脑桌面。');
+    try {
+        const response = await fetch('/api/local-config/pick', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({type})
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || `打开选择窗口失败（${response.status}）`);
+        if (data.path) {
+            if (input) input.value = data.path;
+            setLocalConfigNotice('已选择路径，点击「保存」后生效。');
+        } else {
+            setLocalConfigNotice('已取消选择。');
+        }
+    } catch (err) {
+        setLocalConfigNotice(`选择路径失败：${err.message}`, true);
+    } finally {
+        pickButtons.forEach(item => { item.disabled = false; });
+        if (button) button.textContent = originalText;
+    }
+}
+
+function clearLocalConfigPath(field) {
+    const input = document.getElementById(field === 'topLoginDir' ? 'local-config-toplogin' : 'local-config-adb');
+    if (input) input.value = '';
+    setLocalConfigNotice('已清除，点击「保存」后生效。');
+}
+
 function initLocalConfigModalEvents() {
     const modal = document.getElementById('local-config-modal');
     if (!modal) return;
@@ -1896,6 +1935,24 @@ function initLocalConfigModalEvents() {
     });
     document.getElementById('local-config-save')?.addEventListener('click', () => {
         void saveLocalConfig();
+    });
+    document.getElementById('local-config-pick-toplogin')?.addEventListener('click', () => {
+        void pickLocalConfigPath('directory');
+    });
+    document.getElementById('local-config-pick-adb')?.addEventListener('click', () => {
+        void pickLocalConfigPath('file');
+    });
+    document.getElementById('local-config-clear-toplogin')?.addEventListener('click', () => {
+        clearLocalConfigPath('topLoginDir');
+    });
+    document.getElementById('local-config-clear-adb')?.addEventListener('click', () => {
+        clearLocalConfigPath('adbPath');
+    });
+    document.getElementById('local-config-toplogin')?.addEventListener('click', () => {
+        void pickLocalConfigPath('directory');
+    });
+    document.getElementById('local-config-adb')?.addEventListener('click', () => {
+        void pickLocalConfigPath('file');
     });
     modal.querySelector('.capture-modal-overlay')?.addEventListener('click', () => {
         void closeLocalConfigModal();
@@ -1919,7 +1976,7 @@ function handleCaptureConfigError(err, actionName) {
     captureLog(`${actionName}需要先配置 ADB 路径。`);
     void openLocalConfigModal({
         focusField: 'adbPath',
-        notice: `${err.message || '请先在本地配置中填写 ADB 路径。'}（保存后请重新操作）`
+        notice: `${err.message || '请先在本地配置中选择 adb 文件。'}（保存后请重新操作）`
     });
     return true;
 }

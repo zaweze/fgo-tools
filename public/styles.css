@@ -2654,6 +2654,23 @@ h1 {
     font-size: 13px;
 }
 
+.local-config-path-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
+.local-config-path-row input {
+    flex: 1;
+    min-width: 0;
+    cursor: pointer;
+    background: #f8f9fa;
+}
+
+.local-config-path-row .capture-btn {
+    flex: 0 0 auto;
+}
+
 .local-config-field-note {
     margin: 4px 0 0;
     font-size: 12px;

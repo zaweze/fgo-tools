@@ -67,7 +67,7 @@ function getAdbPath() {
 function requireAdbPath() {
     const adbPath = getAdbPath();
     if (!adbPath) {
-        throw configMissingError('尚未配置 ADB 路径，请先在「本地配置」中填写');
+        throw configMissingError('尚未配置 ADB 路径，请先在「本地配置」中选择 adb 文件');
     }
     if (!fs.existsSync(adbPath)) {
         throw configMissingError(`ADB 路径不存在：${adbPath}，请检查「本地配置」`);

@@ -1,5 +1,5 @@
-// 本地配置：仅保存在项目根目录的 config.local.json（不入库）。
-// 配置项默认为空，页面弹窗负责填写；相关功能在真正需要时再检查并提示。
+// 本地配置：保存在项目根目录的 config.local.json。
+// 配置项默认为空，页面弹窗负责选择；相关功能在真正需要时再检查并提示。
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');

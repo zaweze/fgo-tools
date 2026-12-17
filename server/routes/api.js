@@ -11,10 +11,11 @@ const {extractTopLoginTime, formatTopLoginTime} = require('../toploginTime');
 const {loadBondCECatalog} = require('../bondCEs');
 const localConfig = require('../localConfig');
 const {copyLatestToploginData} = require('../downloadServantData');
+const pathPicker = require('../pathPicker');
 
 const router = express.Router();
 
-// 本地配置：只保存在被 git 忽略的 config.local.json 中，配置项默认为空
+// 本地配置：保存在 config.local.json 中，配置项默认为空
 router.get('/local-config', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json(localConfig.get());
@@ -37,6 +38,20 @@ router.post('/local-config', async (req, res) => {
     } catch (error) {
         console.error('保存本地配置失败:', error);
         res.status(500).json({error: `保存本地配置失败：${error.message}`});
+    }
+});
+
+router.post('/local-config/pick', async (req, res) => {
+    try {
+        const type = req.body && req.body.type;
+        if (type !== 'directory' && type !== 'file') {
+            return res.status(400).json({error: '无效的选择类型'});
+        }
+        const picked = await pathPicker.pickPath(type);
+        res.json({path: picked});
+    } catch (error) {
+        const status = error && error.code === 'PICKER_BUSY' ? 409 : 500;
+        res.status(status).json({error: error.message});
     }
 });
 

@@ -949,7 +949,7 @@ async function copyLatestToploginData() {
         const userToploginDir = localConfig.get().topLoginDir;
 
         if (!userToploginDir) {
-            console.log('未配置账号数据目录，跳过自动同步（可在页面「本地配置」中填写）');
+            console.log('未配置账号数据目录，跳过自动同步（可在页面「本地配置」中选择）');
             return false;
         }
 

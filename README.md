@@ -58,10 +58,10 @@ npm test
 
 首次打开页面会自动弹出「本地配置」弹窗，也可随时点击页面上的「本地配置」按钮修改：
 
-- **账号数据目录**（可选）：包含 `topLogin` JSON 的本地或共享目录，用于同步账号数据。
-- **ADB 路径**（可选）：抓包使用的 `adb.exe` 路径，用于检测设备与安装证书。
+- **账号数据目录**（可选）：点击「选择目录」通过系统窗口选择包含 `topLogin` JSON 的本地或共享目录，用于同步账号数据。
+- **ADB 路径**（可选）：点击「选择文件」通过系统窗口选择抓包使用的 `adb.exe`，用于检测设备与安装证书。
 
-配置保存在项目根目录的 `config.local.json`，已被 Git 忽略；默认为空，不要求必须填写，相关功能缺少配置时会提示。
+配置保存在项目根目录的 `config.local.json`；默认为空，不要求必须配置，相关功能缺少配置时会提示。路径选择窗口会打开在运行本服务的电脑上。
 
 ## 🔧 实现细节
 
@@ -88,7 +88,7 @@ npm test
 
 ### 测试与基准
 
-- `npm test`（`node:test`）当前 116 项通过，覆盖评分、礼装规则、形态、暴力枚举对照、分片/批次协调、Worker 会话协议、本地配置归一化/持久化、戴冠/柱子战与剪枝开关一致性。
+- `npm test`（`node:test`）当前 118 项通过，覆盖评分、礼装规则、形态、暴力枚举对照、分片/批次协调、Worker 会话协议、本地配置归一化/持久化、路径选择器命令、戴冠/柱子战与剪枝开关一致性。
 - `test/bench-optimizer.mjs` 等脚本可复现性能基线；优化记录见 [优化器性能优化记录](docs/optimizer-performance-borrowings.md)。
 
 ## 📁 项目结构
@@ -118,14 +118,14 @@ npm test
 │   ├── capture.js                 # Android 抓包
 │   ├── openBrowser.js
 │   └── toploginTime.js
-├── data/                          # 本地数据（不入库）
+├── data/                          # 本地数据
 ├── test/                          # node:test 单元测试与性能基准
 ├── docs/
 │   ├── calculator-design.md       # 计算器设计文档
 │   ├── optimizer-performance-borrowings.md
 │   └── TODO.md
 ├── config.js                      # 进程级配置
-├── config.local.json              # 本机配置（不入库，首次使用页面弹窗生成）
+├── config.local.json              # 本机配置（首次使用页面弹窗生成）
 └── package.json
 ```
 
