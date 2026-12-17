@@ -111,6 +111,9 @@ function initApp() {
                 // 如果有用户数据，存储到全局变量供后续使用
                 if (user) {
                     window.masterUser = user;
+                    if (typeof window.updateMasterLevelDisplay === 'function') {
+                        window.updateMasterLevelDisplay();
+                    }
                 }
 
                 // 加载完整羁绊礼装目录，供助战礼装池/约束使用

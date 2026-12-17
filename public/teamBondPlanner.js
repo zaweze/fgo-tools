@@ -96,7 +96,6 @@ function setCESlotPlaceholder(placeholder, ce) {
     const img = document.createElement('img');
     img.className = 'slot-ce-strip';
     img.alt = label;
-    img.loading = 'lazy';
     img.draggable = false;
     let imageIndex = 0;
     img.addEventListener('error', () => {
@@ -630,6 +629,12 @@ function updateTeamDisplay(team) {
                 if (directPoints > 0 && detail.points > 0) {
                     html += `<div class="bonus-fixed">固定加成：+${directPoints}点（不受位次倍率放大）</div>`;
                 }
+                const slotPoints = Math.round(Number(detail.points) || 0);
+                if (slotPoints > 0) {
+                    const baseBondPoints = Math.round(Number(bondResult.baseBond ?? userOptions.baseBond) || 0);
+                    const increasedPoints = slotPoints - baseBondPoints;
+                    html += `<div class="slot-base-bond">${baseBondPoints.toLocaleString('zh-CN')}(+${increasedPoints.toLocaleString('zh-CN')})</div>`;
+                }
 
                 bonusDetails.innerHTML = html;
             } else {
@@ -694,12 +699,29 @@ function getCostLimit() {
     return Math.max(costMax, MIN_COST_LIMIT);
 }
 
+function updateMasterLevelDisplay() {
+    const levelElement = document.getElementById('master-level');
+    if (!levelElement) return;
+    const masterUser = window.masterUser || null;
+    const level = Number(masterUser && masterUser.lv) || 0;
+    const costLimit = getCostLimit();
+    if (level > 0) {
+        levelElement.textContent = `Lv.${level}`;
+        levelElement.title = `当前御主等级 ${level}，决定当前 Cost 上限 ${costLimit}`;
+    } else {
+        levelElement.textContent = '—';
+        levelElement.title = `尚未导入账号数据，Cost 上限按最低值 ${MIN_COST_LIMIT} 兜底`;
+    }
+}
+window.updateMasterLevelDisplay = updateMasterLevelDisplay;
+
 /**
  * 更新队伍统计信息显示
  */
 function updateTeamStats(team) {
     if (!team || !Array.isArray(team)) return;
 
+    updateMasterLevelDisplay();
     const costResult = calculateTeamCost(team);
     const totalCostElement = document.getElementById('team-total-cost');
     if (totalCostElement) {
@@ -768,6 +790,37 @@ function collectPartyProviders(activeEventIds) {
 // 避免旧结果在切换后被写回面板，也避免按钮一直卡在禁用态
 let activeWorkers = [];
 let calculateButtonState = null;
+// 跨多次计算复用 Worker，保持 V8/JIT 已编译代码与模块缓存热起来，
+// 避免普通模式每次重新加载/重新优化大量优化器函数造成的秒级抖动。
+const calcWorkerPool = new Map();
+const MAX_CALC_WORKERS_PER_URL = 2;
+
+function acquireCalcWorker(workerUrl) {
+    const list = calcWorkerPool.get(workerUrl);
+    if (list && list.length > 0) {
+        const worker = list.pop();
+        worker.onmessage = null;
+        worker.onerror = null;
+        return worker;
+    }
+    return new Worker(workerUrl, { type: 'module' });
+}
+
+function releaseCalcWorker(worker, workerUrl) {
+    if (!worker || !workerUrl) return;
+    let list = calcWorkerPool.get(workerUrl);
+    if (!list) {
+        list = [];
+        calcWorkerPool.set(workerUrl, list);
+    }
+    if (list.length >= MAX_CALC_WORKERS_PER_URL) {
+        try { worker.terminate(); } catch (err) { /* 已结束 */ }
+        return;
+    }
+    worker.onmessage = null;
+    worker.onerror = null;
+    list.push(worker);
+}
 
 function stopActiveCalc() {
     for (const worker of activeWorkers) {
@@ -1123,6 +1176,11 @@ function calculateOptimalBond() {
         } else {
             alert(calcConstraintError || '未能计算出最优牵绊配置，请调整筛选条件后重试');
         }
+        // 成功完成后把空闲 Worker 放回池中复用；按钮状态仍由 stopActiveCalc 恢复
+        const workersToRelease = activeWorkers.splice(0);
+        for (const worker of workersToRelease) {
+            releaseCalcWorker(worker, workerUrl);
+        }
         stopActiveCalc();
     };
 
@@ -1212,7 +1270,7 @@ function calculateOptimalBond() {
         activeWorkerCount = desiredWorkers;
         try {
             for (let i = 0; i < desiredWorkers; i++) {
-                const worker = new Worker(workerUrl, { type: 'module' });
+                const worker = acquireCalcWorker(workerUrl);
                 activeWorkers.push(worker);
                 const slot = {worker, busy: false};
                 worker.onmessage = (e) => {
@@ -1243,7 +1301,7 @@ function calculateOptimalBond() {
     };
 
     try {
-        const prepWorker = new Worker(workerUrl, { type: 'module' });
+        const prepWorker = acquireCalcWorker(workerUrl);
         activeWorkers.push(prepWorker);
         prepWorker.onmessage = (e) => {
             const data = e.data || {};
@@ -1255,7 +1313,8 @@ function calculateOptimalBond() {
             // 准备阶段完成：回收准备 Worker（错误路径也先清掉，避免 stopActiveCalc 重复清理）
             const prepIndex = activeWorkers.indexOf(prepWorker);
             if (prepIndex >= 0) activeWorkers.splice(prepIndex, 1);
-            try { prepWorker.terminate(); } catch (err) { /* 已结束 */ }
+            // 准备 Worker 放回池中，随后可直接作为本轮的 DP Worker 复用
+            releaseCalcWorker(prepWorker, workerUrl);
             const prepared = data.data || {};
             if (prepared.constraintError) {
                 failCalc(prepared.constraintError);
@@ -2227,6 +2286,7 @@ if (document.readyState === 'loading') {
         initPlannerMarkBtnEvents();
         initConstraintUI();
         initSlotActions();
+        updateMasterLevelDisplay();
     });
 } else {
     initTraitCEOptions();
@@ -2236,6 +2296,7 @@ if (document.readyState === 'loading') {
     initPlannerMarkBtnEvents();
     initConstraintUI();
     initSlotActions();
+    updateMasterLevelDisplay();
 }
 
 /**

@@ -17,7 +17,6 @@ import { MASH_SERVANT_ID, MASH_PILLAR_MAIN_STORY_PERCENT } from './modules/const
 
 const OPTIMIZE_LIMIT = 5;
 const MAX_PARTY_STATES = 16;
-const STATIC_CANDIDATES_PER_COST = 12; // 静态预筛：柱子战每桶按理论上限保留的形态数（普通/戴冠不截断）
 
 // 每次 calculate 的上下文
 let CONTEXT = null;
@@ -1635,43 +1634,12 @@ function prepareOptimization(payload) {
         if (!groups.has(entry.cost)) groups.set(entry.cost, []);
         groups.get(entry.cost).push(entry);
     }
-    // 活动自身加成必须在静态桶截断前参与排序：它和特性礼装加成同属「该形态的理论加成」，
-    // 只看 maxRate 会把带高额活动加成的从者误判为低优先而裁掉。
+    // 活动自身加成与特性礼装加成同属该形态的理论加成，参与评分与上界计算。
     const eventSelfBonus = buildEventSelfBonus(currentEvents, activeIds);
     // 上界剪枝要按形态取活动自身加成；直接挂在形态上，避免每个上下文重复查 Map
     for (const entry of entries) {
         entry.eventSelfBonus = eventSelfBonus.get(entry.svtKey) || 0;
     }
-    // 静态剪枝：每个 Cost 桶只保留"理论上限"最高的若干形态，避免每次评估都对整桶排序。
-    // - 普通/戴冠：不截断（模式池较小，保留全部候选避免误删）；
-    // - 柱子战：保留 STATIC_CANDIDATES_PER_COST，控组合/DP 规模；
-    // - 15 绊从者（provider 候选）数量通常很少，所有模式都额外保留；
-    // - 同分时冠位从者优先（柱子战的免费礼装位预算靠它们解锁）。
-    const staticLimit = modeCtx.variableExtraSlots ? STATIC_CANDIDATES_PER_COST : Infinity;
-    const entryPriority = entry => entry.upgradable ? 2 : (entry.is15 ? 1 : 0);
-    const staticRank = entry => entry.maxRate + (eventSelfBonus.get(entry.svtKey) || 0);
-    for (const [cost, list] of groups) {
-        list.sort((a, b) => (entryPriority(b) - entryPriority(a)) || (staticRank(b) - staticRank(a)) || (Number(b.isGrand) - Number(a.isGrand)));
-        const kept = list.slice(0, staticLimit);
-        for (const entry of list) {
-            if (entry.is15 && !kept.includes(entry)) kept.push(entry);
-        }
-        // 柱子战保底：静态截断后再补回冠位候选（最多补到己方从者位数），
-        // 否则冠位被挤出候选后 g 状态维永远没有候选，免费礼装位预算解不开
-        if (modeCtx.variableExtraSlots) {
-            const ownSlotsNow = Math.max(0, activePositions.length - supportSlotCount);
-            const grandTotal = list.reduce((n, entry) => n + (entry.isGrand ? 1 : 0), 0);
-            let missing = Math.min(ownSlotsNow, grandTotal) - kept.reduce((n, entry) => n + (entry.isGrand ? 1 : 0), 0);
-            for (const entry of list) {
-                if (missing <= 0) break;
-                if (!entry.isGrand || kept.includes(entry)) continue;
-                kept.push(entry);
-                missing--;
-            }
-        }
-        groups.set(cost, kept);
-    }
-
     // DP 身份冲突位：只标记「同一从者有多个 Cost 形态（可能被不同 Cost 桶各选一次）」和
     // 「互斥组跨多个 Cost 桶」。同一 Cost 桶内的互斥已由 groupPicks / candidateMap 按 svtKey 处理；
     // 同 Cost 的互斥组也由 groupPicks 保证只留一个候选，不需要 DP 状态位。

@@ -163,6 +163,7 @@ for (const mode of modes) {
     const results = [];
     const shardMs = [];
     const calcStart = performance.now();
+    const calcCpuStart = process.cpuUsage();
     let usedWorkers = shardCount;
     let batchCount = 0;
     let comboSortMs = 0;
@@ -303,6 +304,7 @@ for (const mode of modes) {
         }
     }
     const calcMs = performance.now() - calcStart;
+    const calcCpu = process.cpuUsage(calcCpuStart);
     let evaluationCount = 0;
     let dupSkipped = 0;
     let contextPruned = 0;
@@ -335,6 +337,7 @@ for (const mode of modes) {
         partyStates: prepared.partyStates.length,
         prepMs: Math.round(prepMs),
         calcMs: Math.round(calcMs),
+        cpuMs: Math.round((calcCpu.user + calcCpu.system) / 1000),
         evaluationCount,
         contextPruned,
         comboPruned,

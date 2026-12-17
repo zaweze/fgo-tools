@@ -2218,6 +2218,16 @@ h1 {
     white-space: normal;
 }
 
+.slot-base-bond {
+    display: block;
+    margin-top: 4px;
+    font-size: 20px;
+    font-weight: bold;
+    color: #007bff;
+    line-height: 1.2;
+    white-space: nowrap;
+}
+
 /* 统计栏里附在倍率后面的固定值点数（同一个 value 里的小号补充） */
 .stat-fixed {
     font-size: 12px;

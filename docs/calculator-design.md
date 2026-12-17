@@ -68,11 +68,12 @@ total     = Σ points_s
 3. **页面协调**：按工作量自适应 Worker 数（小任务 1 个；中等最多 2 个；大任务 `hardwareConcurrency`，且不超过批次数）。每个 DP Worker 只 `init` 一次 prepared base，之后只收批次与 `initialThreshold`。
 4. **共享全局阈值**：页面合并每批 top5（`signature` 去重），把全局第 5 名分数作为后续批次的 `initialThreshold`；Worker 取本地第 5 名与全局阈值较大者，严格小于才剪、等于保留。
 5. **DP Worker**：`action:'calculateBatch'` 把批次与阈值合并进常驻会话，调用 `solvePrepared` → `runDPOptimize`；同一会话复用上界预计算、DP 缓冲、速率向量等。
+   页面会跨多次计算复用最多 2 个 Worker（按 Worker URL 池化）；计算完成后将空闲 Worker 放回池中，取消/切换模式时终止仍在运行的 Worker。
 6. **合并**：页面按 `planSignature` 去重，对 Worker 分数最高的 20 个候选做页面站位优化与精确复算，取前 5 返回；日志输出评估数、剪枝数与缓存指标。
 
 ### 4.2 候选与 Cost 桶
 
-- 普通/戴冠不做静态桶截断；柱子战每 Cost 桶保留 `STATIC_CANDIDATES_PER_COST = 12` 个形态，并额外保留全部 15 绊从者与冠位候选；该截断仍是已知近似（TODO P0）。
+- 所有模式都不做静态桶截断，保留全部形态候选；柱子战同样完整参与 DP。此前每 Cost 保留 12 个形态的预筛已被移除，避免剪掉最优解。
 - 每个上下文（礼装组合 × 助战组合 × partyState × 必选形态指派 × 冠位候选）按当前上下文计算形态 `base`，同 Cost 取前「当前最大收益位数 = 可用己方位 − 必选数」个候选。
 - 15 绊不可升级从者只作 provider；15 绊可升级者同时是收益候选与辐射 provider；同一从者只保留最便宜的 provider 形态；互斥组/同从者跨 Cost 冲突由 `groupPicks` 与 DP 身份位处理。
 
@@ -101,7 +102,7 @@ total     = Σ points_s
 
 - Worker 返回 `{topResults, evaluationCount, dupSkipped, cePruned, crossPruned, contextPruned, comboPruned, bucketCacheHits/Misses/Evicted}` 或 `constraintError`。
 - 每个结果含队伍槽位、从者/礼装形态、礼装分配、助战位置与精确点数。
-- 已知近似（详见 TODO）：默认 exactT 的约束范围内精确；活动全队型 provider 当前仅玛修（CN/JP 部分活动 +5%）；柱子战静态桶 12；纯 API 传入且未设为必选的可选从者槽锁、以及 CE 锁不在 Worker 内层 DP 状态中（页面从者槽锁会进入必选）。
+- 已知近似（详见 TODO）：默认 exactT 的约束范围内精确；活动全队型 provider 当前仅玛修（CN/JP 部分活动 +5%）；纯 API 传入且未设为必选的可选从者槽锁、以及 CE 锁不在 Worker 内层 DP 状态中（页面从者槽锁会进入必选）。
 
 ## 5. 页面与接口
 

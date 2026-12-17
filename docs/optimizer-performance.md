@@ -10,9 +10,9 @@
 |---|---:|---:|
 | 普通（单分片） | 0.34–0.41s | 0.16–0.23s |
 | 戴冠（单分片） | 0.31–0.38s | 0.09–0.10s |
-| 柱子战（单分片） | 约 7.3s | 约 4.0–4.4s |
-| 柱子战 batched 2 Worker | 约 11.3s | — |
-| 柱子战 batched 4 Worker | 18–20s（争用退化，页面已限制最多 2 个 exactT Worker） | — |
+| 柱子战（单分片） | 约 14.7–17.4s（移除静态预筛后；此前约 9–12s） | 待重新测量（此前约 4.0–4.4s） |
+| 柱子战 batched 2 Worker | 待重新测量（此前约 11.3s） | — |
+| 柱子战 batched 4 Worker | 待重新测量（此前约 18–20s，存在争用退化） | — |
 
 复现命令：
 
@@ -32,6 +32,7 @@ node test/bench-optimizer.mjs --mode pillar --batched --batchsize 512 --workers 
 - **Cost 桶缓存**：已实现但默认关闭；默认数据命中率仅 4.9%–8.8%，实测净收益为负。`bucketCache:true` 可开启。
 - **精确前后排 DP（exactT，默认）**：状态增加 `frontUsed`，按 `supportPos` 分别 DP；前排增量按真实双层 floor/direct 计算，必选/provider 槽锁作为常数项。可达前排只遍历 `frontUsed <= 必选前排数 + 已选收益位`；精确模式跳过未加权前缀。
 - **Worker 数控制**：exactT 状态表较大，页面在 exactT 模式下最多使用 2 个 DP Worker；柱子战实测 4 Worker 明显更慢。
+- **跨计算 Worker 池**：页面最多保留 2 个同版本 Worker 复用，避免每次计算新建 Worker 触发模块重新解析与 V8 JIT 重新编译造成的偶发长耗时；连续 12 次普通模式浏览器实测 `__lastCalcMs` 约 225–456ms，未再出现 7–8s 抖动。
 
 ## 正确性与验证
 
@@ -39,7 +40,8 @@ node test/bench-optimizer.mjs --mode pillar --batched --batchsize 512 --workers 
 - 小规模随机 120 组配置与独立暴力枚举 `T` 一致，覆盖 `baseBond=1/10/100/999/1000/4748`、肖像 `direct`、15 绊辐射、位次倍率、位图/稠密路径。
 - 默认数据普通/戴冠/柱子战 top5 与 k-best 版本一致；浏览器普通模式验证 `__scoreMismatch` 为空。
 - 必选从者、必选/provider 槽锁场景已覆盖；页面槽位锁定会进入 `requiredServantIds`。
-- 当前限制：纯 API 传入且未设为必选的可选从者槽锁、以及 CE 锁，不在 exactT 的 Worker 内层 DP 状态内；活动全队型 provider 当前 CN/JP 数据中只有玛修（CN 35 / JP 39 个活动 +5%）；柱子战静态桶仍每 Cost 保留 12 个形态。
+- 当前限制：纯 API 传入且未设为必选的可选从者槽锁、以及 CE 锁，不在 exactT 的 Worker 内层 DP 状态内；活动全队型 provider 当前 CN/JP 数据中只有玛修（CN 35 / JP 39 个活动 +5%）。
+- 柱子战静态桶预筛已移除：移除前单分片基准 `calcMs` 约 9.16–11.75s、Top1 为 11922；移除后约 14.72–17.37s、Top1 提升到 12090。耗时约增加 50–60%，但不再因预筛丢失最优解。
 
 ## 混合方案评估（已否决）
 

@@ -1869,8 +1869,8 @@ test('上界剪枝：助战礼装槽锁把同一张礼装锁到主/额外位时�
     assert.ok((pruned.comboPruned || 0) + (pruned.contextPruned || 0) > 0, '应实际触发上界剪枝');
 });
 
-test('上界剪枝：柱子战静态截断外的必选从者与 party provider 不被误剪', () => {
-    // 同 Cost 15 个可升级形态，柱子战每 Cost 桶静态只保留 12 个；把必选/ provider 放在最后
+test('上界剪枝：柱子战必选从者与 party provider 不被误剪', () => {
+    // 同 Cost 15 个可升级形态；把必选/ provider 放在最后，覆盖完整候选池下的上界剪枝
     const servants = Array.from({length: 15}, (_, i) => makeServant({
         id: 6700 + i, name: 'trunc' + i, cost: 12, traits: []
     }));
@@ -1887,13 +1887,13 @@ test('上界剪枝：柱子战静态截断外的必选从者与 party provider �
     };
     const requiredId = '6714';
     const prepRequired = prepareOptimization({...base, constraints: {requiredServantIds: [requiredId]}});
-    assert.ok(!prepRequired.groups.get(12).some(entry => entry.svtKey === requiredId),
-        '必选形态应已被柱子战静态截断移出 groups，以覆盖截断外必选场景');
+    assert.ok(prepRequired.groups.get(12).some(entry => entry.svtKey === requiredId),
+        '必选形态应完整保留在 groups 中（静态预筛已移除）');
     const requiredPayload = {...base, constraints: {requiredServantIds: [requiredId]}};
     const requiredPruned = optimize(requiredPayload);
     const requiredUnpruned = optimize({...requiredPayload, prune: false});
     assert.deepEqual(planSignatures(requiredPruned), planSignatures(requiredUnpruned),
-        '截断外必选从者不应导致上界误剪');
+        '必选从者不应导致上界误剪');
     assert.ok(requiredPruned.topResults.length > 0);
     assert.ok(requiredPruned.topResults[0].team.some(member => member && !member.isSupport
         && String(member.servant.id) === requiredId), '必选从者应在最优方案中');
@@ -1903,7 +1903,7 @@ test('上界剪枝：柱子战静态截断外的必选从者与 party provider �
     const providerPruned = optimize(providerPayload);
     const providerUnpruned = optimize({...providerPayload, prune: false});
     assert.deepEqual(planSignatures(providerPruned), planSignatures(providerUnpruned),
-        '截断外 party provider 不应导致上界误剪');
+        'party provider 不应导致上界误剪');
 });
 
 test('上界剪枝：15 绊 provider 占位容量与柱子战玛修状态不误剪', () => {
