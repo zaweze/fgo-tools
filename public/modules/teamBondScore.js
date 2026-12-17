@@ -1,13 +1,12 @@
 // 牵绊点数的唯一口径
 //
 // 页面结算（bondMath）与优化器（optimal-bond-worker）都必须通过这里算分，
-// 避免两处公式各自演化。公式（固定值在位次倍率之后，与早期参考实现的口径不同）：
+// 避免两处公式各自演化。游戏实测口径（固定值在位次倍率之后）：
 //
-//   points = (base + floor(base × percent / 100) + floor(base × 25 × P / 100)) × rowMultiplier
-//            + direct
+//   points = floor(floor(base × rowMultiplier) × (1 + (percent + 25 × P) / 100)) + direct
 //
 // 其中 percent 的单位是"百分点"（20 表示 +20%），P 是队内达到 15 绊的己方人数
-// （每个提供者让每名收益者额外获得 base 的 25%，单独取整，不并入 percent；
+// （每个提供者让每名收益者额外获得 base 的 25%，与 percent 同属一个加法桶；
 // 16 绊上限下达到 15 绊且仍可升级的成员也享受自己这份 25%——游戏实测口径）。
 // 固定值礼装（英灵肖像 +50）在**位次倍率之后**结算：它不会被前排/助战的位次倍率放大。
 
@@ -26,11 +25,13 @@ export function computeServantPoints({baseBond, percent = 0, direct = 0, radiati
     const rowMult = Number(rowMultiplier);
     const multiplier = Number.isFinite(rowMult) ? rowMult : 1;
 
-    const fromPercent = Math.floor(base * percentPoints / 100);
-    const fromRadiation = Math.floor(base * RADIATION_PERCENT_PER_PROVIDER * providers / 100);
+    // 先对基础×位次倍率向下取整，再乘全部百分比加成后向下取整。
+    const totalPercentPoints = percentPoints + RADIATION_PERCENT_PER_PROVIDER * providers;
+    const withRowMultiplier = Math.floor(base * multiplier + 1e-9);
+    const withPercent = Math.floor(withRowMultiplier * (1 + totalPercentPoints / 100) + 1e-9);
 
     // 固定值放在位次倍率之后：+50 不会被前排 1.2 / 位次 1.04 等倍率放大
-    return (base + fromPercent + fromRadiation) * multiplier + directPoints;
+    return withPercent + Math.floor(directPoints + 1e-9);
 }
 
 /**

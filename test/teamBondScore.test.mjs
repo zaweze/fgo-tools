@@ -19,11 +19,20 @@ test('computeServantPoints：固定值在位次倍率之后结算，不被放大
     assert.equal(computeServantPoints({baseBond: 1000, direct: 50, rowMultiplier: undefined}), 1050);
 });
 
-test('computeServantPoints：15 绊辐射单独取整', () => {
-    // 2 个 provider：floor(1000 × 25 × 2 / 100) = 500
+test('computeServantPoints：15 绊辐射与百分比同桶取整', () => {
     assert.equal(computeServantPoints({baseBond: 1000, percent: 20, radiationCount: 2}), 1700);
-    // 999 × 25% = 249.75 → 249
-    assert.equal(computeServantPoints({baseBond: 999, percent: 0, radiationCount: 1}), 999 + 249);
+    assert.equal(computeServantPoints({baseBond: 999, percent: 0, radiationCount: 1}), 1248);
+    // 999 × 145% = 1448.55 → 1448（旧口径会先分别取整得到 999+199+249=1447）
+    assert.equal(computeServantPoints({baseBond: 999, percent: 20, radiationCount: 1}), 1448);
+});
+
+test('computeServantPoints：位次倍率先 floor 再乘百分比（游戏实测）', () => {
+    // 术阶戴冠战实测：base 4748，前排 95% 加成
+    assert.equal(computeServantPoints({baseBond: 4748, percent: 95, rowMultiplier: 1.2}), 11109);
+    assert.equal(computeServantPoints({baseBond: 4748, percent: 95}), 9258);
+    assert.equal(computeServantPoints({baseBond: 4748, percent: 75}), 8309);
+    // 同基础 4748 的实测反推：前排 105% 加成应为 11678（旧口径会得到 11679）
+    assert.equal(computeServantPoints({baseBond: 4748, percent: 105, rowMultiplier: 1.2}), 11678);
 });
 
 test('computeServantPoints：百分比取整与缺省值', () => {

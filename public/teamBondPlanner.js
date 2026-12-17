@@ -467,6 +467,9 @@ function updateTeamDisplay(team) {
                 if (detail.eventBonus && detail.eventBonus > 0) {
                     html += `<span class="bonus-detail-item ce-bonus-item" style="background-color: #28a745; color: #fff; border-color: #28a745; font-weight: bold;">活动加成: +${(detail.eventBonus * 100).toFixed(0)}%</span>`;
                 }
+                if (detail.mainStoryBonus && detail.mainStoryBonus > 0) {
+                    html += `<span class="bonus-detail-item ce-bonus-item" style="background-color: #6f42c1; color: #fff; border-color: #6f42c1; font-weight: bold;">玛修主线加成: +${(detail.mainStoryBonus * 100).toFixed(0)}%</span>`;
+                }
 
                 // 显示总加成（公式化展示）
                 const isFrontRow = detail.index <= 3;
@@ -482,6 +485,9 @@ function updateTeamDisplay(team) {
                 }
                 if (detail.eventBonus && detail.eventBonus > 0) {
                     ceBonusParts.push(`<span class="ce-bonus-item" style="background-color: #28a745; color: #fff; border-radius: 3px; padding: 1px 3px; font-weight: bold;">+${(detail.eventBonus * 100).toFixed(0)}%</span>`);
+                }
+                if (detail.mainStoryBonus && detail.mainStoryBonus > 0) {
+                    ceBonusParts.push(`<span class="ce-bonus-item" style="background-color: #6f42c1; color: #fff; border-radius: 3px; padding: 1px 3px; font-weight: bold;">+${(detail.mainStoryBonus * 100).toFixed(0)}%</span>`);
                 }
                 const ceBonusStr = ceBonusParts.length > 0 ? ` + ${ceBonusParts.join(' + ')}` : "";
 
@@ -636,14 +642,9 @@ function collectPartyProviders(activeEventIds) {
 // 同一时刻只允许一批 Worker 在跑：重复计算或切换模式时先终止旧任务，
 // 避免旧结果在切换后被写回面板，也避免按钮一直卡在禁用态
 let activeWorkers = [];
-let calcTimer = null;
 let calculateButtonState = null;
 
 function stopActiveCalc() {
-    if (calcTimer) {
-        clearTimeout(calcTimer);
-        calcTimer = null;
-    }
     for (const worker of activeWorkers) {
         try { worker.terminate(); } catch (err) { /* 已结束 */ }
     }
@@ -885,40 +886,88 @@ function calculateOptimalBond() {
     }
     calculateButtonState = btnCalculate ? {button: btnCalculate, text: originalText} : null;
 
-    // 多 Worker 分片：按 Cost 骨架序号取模拆分，各分片独立求前五，最后合并
-    // 按 CPU 核数分片，不再封顶 4：分片按 ordinal % shardCount 均分，核数越多并行度越高
-    const shardCount = Math.max(1, navigator.hardwareConcurrency || 4);
-    const shardResults = new Array(shardCount).fill(null);
-    const shardProgress = new Array(shardCount).fill(0);
-    let finishedShards = 0;
-    let calcFinalized = false;
+    // 自适应并行 + 批次协调：准备 Worker 按批次编码礼装组合，页面只向空闲 Worker 派发下一批，
+    // 每批完成后合并结果并把全局 top5 阈值下发给后续批次（共享全局阈值剪枝）。
+    const BATCH_SIZE = 512;
+    const hardwareWorkers = Math.max(1, navigator.hardwareConcurrency || 4);
     const calcStartedAt = performance.now();
+    let totalBatches = 0;
+    let nextBatchIndex = 0;
+    let completedBatches = 0;
+    let activeWorkerCount = 0;
+    let activeJobs = 0;
+    let calcFinalized = false;
+    let calcConstraintError = null;
+    let batches = [];
+    const idleSlots = [];
+    const bySignature = new Map();
+    const globalTop = [];
+    const metrics = {
+        evaluationCount: 0,
+        dupSkipped: 0,
+        cePruned: 0,
+        crossPruned: 0,
+        contextPruned: 0,
+        comboPruned: 0,
+        bucketCacheHits: 0,
+        bucketCacheMisses: 0,
+        bucketCacheEvicted: 0
+    };
+
+    const mergeBatchMetrics = (data) => {
+        metrics.evaluationCount += data.evaluationCount || 0;
+        metrics.dupSkipped += data.dupSkipped || 0;
+        metrics.cePruned += data.cePruned || 0;
+        metrics.crossPruned += data.crossPruned || 0;
+        metrics.contextPruned += data.contextPruned || 0;
+        metrics.comboPruned += data.comboPruned || 0;
+        metrics.bucketCacheHits += data.bucketCacheHits || 0;
+        metrics.bucketCacheMisses += data.bucketCacheMisses || 0;
+        metrics.bucketCacheEvicted += data.bucketCacheEvicted || 0;
+    };
+
+    // 全局 top5 仅按 Worker 精确分（totalScore）维护，用于给后续批次下发剪枝阈值；
+    // 同一 signature 只保留最高分，避免跨批次重复方案影响第 5 名阈值。
+    const insertGlobalTop = (item, signature) => {
+        let existing = -1;
+        for (let i = 0; i < globalTop.length; i++) {
+            if (globalTop[i].sig === signature) {
+                existing = i;
+                break;
+            }
+        }
+        if (existing >= 0) {
+            if (item.totalScore <= globalTop[existing].totalScore) return;
+            globalTop.splice(existing, 1);
+        }
+        if (globalTop.length >= 5 && item.totalScore <= globalTop[4].totalScore) return;
+        let i = 0;
+        while (i < globalTop.length && globalTop[i].totalScore >= item.totalScore) i++;
+        globalTop.splice(i, 0, {sig: signature, totalScore: item.totalScore});
+        if (globalTop.length > 5) globalTop.length = 5;
+    };
+
+    const mergeBatchResult = (data) => {
+        mergeBatchMetrics(data);
+        if (data.constraintError) calcConstraintError = data.constraintError;
+        for (const item of data.topResults || []) {
+            const signature = item.sig || `${item.totalScore}`;
+            const previous = bySignature.get(signature);
+            if (previous && previous.totalScore >= item.totalScore) continue;
+            bySignature.set(signature, item);
+            insertGlobalTop(item, signature);
+        }
+    };
 
     const finalizeCalc = () => {
         if (calcFinalized) return;
         calcFinalized = true;
-        let evaluationCount = 0;
-        let dupSkipped = 0;
-        let cePruned = 0;
-        let crossPruned = 0;
-        let constraintError = null;
-        const bySignature = new Map();
-        for (const data of shardResults) {
-            if (!data) continue;
-            evaluationCount += data.evaluationCount || 0;
-            dupSkipped += data.dupSkipped || 0;
-            cePruned += data.cePruned || 0;
-            crossPruned += data.crossPruned || 0;
-            if (data.constraintError) constraintError = data.constraintError;
-            for (const item of data.topResults || []) {
-                const signature = item.sig || `${item.totalScore}`;
-                const previous = bySignature.get(signature);
-                if (!previous || item.totalScore > previous.totalScore) bySignature.set(signature, item);
-            }
-        }
         // 页面最终展示/排序以页面结算函数为准：Worker 的 total 只用于候选生成，
         // 避免戴冠战人数/站位差异导致 Worker 分数高于页面实际结算。
-        const candidates = [...bySignature.values()];
+        // 页面重算只针对 Worker 分数最高的候选，避免批次很多时对所有 top5 重复重算
+        const candidates = [...bySignature.values()]
+            .sort((a, b) => b.totalScore - a.totalScore)
+            .slice(0, 20);
         for (const item of candidates) {
             item.workerScore = item.totalScore;
             item.team = optimizeTeamSlotPositions(item.team, userOptions);
@@ -929,7 +978,7 @@ function calculateOptimalBond() {
             .slice(0, 5);
         const elapsedMs = Math.round(performance.now() - calcStartedAt);
         window.__lastCalcMs = elapsedMs;
-        console.log(`[Team Planner] 计算完成：保留 ${topResults.length} 个不同方案，去重丢弃 ${dupSkipped} 次等价枚举，礼装支配剪枝 ${cePruned} 组，交叉剪枝 ${crossPruned} 组，共评估 ${evaluationCount} 次，${shardCount} 个 Worker，用时 ${elapsedMs}ms`);
+        console.log(`[Team Planner] 计算完成：保留 ${topResults.length} 个不同方案，去重丢弃 ${metrics.dupSkipped} 次等价枚举，礼装支配剪枝 ${metrics.cePruned} 组，交叉剪枝 ${metrics.crossPruned} 组，上界剪枝 ${metrics.comboPruned} 个礼装组合 / ${metrics.contextPruned} 个上下文，Cost 桶缓存命中 ${metrics.bucketCacheHits} / 未命中 ${metrics.bucketCacheMisses} / 淘汰 ${metrics.bucketCacheEvicted}，共评估 ${metrics.evaluationCount} 次，${activeWorkerCount} 个 Worker / ${totalBatches} 批，用时 ${elapsedMs}ms`);
         if (topResults.length > 0) {
             // 一致性检查：优化器分数与页面结算函数必须给出同一个数，否则说明两处公式已经漂移
             const mismatches = topResults.map((result, index) => ({
@@ -947,7 +996,7 @@ function calculateOptimalBond() {
             renderTopResultButtons(topResults.length);
             showTopResult(0); // 默认显示最优
         } else {
-            alert(constraintError || '未能计算出最优牵绊配置，请调整筛选条件后重试');
+            alert(calcConstraintError || '未能计算出最优牵绊配置，请调整筛选条件后重试');
         }
         stopActiveCalc();
     };
@@ -995,35 +1044,70 @@ function calculateOptimalBond() {
     // 完成后按分片下发紧凑数据，DP Worker 只做自己那一份组合的选人 DP。
     // Worker 与页面资源共用 config.js 的 assetVersion（由 index.html 注入 window.__ASSET_VERSION__）
     const workerUrl = `/optimal-bond-worker.js?v=${window.__ASSET_VERSION__ || '0'}`;
-    const spawnDpWorkers = (prepared) => {
+    const dispatchNextBatch = () => {
+        while (idleSlots.length > 0 && nextBatchIndex < totalBatches) {
+            const slot = idleSlots.pop();
+            const batchId = nextBatchIndex;
+            const batch = batches[nextBatchIndex++];
+            // 共享全局 top5 阈值：仅当全局已有 5 个不同方案时下发第 5 名分数
+            const threshold = globalTop.length >= 5 ? globalTop[4].totalScore : null;
+            slot.busy = true;
+            activeJobs++;
+            slot.worker.postMessage({
+                action: 'calculateBatch',
+                batchId,
+                payload: {shardCombos: batch, initialThreshold: threshold}
+            });
+        }
+        if (activeJobs === 0 && nextBatchIndex >= totalBatches) finalizeCalc();
+    };
+
+    const spawnBatchWorkers = (prepared) => {
         const base = prepared.base;
-        const comboShards = prepared.comboShards || [];
+        batches = prepared.batches || [];
+        totalBatches = batches.length;
+        if (totalBatches === 0) {
+            finalizeCalc();
+            return;
+        }
+        // 自适应分片：小任务（普通/戴冠/小约束）只开 1 个 Worker，避免启动与重复固定开销；
+        // 柱子战等大任务才启用多核。估算量只用于 Worker 数量，不改变搜索完整性。
+        const comboCount = Number(base.comboCount) || 0;
+        const supportCount = (base.supportCombos && base.supportCombos.length) || 1;
+        const partyCount = (base.partyStates && base.partyStates.length) || 1;
+        const assignCount = (base.requiredAssignments && base.requiredAssignments.length) || 1;
+        const workEstimate = Number(base.workEstimate) || comboCount * supportCount * partyCount * assignCount;
+        let desiredWorkers = 1;
+        if (workEstimate >= 200000) desiredWorkers = hardwareWorkers;
+        else if (workEstimate >= 80000) desiredWorkers = Math.min(hardwareWorkers, 2);
+        desiredWorkers = Math.max(1, Math.min(desiredWorkers, totalBatches));
+        activeWorkerCount = desiredWorkers;
         try {
-            for (let i = 0; i < shardCount; i++) {
+            for (let i = 0; i < desiredWorkers; i++) {
                 const worker = new Worker(workerUrl, { type: 'module' });
                 activeWorkers.push(worker);
+                const slot = {worker, busy: false};
                 worker.onmessage = (e) => {
                     const data = e.data || {};
                     if (data.status === 'done') {
-                        shardResults[i] = data.data;
-                        finishedShards++;
-                        if (finishedShards === shardCount) finalizeCalc();
+                        mergeBatchResult(data.data || {});
+                        slot.busy = false;
+                        activeJobs--;
+                        completedBatches++;
+                        idleSlots.push(slot);
+                        if (btnCalculate) {
+                            btnCalculate.innerHTML = `⚙️ 计算中 (${completedBatches}/${totalBatches} 批)...`;
+                        }
+                        dispatchNextBatch();
                     } else if (data.status === 'error') {
                         failCalc('高性能计算过程中发生错误: ' + data.error);
-                    } else if (data.status === 'progress') {
-                        shardProgress[i] = data.data.count || 0;
-                        if (btnCalculate) {
-                            const total = shardProgress.reduce((sum, count) => sum + count, 0);
-                            btnCalculate.innerHTML = `⚙️ 计算中 (${total})...`;
-                        }
                     }
                 };
                 worker.onerror = () => failCalc('计算模块加载失败，请刷新页面后重试');
-                worker.postMessage({
-                    action: 'calculate',
-                    payload: {prepared: {...base, shardCombos: comboShards[i]}}
-                });
+                worker.postMessage({action: 'init', payload: {prepared: base}});
+                idleSlots.push(slot);
             }
+            dispatchNextBatch();
         } catch (err) {
             console.error('创建优化器 Worker 失败:', err);
             failCalc('计算模块加载失败，请刷新页面后重试');
@@ -1050,25 +1134,22 @@ function calculateOptimalBond() {
                 return;
             }
             if (prepared.earlyResult) {
-                shardResults[0] = prepared.earlyResult;
-                finishedShards = shardCount;
+                mergeBatchResult(prepared.earlyResult);
+                activeWorkerCount = 0;
+                totalBatches = 0;
                 finalizeCalc();
                 return;
             }
-            spawnDpWorkers(prepared);
+            spawnBatchWorkers(prepared);
         };
         prepWorker.onerror = () => failCalc('计算模块加载失败，请刷新页面后重试');
-        prepWorker.postMessage({action: 'prepare', payload: basePayload, shardCount});
+        prepWorker.postMessage({action: 'prepare', payload: basePayload, batchSize: BATCH_SIZE});
     } catch (err) {
         console.error('创建优化器 Worker 失败:', err);
         failCalc('计算模块加载失败，请刷新页面后重试');
         return null;
     }
 
-    calcTimer = setTimeout(() => {
-        alert('计算超时（60 秒），已终止本次计算，请缩小筛选范围后重试');
-        stopActiveCalc();
-    }, 60000);
 }
 
 /**

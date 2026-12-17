@@ -4,6 +4,12 @@
 export const TEAM_SIZE = 6;
 export const OWN_SERVANT_COUNT = 5;
 
+// 终章柱子战：玛修算作第二部主线，系统强制固定为圣骑士（帕拉丁）灵衣，
+// 「占星的旅途」被动给己方全队 +20% 羁绊（只有己方编成里真有玛修才生效）。
+export const MASH_SERVANT_ID = '800100';
+export const MASH_PILLAR_FORM_KEY = 'cos:800190';
+export const MASH_PILLAR_MAIN_STORY_PERCENT = 20;
+
 // 队伍 Cost 预算下限：御主 1 级的 Cost 上限就是 56，账号数据不可能低于这个值，
 // 因此 costMax 缺失或异常偏小时统一按它兜底
 export const MIN_COST_LIMIT = 56;

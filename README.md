@@ -1,99 +1,165 @@
-# ✨ FGO Friendship Calculator (FGO 牵绊计算器)
+# ✨ FGO 牵绊计算器 (FGO Bond Calculator)
 
-一个专为 Fate/Grand Order 玩家设计的牵绊收益最优化工具。支持多维度筛选、智能算法推荐，助你快速组建最高效率的刷牵绊队伍。
+一个面向 Fate/Grand Order 玩家的牵绊收益工具：浏览/筛选从者图鉴，并在当前持有从者、礼装与约束下，自动计算羁绊收益最高的 6 人组队方案。
 
 ## ✨ 功能亮点
 
-- **🚀 最优牵绊编队算法**
-  - 基于 **Web Worker** 的异步多线程计算，通过高性能组合优化算法，自动从当前持有从者中寻找全局牵绊收益最高的 3 人首发组合。
-- **🔍 深度多维度筛选**
-  - 实时响应职阶、稀有度、性别、属性及**复杂特性**（如：Fate/stay night 从者、人类威胁等）的组合过滤。
-- **💡 智能替换建议**
-  - 计算结果支持“同加成从者”展示。如果最优组合中的某位从者不方便上场，系统会列出所有具有相同牵绊加成的替代人选。
-- **🔄 数据自动化同步**
-  - 内置服务端抓取脚本，自动同步 Atlas Academy API 最新数据，并支持 Base64 自动解码与增量下载，确保数据始终与日服/简中服同步。
-- **🎨 极致交互体验**
-  - 响应式布局设计，支持灵衣悬停预览、牵绊等级进度条展示、动态排序及实时分页。
+- **从者图鉴**
+  - 按职阶、稀有度、性别、属性、特性、拥有状态、牵绊可升级等条件快速筛选。
+  - 查看牵绊等级/上限、活动加成、灵衣与形态；支持标记升满。
+- **组队牵绊规划**
+  - 支持 **通常组队 / 冠位戴冠战 / 第二部终章柱子战** 三种模式。
+  - 自动计算当前持有从者和礼装下的最优 6 人队伍，给出前 5 套方案。
+  - 支持必选/排除从者、指定从者形态、必选/排除礼装、戴冠职阶、活动加成等条件。
+  - 支持拖动交换、槽位锁定、禁用/系统位与固定助战位。
+- **结果清晰**
+  - 每套方案给出预计羁绊点数、加成倍率与每槽收益明细。
+  - 支持查看同加成候选，方便按实际持有情况调整编队。
+- **规则贴合游戏**
+  - 再临/灵衣按战斗形态分别计算特性；支持通用、特性与固定值礼装。
+  - 支持活动羁绊加成、10/15/16 绊上限、15 绊辐射、柱子战玛修加成等规则。
+- **数据与账号**
+  - 首次启动自动下载并持续更新从者/活动数据。
+  - 支持导入账号数据（JSON/Base64）或通过 Android 抓包同步。
+- **界面**
+  - 响应式布局、从者头像/立绘预览与常用筛选控件。
+
+## 🚀 快速开始
+
+环境要求：Node.js **>= 18**。
+
+```bash
+npm install
+npm start
+```
+
+启动后会自动检查并下载最新数据、在数据就绪后打开浏览器；默认访问地址为 [http://localhost:3001](http://localhost:3001)。首次启动需要网络连接，期间会显示加载页。也可手动执行数据同步：
+
+```bash
+node server/downloadServantData.js
+```
+
+运行测试：
+
+```bash
+npm test
+```
+
+常用环境变量：
+
+| 变量 | 说明 |
+|---|---|
+| `PORT` | 服务端口，默认 `3001` |
+| `BIND_HOST` | 监听地址，默认 `0.0.0.0`；只允许本机访问可设为 `127.0.0.1` |
+| `OPEN_BROWSER` | 启动后是否自动打开浏览器；`0` 关闭、`1` 强制开启，`npm run dev`（nodemon）默认不打开 |
+| `TOPLOGIN_DIR` | 账号数据目录，默认 `//localhost/toplogin` |
+| `ADB_PATH` | 抓包使用的 adb 路径 |
+| `CAPTURE_PROXY_PORT` | 抓包代理端口，默认 `8899` |
+
+> 服务默认监听所有网卡，供局域网访问；没有鉴权，写接口（标记升满、导入/抓包）请只在可信网络内暴露。
+
+## 🔧 实现细节
+
+### 最优化求解器
+
+- 计算在浏览器 Web Worker 中执行：准备 Worker 只做一次共享预处理（约束、形态条目、礼装组合、活动状态、必选指派等），之后由常驻 DP Worker 分批求解。
+- 页面协调器按工作量自适应 1～多个 Worker，动态派发批次，并把已找到的全局 top5 第 5 名分数共享给后续批次剪枝；同一 Worker 会话复用上界预计算与 DP 缓冲。
+- 求解核心为统一 Cost 桶背包 DP，状态包含 `(g, 已用收益位, 净 Cost, 冲突身份位)`，统一处理无约束、必选、多形态指派、冠位与活动 provider。
+- 性能优化包括礼装支配链/肖像替换/交叉剪枝、上下文与组合级上界剪枝、31 位/字可达 Cost 位图、固定开销复用；Cost 桶缓存可选，默认关闭。页面不设 60 秒计算超时。
+- 当前已知近似（DP 目标未加权、活动 provider 上限 4/16 且仅可升级、柱子战静态桶每 Cost 保留 12 个形态）记录在 [TODO.md](docs/TODO.md)。
+
+### 规则与口径
+
+- 页面与 Worker 共用 `public/modules/` 下的 [bondBonusRules.js](public/modules/bondBonusRules.js)、[teamBondScore.js](public/modules/teamBondScore.js)、[bondMath.js](public/modules/bondMath.js)、[servantForms.js](public/modules/servantForms.js) 等，评分只有一套实现。
+- 从者 `forms` 由服务端生成（三套战斗形象 + 灵衣，含形态 Cost、特性与属性覆盖）。
+- 活动加成拆为自身型/全队型/乘区型；10/15/16 绊、15 绊辐射与柱子战玛修规则在准备阶段统一建模。
+
+### 数据与接口
+
+- 启动时同步 Atlas Academy CN 基础数据（从者/活动/礼装），全量从者/活动数据由后台定时更新；写入原子化，并带条件请求与下载缓存。
+- 生成 CN/JP 礼装目录 `data/bond_ces.json`；CN/JP 从者/活动数据切换入口尚未实现。
+- `/api/event-detail/:id` 返回活动全队加成 `partyBonus`；账号数据支持 JSON/Base64 导入与 adb + MITM 代理抓包写入。
+- Worker 协议、批次编码与模块职责见 [计算器设计文档](docs/calculator-design.md)。
+
+### 测试与基准
+
+- `npm test`（`node:test`）当前 114 项通过，覆盖评分、礼装规则、形态、暴力枚举对照、分片/批次协调、Worker 会话协议、戴冠/柱子战与剪枝开关一致性。
+- `test/bench-optimizer.mjs` 等脚本可复现性能基线；优化记录见 [优化器性能优化记录](docs/optimizer-performance-borrowings.md)。
 
 ## 📁 项目结构
 
-```
-├── public/                     # 前端静态资源
-│   ├── index.html              # 主页面（图鉴 + 组队面板）
-│   ├── loading.html            # 数据更新中的等待页
-│   ├── app.js                  # 图鉴：筛选 / 排序 / 牵绊展示 / 标记升满
-│   ├── teamBondPlanner.js      # 组队牵绊规划面板与 Worker 调度
-│   ├── optimal-bond-worker.js  # 编队最优化算法（Web Worker）
+```text
+├── public/
+│   ├── index.html / loading.html
+│   ├── app.js                     # 图鉴：筛选/排序/牵绊展示/标记升满
+│   ├── teamBondPlanner.js         # 组队面板、约束配置与 Worker 调度
+│   ├── optimal-bond-worker.js     # 最优化求解器（prepare/批次/DP）
 │   ├── styles.css
-│   ├── modules/                # 页面与 Worker 共用的纯逻辑
-│   │   ├── constants.js        # 队伍规模、Cost 下限、礼装加成表、特性名映射
-│   │   ├── bondBonusRules.js   # 礼装加成判定唯一真值源
-│   │   ├── bondMath.js         # Cost / 队伍合法性 / 全队牵绊结算
-│   │   ├── utils.js            # 牵绊上限、特性解析、排序、通用筛选
-│   │   └── friendshipApi.js    # 标记升满的请求与两段式确认
-│   └── images/servants/        # 从者头像与窄幅立绘缓存
-├── data/                       # 本地数据（不入库）
-│   ├── basic_servant.json      # Atlas 基础从者数据
-│   ├── basic_event.json        # Atlas 基础活动数据
-│   ├── nice_servants_full.json # Atlas 全量从者详情
-│   ├── nice_events_full.json   # Atlas 全量活动详情
-│   ├── consolidated_servants.json # 合并后的从者数据（派生）
-│   ├── extra_traits.json       # 特性/再临/灵衣附加特性（派生）
-│   ├── toplogin.json           # 账号数据（来自共享目录）
-│   ├── marked_friendship.json  # 手动标记的牵绊等级
-│   ├── quest_name_cache.json   # 关卡名缓存
-│   └── download_cache.json     # 下载条件请求的缓存元数据
-├── server/                     # 服务端逻辑
-│   ├── server.js               # Express 服务器
-│   ├── routes/api.js           # 数据接口
-│   └── downloadServantData.js  # 数据同步脚本
-├── test/                       # 纯函数单元测试（node --test）
-├── config.js                   # 进程级配置
-└── package.json                # 依赖管理
+│   └── modules/                   # 页面与 Worker 共用的纯逻辑
+│       ├── constants.js
+│       ├── bondBonusRules.js      # 礼装加成判定
+│       ├── bondMath.js            # Cost/队伍合法性/羁绊结算
+│       ├── teamBondScore.js       # 统一评分公式
+│       ├── classConstraint.js     # 戴冠职阶约束
+│       ├── servantForms.js        # 从者形态读取
+│       ├── servantExclusion.js    # 从者排除/筛选
+│       ├── utils.js
+│       └── friendshipApi.js
+├── server/
+│   ├── server.js                  # Express 服务入口
+│   ├── routes/api.js              # 数据接口
+│   ├── downloadServantData.js     # Atlas 数据同步
+│   ├── bondCEs.js                 # 礼装目录生成
+│   ├── capture.js                 # Android 抓包
+│   ├── openBrowser.js
+│   └── toploginTime.js
+├── data/                          # 本地数据（不入库）
+├── test/                          # node:test 单元测试与性能基准
+├── docs/
+│   ├── calculator-design.md       # 计算器设计文档
+│   ├── optimizer-performance-borrowings.md
+│   └── TODO.md
+├── config.js                      # 进程级配置
+└── package.json
 ```
 
 ## 🛠️ 技术栈
 
-- **Runtime**: Node.js
-- **Backend**: Express.js
-- **Frontend**: Vanilla JS (ES6+), CSS3 (Modern Flex/Grid)
-- **Algorithm**: Web Worker Multi-threading Implementation
-- **Data Source**: Atlas Academy API
+- **Runtime**：Node.js (>=18)
+- **Backend**：Express、compression
+- **Frontend**：Vanilla JavaScript (ES Modules)、CSS3
+- **Optimizer**：Web Worker（module worker）、Cost 桶背包 DP、多 Worker 批次调度
+- **Data**：Atlas Academy API；CN/JP 礼装目录；Android 抓包（http-mitm-proxy、node-forge）
+- **Tests**：`node --test`，另有 `test/bench-optimizer.mjs` 等基准脚本
 
-## 🚀 快速开始
+## 📚 文档
 
-1. **安装依赖**:
-   ```bash
-   npm install
-   ```
+- [计算器设计文档](docs/calculator-design.md)：数据模型、评分规范、求解器与接口。
+- [优化器性能优化记录](docs/optimizer-performance-borrowings.md)：优化项、基线与测试方法。
+- [TODO.md](docs/TODO.md)：待办、已知近似与假设。
 
-2. **同步数据**:
-   首次运行建议手动更新数据：
-   ```bash
-   node server/downloadServantData.js
-   ```
+当前待办摘要：
 
-3. **启动应用**:
-   ```bash
-   npm start
-   ```
-   访问 [http://localhost:3001](http://localhost:3001) 即可开始使用（端口可用 `PORT` 覆盖）。
-   启动流程结束、数据就绪后会自动用默认浏览器打开该页面。
+- **P0**：DP 目标与位次倍率/固定值口径完全一致（k-best DP 等收口方案）；活动全队型 provider 的数量/形态近似收敛；柱子战静态桶预筛验证。
+- **P1**：CN/JP 服务器数据切换。
+- **P3**：关卡化前排/助战加成、每张礼装贡献值、面板选项持久化等。
 
-4. **运行单元测试**:
-   ```bash
-   npm test
-   ```
+## 📌 数据来源与参考
 
-> 服务器默认监听 `0.0.0.0`，供局域网内访问；只想本机访问时设置 `BIND_HOST=127.0.0.1`。
-> 账号数据目录可用 `TOPLOGIN_DIR` 覆盖（默认 `//localhost/toplogin`）。
-> 自动打开浏览器可用 `OPEN_BROWSER=0` 关闭、`OPEN_BROWSER=1` 强制开启；`npm run dev`（nodemon 反复重启）下默认不打开。
-> 注意：本服务没有鉴权，写接口（标记升满）请只在可信网络内暴露。
+- **游戏数据**：[Atlas Academy](https://atlasacademy.io/)（Atlas Academy API）。
+- **页面设计参考**：[fgowiki (Mooncell)](https://fgo.wiki/)。
+- **性能优化参考**：[fgo-calc](https://github.com/pikaball/fgo-calc)、[Chaldea](https://github.com/chaldea-center/chaldea)、[FGOBondApp](https://github.com/NOBU1999/FGOBondApp)。[详见优化器性能优化记录](docs/optimizer-performance-borrowings.md)。
 
-## 📈 待办事项 (TODO)
-- [ ] 活动配置一键导入
-- [ ] 牵绊满级 (Lv.10/15) 剩余经验计算提示
-- [ ] 导出编队图片/链接
+## ⚖️ 版权与使用声明
+
+- 游戏素材、文本与角色数据版权归 TYPE-MOON / FGO Project 等相关权利方所有。
+- 本项目仅用于非商业的学习与交流。
+
+## 📄 许可证
+
+本项目采用 [GNU Affero General Public License v3.0 或更新版本](LICENSE)（AGPL-3.0-or-later）许可。
+Copyright (C) 2026 zaweze.
 
 ---
+
 *Inspired by the Grand Order community.*

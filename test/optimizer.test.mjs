@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { optimize, prepareOptimization, encodePreparedForTransfer, buildCEDominance, comboIsDominated, solveExactPositionAssignment } from '../public/optimal-bond-worker.js';
+import { optimize, prepareOptimization, encodePreparedForTransfer, encodePreparedForBatches, buildCEDominance, comboIsDominated, solveExactPositionAssignment } from '../public/optimal-bond-worker.js';
 import { computeServantPoints } from '../public/modules/teamBondScore.js';
 import { matchesBondCETrait, getTraitCEBonusRate, getUniversalCEBonusValue, getCEDirectValue } from '../public/modules/bondBonusRules.js';
 import { calculateTeamBondGain, isServantUpgradable } from '../public/modules/bondMath.js';
@@ -22,7 +22,7 @@ function makeServant({id, name, cost = 12, rank = 0, traits = [], className = 's
     };
 }
 
-function runOptimize({servants, cePool = [], supportCEPool = [], costLimit = 56, baseBond = 1000, partyProviders = [], currentEvents = [], activeEventIds = [], constraints = null, algorithm = null}) {
+function runOptimize({servants, cePool = [], supportCEPool = [], costLimit = 56, baseBond = 1000, partyProviders = [], currentEvents = [], activeEventIds = [], constraints = null, algorithm = null, prune = null}) {
     return optimize({
         costLimit,
         cePool,
@@ -35,6 +35,7 @@ function runOptimize({servants, cePool = [], supportCEPool = [], costLimit = 56,
         partyProviders,
         constraints: constraints || {},
         algorithm,
+        ...(prune === null ? {} : {prune}),
         userOptions: {activeEventIds, servantOwned: true, servantUpgradable: true}
     });
 }
@@ -90,15 +91,21 @@ function bruteForce({servants, cePool, supportCEPool, costLimit, baseBond}) {
                                 percent += getUniversalCEBonusValue(support, true) * 100;
                             }
                         }
-                        return computeServantPoints({baseBond, percent, radiationCount: providers});
-                    }).sort((a, b) => b - a);
+                        return {
+                            percent,
+                            unweighted: computeServantPoints({baseBond, percent, radiationCount: providers})
+                        };
+                    }).sort((a, b) => b.unweighted - a.unweighted);
 
                     const mults = [];
                     for (let i = 0; i < 6 && mults.length < subset.length; i++) {
                         if (i !== supportPos) mults.push((i < 3 ? 1.2 : 1.0) + (supportPos < 3 ? 0.04 : 0));
                     }
                     mults.sort((a, b) => b - a);
-                    const total = points.reduce((sum, p, i) => sum + p * (mults[i] ?? 1), 0)
+                    const total = points.reduce((sum, info, i) => sum
+                        + computeServantPoints({
+                            baseBond, percent: info.percent, radiationCount: providers, rowMultiplier: mults[i] ?? 1
+                        }), 0)
                         + direct * earners.length;
                     if (total > best) best = total;
                 }
@@ -896,6 +903,31 @@ test('柱子战：候选截断不能挤掉冠位从者——紧 Cost 下仍应�
     assert.ok(top.totalScore > 5000, `分数应超过无礼装基线4600，实际 ${top.totalScore}`);
 });
 
+test('柱子战：低分冠位排在候选截断之后仍应可选', () => {
+    // 8 名同 Cost 非冠位都吃特性礼装（base 1200），冠位不吃（base 1000）且排在候选截断之外。
+    // 旧实现把冠位追加在桶候选末尾，DP 前缀取法在收益位上限内永远取不到它。
+    const normals = Array.from({length: 8}, (_, i) => makeServant({
+        id: 1800 + i, name: 'n' + i, cost: 12, traits: ['havingAnimalsCharacteristics']
+    }));
+    const grand = makeServant({id: 1900, name: 'grand', cost: 12, traits: []});
+    grand.isGrandSvt = true;
+    const result = optimize({
+        costLimit: 56, ceSlotLimit: 10,
+        cePool: [{type: 'trait', trait: 'havingAnimalsCharacteristics', cost: 12}],
+        supportCEPool: [],
+        servantPool: [...normals, grand],
+        mode: 'pillar', grandServants: [], currentEvents: [], baseBond: 1000,
+        partyProviders: [], constraints: {},
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    });
+    assert.ok(result.topResults.length > 0);
+    const own = result.topResults[0].team.filter(m => m && !m.isSupport);
+    const ids = new Set(own.map(m => String(m.servant.id)));
+    assert.ok(ids.has('1900'), '低分冠位应可被选中以解锁免费礼装位');
+    assert.ok(own.reduce((n, m) => n + (m.ce ? 1 : 0) + (m.extraCE ? 1 : 0), 0) >= 1, '应带上免费位礼装');
+    assert.ok(result.topResults[0].totalScore > 4500, `冠位 + 特性礼装应优于 4 名无礼装 4000，实际 ${result.topResults[0].totalScore}`);
+});
+
 test('DP handles multi-form required servant', () => {
     const required = makeServant({
         id: 201,
@@ -1112,8 +1144,12 @@ test('Worker 分片：约束路径与无约束路径合并后的最优分与不�
         const best = Math.max(0, ...merged.map(row => row.totalScore));
         assert.equal(best, full.topResults[0].totalScore, `${label}: 合并后最优分应一致`);
         assert.ok(merged.some(row => row.sig === full.topResults[0].sig), `${label}: 合并结果应包含全局最优方案`);
-        // 分片后评估次数之和应与不分片一致（证明是切分而非重复或漏算）
-        assert.equal(parts[0].evaluationCount + parts[1].evaluationCount, full.evaluationCount, `${label}: 评估总数应一致`);
+        // 上界剪枝开启时每个分片各自建立 top5 阈值，评估次数可以不同；
+        // 关闭剪枝后分片评估总数应与不分片一致（证明是切分而非重复或漏算）
+        const fullNoPrune = optimize({...payload, prune: false});
+        const partsNoPrune = [0, 1].map(index => optimize({...payload, prune: false, shard: {index, count: 2}}));
+        assert.equal(partsNoPrune[0].evaluationCount + partsNoPrune[1].evaluationCount, fullNoPrune.evaluationCount,
+            `${label}: 关闭上界剪枝时评估总数应一致`);
     };
     // 无约束路径
     check('无约束', base);
@@ -1187,7 +1223,10 @@ test('准备 Worker 流程：准备结果编码→结构化克隆→分片 DP �
     const merged = parts.flatMap(part => part.topResults || []);
     assert.ok(merged.length > 0);
     assert.equal(Math.max(...merged.map(row => row.totalScore)), full.topResults[0].totalScore);
-    assert.equal(parts.reduce((sum, part) => sum + part.evaluationCount, 0), full.evaluationCount);
+    // 上界剪枝默认开启后各分片阈值独立；评估次数切分一致性在关闭剪枝时验证
+    const fullNoPrune = optimize({...payload, prune: false});
+    const partsNoPrune = [0, 1, 2].map(index => optimize({...payload, prune: false, shard: {index, count: 3}}));
+    assert.equal(partsNoPrune.reduce((sum, part) => sum + part.evaluationCount, 0), fullNoPrune.evaluationCount);
 
     // 错误传播：准备阶段直接返回 constraintError，不应进入 DP
     const badPrepared = prepareOptimization({...payload, constraints: {requiredServantIds: ['9999']}});
@@ -1474,4 +1513,497 @@ test('16 绊上限：优化器把 16 绊 MAX 继续作为辐射 provider', () =>
         .map(m => String(m.servant.id)));
     assert.ok(ids.has('5040'), '16 绊 MAX 应作为 provider 被选用并辐射');
     assert.ok(withMax.topResults[0].totalScore >= withoutMax.topResults[0].totalScore);
+});
+
+// ==================== P0 上界剪枝（松弛上界 + 种子阈值） ====================
+function sortedTopScores(result) {
+    return (result.topResults || []).map(row => row.totalScore).sort((a, b) => b - a);
+}
+
+function assertPruneEquivalent(payload, label) {
+    const pruned = optimize(payload);
+    const unpruned = optimize({...payload, prune: false});
+    assert.deepEqual(sortedTopScores(pruned), sortedTopScores(unpruned), `${label}: 上界剪枝不应改变 top5 分数`);
+    assert.ok(pruned.evaluationCount <= unpruned.evaluationCount, `${label}: 剪枝后评估次数不应增加`);
+    return {pruned, unpruned};
+}
+
+test('上界剪枝：中等配置下确实剪枝且与关闭剪枝 top5 一致', () => {
+    const traitA = 'chaoticAndSevenKnights';
+    const traitB = 'lawfulAndGood';
+    const traitC = 'attributeStar';
+    const traitList = [traitA, traitB, traitC];
+    const servants = Array.from({length: 14}, (_, i) => makeServant({
+        id: 2000 + i,
+        name: 'prune' + i,
+        cost: [7, 9, 12][i % 3],
+        traits: traitList.filter((_, j) => (i + j) % 2 === 0),
+        className: i % 4 === 0 ? 'caster' : 'saber'
+    }));
+    const cePool = [
+        {type: 'trait', trait: traitA, cost: 12},
+        {type: 'trait', trait: traitC, cost: 12},
+        {type: 'universal', universalType: 'chaldea_lunchtime', cost: 12},
+        ...Array.from({length: 3}, () => ({type: 'universal', universalType: 'bond_5_ce', cost: 12})),
+        {type: 'universal', universalType: 'hero_portrait', directBonus: 50, cost: 5}
+    ];
+    const supportCEPool = [
+        {type: 'trait', trait: traitA, cost: 0},
+        {type: 'universal', universalType: 'chaldea_teatime', ownBonusRate: 0.05, supportBonusRate: 0.15, cost: 0},
+        {type: 'universal', universalType: 'hero_portrait', directBonus: 50, cost: 0}
+    ];
+    const payload = {
+        costLimit: 90, cePool, supportCEPool, servantPool: servants,
+        mode: 'normal', grandServants: [], currentEvents: [], baseBond: 1000,
+        partyProviders: [], constraints: {},
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    };
+    const {pruned, unpruned} = assertPruneEquivalent(payload, '中等配置');
+    assert.ok((pruned.comboPruned || 0) + (pruned.contextPruned || 0) > 0, '应实际触发上界剪枝');
+    assert.ok(pruned.evaluationCount < unpruned.evaluationCount, '剪枝后评估次数应下降');
+});
+
+test('上界剪枝：平分阈值保留并列，top5 与关闭剪枝一致', () => {
+    // 所有从者同 Cost、无特性 → 大量完全同分的队伍；阈值处的并列不能被剪掉
+    const servants = Array.from({length: 10}, (_, i) => makeServant({
+        id: 2500 + i, name: 'tie' + i, cost: 12, traits: []
+    }));
+    const cePool = [
+        {type: 'universal', universalType: 'chaldea_lunchtime', cost: 12},
+        ...Array.from({length: 3}, () => ({type: 'universal', universalType: 'bond_5_ce', cost: 12}))
+    ];
+    const supportCEPool = [
+        {type: 'universal', universalType: 'chaldea_teatime', ownBonusRate: 0.05, supportBonusRate: 0.15, cost: 0}
+    ];
+    const payload = {
+        costLimit: 75, cePool, supportCEPool, servantPool: servants,
+        mode: 'normal', grandServants: [], currentEvents: [], baseBond: 1000,
+        partyProviders: [], constraints: {},
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    };
+    const {pruned, unpruned} = assertPruneEquivalent(payload, '平分场景');
+    assert.equal(pruned.topResults.length, unpruned.topResults.length, '并列 top5 数量应一致');
+    assert.equal(pruned.topResults.length, 5, '应保留 5 个不同方案');
+});
+
+test('上界剪枝：15 绊辐射 / 活动自身与全队加成 / 固定值礼装不被误剪', () => {
+    const earners = Array.from({length: 5}, (_, i) => makeServant({
+        id: 3000 + i, name: 'e' + i, cost: 12, traits: ['attributeStar']
+    }));
+    const providers = Array.from({length: 2}, (_, i) => makeServant({
+        id: 3100 + i, name: 'p' + i, cost: 12, rank: 15
+    }));
+    const cePool = [
+        {type: 'trait', trait: 'attributeStar', cost: 12},
+        {type: 'universal', universalType: 'chaldea_lunchtime', cost: 12},
+        {type: 'universal', universalType: 'bond_5_ce', cost: 12},
+        {type: 'universal', universalType: 'hero_portrait', directBonus: 50, cost: 5}
+    ];
+    const supportCEPool = [
+        {type: 'universal', universalType: 'chaldea_teatime', ownBonusRate: 0.05, supportBonusRate: 0.15, cost: 0},
+        {type: 'universal', universalType: 'hero_portrait', directBonus: 50, cost: 0}
+    ];
+    const base = {
+        costLimit: 80, cePool, supportCEPool, servantPool: [...earners, ...providers],
+        mode: 'normal', grandServants: [], baseBond: 1000, constraints: {},
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    };
+    assertPruneEquivalent({...base, currentEvents: [], partyProviders: []}, '15 绊辐射');
+
+    // 活动自身加成（campaign）与全队型 provider 同时生效
+    const eventPayload = {
+        ...base,
+        currentEvents: [{
+            id: '1',
+            campaigns: [{target: 'friendship', targetIds: [3000, 3001], value: 30}]
+        }],
+        userOptions: {...base.userOptions, activeEventIds: ['1']},
+        partyProviders: [{svtId: 3004, percent: 20}]
+    };
+    assertPruneEquivalent(eventPayload, '活动自身 + 全队 provider');
+
+    // 未显式传 partyProviders 时，精确计分回退读取 currentEvents.partyBonus
+    const eventPartyFallback = {
+        ...base,
+        currentEvents: [{id: '2', campaigns: [], partyBonus: [{svtId: 3002, value: 15}]}],
+        userOptions: {...base.userOptions, activeEventIds: ['2']}
+    };
+    assertPruneEquivalent(eventPartyFallback, '活动 partyBonus 回退');
+});
+
+test('上界剪枝：戴冠战与柱子战（含玛修/免费礼装位）结果一致', () => {
+    const grand = makeServant({id: 4100, name: 'grand', cost: 12});
+    grand.isGrandSvt = true;
+    const others = Array.from({length: 6}, (_, i) => makeServant({
+        id: 4101 + i, name: 'g' + i, cost: [7, 9, 12][i % 3], traits: ['livingHuman']
+    }));
+    const cePool = [
+        {type: 'universal', universalType: 'chaldea_lunchtime', cost: 12},
+        ...Array.from({length: 2}, () => ({type: 'universal', universalType: 'bond_5_ce', cost: 12})),
+        {type: 'universal', universalType: 'bond_2_ce', cost: 9}
+    ];
+    const supportCEPool = [
+        {type: 'universal', universalType: 'chaldea_teatime', ownBonusRate: 0.05, supportBonusRate: 0.15, cost: 0},
+        {type: 'universal', universalType: 'bond_5_ce', cost: 0}
+    ];
+    const grandPayload = {
+        costLimit: 80, ceSlotLimit: 6, cePool, supportCEPool,
+        servantPool: [grand, ...others],
+        mode: 'grand', selectedClass: 'saber', grandServants: [grand],
+        currentEvents: [], baseBond: 1000, partyProviders: [], constraints: {},
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    };
+    const grandRes = assertPruneEquivalent(grandPayload, '戴冠战');
+    assert.ok((grandRes.pruned.comboPruned || 0) + (grandRes.pruned.contextPruned || 0) > 0, '戴冠战应触发剪枝');
+
+    const pillarPayload = {
+        costLimit: 75, ceSlotLimit: 10, cePool, supportCEPool,
+        servantPool: [grand, ...others],
+        mode: 'pillar', selectedClass: '', grandServants: [],
+        currentEvents: [], baseBond: 1000, partyProviders: [], constraints: {},
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    };
+    const pillarRes = assertPruneEquivalent(pillarPayload, '柱子战（冠位免费礼装位）');
+    assert.ok((pillarRes.pruned.comboPruned || 0) + (pillarRes.pruned.contextPruned || 0) > 0, '柱子战应触发剪枝');
+});
+
+test('上界剪枝：小规模随机配置与关闭剪枝 top5 一致', () => {
+    let seed = 0x5eed1234;
+    const nextRandom = () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 0x100000000;
+    };
+    const traitPool = ['chaoticAndSevenKnights', 'lawfulAndGood', 'attributeStar', 'livingHuman'];
+    for (let iter = 0; iter < 24; iter++) {
+        const n = 4 + Math.floor(nextRandom() * 4);
+        const servants = Array.from({length: n}, (_, i) => makeServant({
+            id: 5000 + iter * 10 + i,
+            name: 'rand' + i,
+            cost: [4, 7, 9, 12][Math.floor(nextRandom() * 4)],
+            rank: nextRandom() < 0.15 ? 15 : Math.floor(nextRandom() * 8),
+            traits: traitPool.filter(() => nextRandom() < 0.5),
+            className: nextRandom() < 0.3 ? 'caster' : 'saber'
+        }));
+        const cePool = [];
+        if (nextRandom() < 0.7) cePool.push({type: 'universal', universalType: 'chaldea_lunchtime', cost: 12});
+        const fiveCopies = 1 + Math.floor(nextRandom() * 3);
+        for (let c = 0; c < fiveCopies; c++) {
+            cePool.push({type: 'universal', universalType: c < 2 ? 'bond_5_ce' : 'bond_2_ce', cost: c < 2 ? 12 : 9});
+        }
+        if (nextRandom() < 0.5) cePool.push({type: 'universal', universalType: 'hero_portrait', directBonus: 50, cost: 5});
+        for (const trait of traitPool) {
+            if (nextRandom() < 0.4) cePool.push({type: 'trait', trait, cost: 12});
+        }
+        const supportCEPool = [];
+        if (nextRandom() < 0.6) {
+            supportCEPool.push({type: 'universal', universalType: 'chaldea_teatime', ownBonusRate: 0.05, supportBonusRate: 0.15, cost: 0});
+        }
+        if (nextRandom() < 0.5) {
+            supportCEPool.push({type: 'trait', trait: traitPool[Math.floor(nextRandom() * traitPool.length)], cost: 0});
+        }
+        const payload = {
+            costLimit: 30 + Math.floor(nextRandom() * 40),
+            cePool, supportCEPool, servantPool: servants,
+            mode: 'normal', grandServants: [], currentEvents: [],
+            baseBond: nextRandom() < 0.5 ? 1000 : 2000,
+            partyProviders: [], constraints: {},
+            userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+        };
+        assertPruneEquivalent(payload, `随机配置 #${iter}`);
+    }
+});
+
+test('上界剪枝：助战礼装槽锁把同一张礼装锁到主/额外位时上界仍安全', () => {
+    // 普通模式助战只有 1 个礼装位，但 lock.extra 仍会把同一张礼装对象同时写进 ce 与 extraCE，
+    // 精确计分会把这张礼装算两次；上界必须覆盖这个重复贡献，否则会误剪。
+    const servants = Array.from({length: 10}, (_, i) => makeServant({
+        id: 4500 + i, name: 'lock' + i, cost: [7, 9, 12][i % 3], traits: ['attributeStar']
+    }));
+    const cePool = [
+        {type: 'trait', trait: 'attributeStar', cost: 12},
+        {type: 'universal', universalType: 'chaldea_lunchtime', cost: 12},
+        ...Array.from({length: 2}, () => ({type: 'universal', universalType: 'bond_5_ce', cost: 12})),
+        {type: 'universal', universalType: 'hero_portrait', directBonus: 50, cost: 5}
+    ];
+    const supportCEPool = [
+        {type: 'universal', universalType: 'chaldea_lunchtime', cost: 0},
+        {type: 'universal', universalType: 'chaldea_teatime', ownBonusRate: 0.05, supportBonusRate: 0.15, cost: 0}
+    ];
+    const payload = {
+        costLimit: 80, cePool, supportCEPool, servantPool: servants,
+        mode: 'normal', selectedClass: '', grandServants: [], currentEvents: [],
+        baseBond: 1000, partyProviders: [], constraints: {},
+        supportSlot: 2,
+        ceSlotLocks: {
+            2: {kind: 'bond', key: 'universal:chaldea_lunchtime', extra: {kind: 'bond', key: 'universal:chaldea_lunchtime'}}
+        },
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    };
+    const {pruned} = assertPruneEquivalent(payload, '助战礼装同卡复用');
+    assert.ok((pruned.comboPruned || 0) + (pruned.contextPruned || 0) > 0, '应实际触发上界剪枝');
+});
+
+test('上界剪枝：柱子战静态截断外的必选从者与 party provider 不被误剪', () => {
+    // 同 Cost 15 个可升级形态，柱子战每 Cost 桶静态只保留 12 个；把必选/ provider 放在最后
+    const servants = Array.from({length: 15}, (_, i) => makeServant({
+        id: 6700 + i, name: 'trunc' + i, cost: 12, traits: []
+    }));
+    const cePool = [
+        {type: 'universal', universalType: 'chaldea_lunchtime', cost: 12},
+        ...Array.from({length: 2}, () => ({type: 'universal', universalType: 'bond_5_ce', cost: 12})),
+        {type: 'universal', universalType: 'hero_portrait', directBonus: 50, cost: 5}
+    ];
+    const base = {
+        costLimit: 120, ceSlotLimit: 10, cePool, supportCEPool: [],
+        servantPool: servants, mode: 'pillar', selectedClass: '', grandServants: [],
+        currentEvents: [], baseBond: 1000, partyProviders: [],
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    };
+    const requiredId = '6714';
+    const prepRequired = prepareOptimization({...base, constraints: {requiredServantIds: [requiredId]}});
+    assert.ok(!prepRequired.groups.get(12).some(entry => entry.svtKey === requiredId),
+        '必选形态应已被柱子战静态截断移出 groups，以覆盖截断外必选场景');
+    const requiredPayload = {...base, constraints: {requiredServantIds: [requiredId]}};
+    const requiredPruned = optimize(requiredPayload);
+    const requiredUnpruned = optimize({...requiredPayload, prune: false});
+    assert.deepEqual(planSignatures(requiredPruned), planSignatures(requiredUnpruned),
+        '截断外必选从者不应导致上界误剪');
+    assert.ok(requiredPruned.topResults.length > 0);
+    assert.ok(requiredPruned.topResults[0].team.some(member => member && !member.isSupport
+        && String(member.servant.id) === requiredId), '必选从者应在最优方案中');
+
+    // 仅作为活动 party provider 时也要进入组合级上界候选集
+    const providerPayload = {...base, partyProviders: [{svtId: Number(requiredId), percent: 20}]};
+    const providerPruned = optimize(providerPayload);
+    const providerUnpruned = optimize({...providerPayload, prune: false});
+    assert.deepEqual(planSignatures(providerPruned), planSignatures(providerUnpruned),
+        '截断外 party provider 不应导致上界误剪');
+});
+
+test('上界剪枝：15 绊 provider 占位容量与柱子战玛修状态不误剪', () => {
+    // 3 个非可升级 15 绊 provider（其中一个是柱子战玛修）+ 可升级收益者；
+    // 旧上界会把 +75% 辐射与满额收益位同时放宽，导致剪枝失效；容量感知上界需正确枚举 provider 数量 q。
+    const providers = [
+        makeServant({id: 6801, name: 'p1', cost: 12, rank: 15}),
+        makeServant({id: 6802, name: 'p2', cost: 12, rank: 15}),
+        makeServant({id: 6803, name: 'p3', cost: 3, rank: 15}),
+        makeServant({id: 800100, name: 'mash', cost: 0, rank: 15})
+    ];
+    const earners = Array.from({length: 5}, (_, i) => makeServant({
+        id: 6810 + i, name: 'e' + i, cost: [7, 9, 12][i % 3], rank: 5,
+        traits: i % 2 === 0 ? ['livingHuman'] : []
+    }));
+    const cePool = [
+        {type: 'trait', trait: 'livingHuman', cost: 12},
+        {type: 'universal', universalType: 'chaldea_lunchtime', cost: 12},
+        ...Array.from({length: 2}, () => ({type: 'universal', universalType: 'bond_5_ce', cost: 12})),
+        {type: 'universal', universalType: 'hero_portrait', directBonus: 50, cost: 5}
+    ];
+    const supportCEPool = [
+        {type: 'universal', universalType: 'chaldea_teatime', ownBonusRate: 0.05, supportBonusRate: 0.15, cost: 0},
+        {type: 'trait', trait: 'livingHuman', cost: 0},
+        {type: 'universal', universalType: 'hero_portrait', directBonus: 50, cost: 0}
+    ];
+    const payload = {
+        costLimit: 90, ceSlotLimit: 10, cePool, supportCEPool,
+        servantPool: [...providers, ...earners],
+        mode: 'pillar', selectedClass: '', grandServants: [],
+        currentEvents: [], baseBond: 1000, partyProviders: [], constraints: {},
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: false}
+    };
+    const pruned = optimize(payload);
+    const unpruned = optimize({...payload, prune: false});
+    assert.ok(pruned.topResults.length > 0);
+    assert.deepEqual(planSignatures(pruned), planSignatures(unpruned),
+        '15 绊 provider 与玛修状态场景下剪枝不应改变 top5');
+    assert.ok((pruned.comboPruned || 0) + (pruned.contextPruned || 0) > 0, '应触发上界剪枝');
+});
+
+// ==================== DP 可达 Cost 位图（稀疏遍历） ====================
+function planSignatures(result) {
+    return (result.topResults || []).map(row => `${row.totalScore}|${row.sig}`);
+}
+
+test('DP 可达 Cost 位图：开关切换后 top5 方案与评估计数完全一致', () => {
+    const assertBitmapEquivalent = (payload, label) => {
+        const bitmap = optimize(payload);
+        const dense = optimize({...payload, costBitmap: false});
+        assert.deepEqual(planSignatures(bitmap), planSignatures(dense), `${label}: 位图与稠密遍历的 top5 方案应完全一致`);
+        assert.equal(bitmap.evaluationCount, dense.evaluationCount, `${label}: 评估次数应一致`);
+        assert.equal(bitmap.dupSkipped, dense.dupSkipped, `${label}: 去重次数应一致`);
+        assert.equal(bitmap.contextPruned, dense.contextPruned, `${label}: 剪枝计数应一致`);
+        assert.equal(bitmap.comboPruned, dense.comboPruned, `${label}: 组合剪枝计数应一致`);
+        return bitmap;
+    };
+
+    // 多形态跨 Cost（冲突身份位 dpMaskCount>1）+ 15 绊可升级者（辐射人数维 rStateDim>1）
+    // + 15 绊不可升级 provider + 支持组合/活动 party 状态，覆盖 DP 状态各维度
+    const future15 = makeServant({id: 6001, name: 'future15', rank: 15, cost: 12, traits: ['attributeStar']});
+    future15.bondGrowth = Array.from({length: 16}, (_, i) => (i + 1) * 1000);
+    future15.friendshipExceedCount = 6;
+    const multi = makeServant({
+        id: 6002, name: 'multi', cost: 3, traits: ['attributeStar'],
+        forms: [
+            {k: 'asc0', n: '第一阶段', c: 3, t: ['attributeStar']},
+            {k: 'asc3', n: '第三阶段', c: 12, t: ['attributeStar', 'livingHuman']}
+        ]
+    });
+    const others = Array.from({length: 5}, (_, i) => makeServant({
+        id: 6003 + i, name: 'b' + i, cost: [7, 9, 12][i % 3],
+        rank: i === 0 ? 15 : 5,
+        traits: i % 2 === 0 ? ['livingHuman'] : []
+    }));
+    const cePool = [
+        {type: 'trait', trait: 'attributeStar', cost: 12},
+        {type: 'trait', trait: 'livingHuman', cost: 12},
+        {type: 'universal', universalType: 'chaldea_lunchtime', cost: 12},
+        ...Array.from({length: 2}, () => ({type: 'universal', universalType: 'bond_5_ce', cost: 12})),
+        {type: 'universal', universalType: 'hero_portrait', directBonus: 50, cost: 5}
+    ];
+    const supportCEPool = [
+        {type: 'universal', universalType: 'chaldea_teatime', ownBonusRate: 0.05, supportBonusRate: 0.15, cost: 0},
+        {type: 'trait', trait: 'attributeStar', cost: 0},
+        {type: 'universal', universalType: 'hero_portrait', directBonus: 50, cost: 0}
+    ];
+    const normalPayload = {
+        costLimit: 80, cePool, supportCEPool,
+        servantPool: [future15, multi, ...others],
+        mode: 'normal', grandServants: [], currentEvents: [],
+        baseBond: 1000, partyProviders: [{svtId: 6007, percent: 15}], constraints: {},
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    };
+    const normalRes = assertBitmapEquivalent(normalPayload, '普通多形态+辐射');
+    assert.ok(normalRes.topResults.length > 0);
+
+    // 柱子战：g 状态维（0..gStateMax 多层）与免费礼装位
+    const grandSvt = makeServant({id: 6010, name: 'grand', cost: 12, traits: ['attributeStar']});
+    grandSvt.isGrandSvt = true;
+    const pillarPayload = {
+        ...normalPayload,
+        ceSlotLimit: 8,
+        servantPool: [grandSvt, future15, multi, ...others],
+        mode: 'pillar', selectedClass: '', partyProviders: []
+    };
+    const pillarRes = assertBitmapEquivalent(pillarPayload, '柱子战多层 g');
+    assert.ok(pillarRes.topResults.length > 0);
+    // 关闭剪枝时同样应一致（覆盖 DP 在所有上下文上的完整状态空间）
+    assertBitmapEquivalent({...pillarPayload, prune: false}, '柱子战多层 g（关闭剪枝）');
+});
+
+// ==================== Cost 桶构建有界缓存 ====================
+test('Cost 桶缓存：开启/关闭结果一致，命中与容量淘汰不改变方案', () => {
+    // 5% 通用礼装（1 张）与 2.5%×2（每张 2.5%）产生相同总百分比：
+    // 当 Cost 不同但礼装效果相同时，桶构建结果相同，应命中缓存；
+    // 同时 Cost 不同使后续预算不同，验证缓存键不影响 DP/计分。
+    const servants = Array.from({length: 5}, (_, i) => makeServant({
+        id: 6500 + i, name: 'c' + i, cost: 12, traits: []
+    }));
+    const cePool = [
+        {type: 'universal', universalType: 'bond_5_ce', cost: 12},
+        {type: 'universal', universalType: 'universal_2_5', cost: 12},
+        {type: 'universal', universalType: 'universal_2_5', cost: 12}
+    ];
+    const supportCEPool = [
+        {type: 'universal', universalType: 'chaldea_lunchtime', cost: 0}
+    ];
+    const basePayload = {
+        costLimit: 60, cePool, supportCEPool, servantPool: servants,
+        mode: 'normal', grandServants: [], currentEvents: [],
+        baseBond: 1000, partyProviders: [], constraints: {},
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true},
+        prune: false
+    };
+    const off = optimize({...basePayload, bucketCache: false});
+    const on = optimize({...basePayload, bucketCache: true, bucketCacheMax: 32});
+    assert.deepEqual(planSignatures(on), planSignatures(off), 'Cost 桶缓存不应改变 top5 方案');
+    assert.equal(on.evaluationCount, off.evaluationCount, '评估次数应一致');
+    assert.equal(on.dupSkipped, off.dupSkipped, '去重次数应一致');
+    assert.ok((on.bucketCacheHits || 0) > 0, '应实际命中 Cost 桶缓存');
+    assert.equal(off.bucketCacheHits || 0, 0, '关闭缓存时不应有命中');
+    assert.ok((on.bucketCacheHits || 0) + (on.bucketCacheMisses || 0) > 0);
+
+    // 极小容量验证 FIFO 淘汰后结果仍一致
+    const tiny = optimize({...basePayload, bucketCache: true, bucketCacheMax: 1});
+    assert.deepEqual(planSignatures(tiny), planSignatures(off), '小容量淘汰后 top5 方案应一致');
+    assert.ok((tiny.bucketCacheEvicted || 0) > 0, '容量为 1 时应发生淘汰');
+
+    // 必选从者 + 活动 party provider + partyState 维度下同样不能串缓存
+    const constrained = {
+        ...basePayload,
+        constraints: {requiredServantIds: ['6500']},
+        partyProviders: [{svtId: 6501, percent: 20}]
+    };
+    const offConstrained = optimize({...constrained, bucketCache: false});
+    const onConstrained = optimize({...constrained, bucketCache: true});
+    assert.deepEqual(planSignatures(onConstrained), planSignatures(offConstrained),
+        '带必选与 party provider 时 Cost 桶缓存不应改变结果');
+    assert.equal(onConstrained.evaluationCount, offConstrained.evaluationCount);
+});
+
+// ==================== 批次编码 + 共享全局 top5 阈值 ====================
+test('批次编码与共享全局阈值：逐批协调结果与单次求解一致', () => {
+    const servants = Array.from({length: 8}, (_, i) => makeServant({
+        id: 7000 + i, name: 'batch' + i, cost: [7, 9, 12][i % 3],
+        traits: i % 2 === 0 ? ['livingHuman'] : []
+    }));
+    const cePool = [
+        {type: 'trait', trait: 'livingHuman', cost: 12},
+        {type: 'universal', universalType: 'chaldea_lunchtime', cost: 12},
+        {type: 'universal', universalType: 'bond_5_ce', cost: 12},
+        {type: 'universal', universalType: 'bond_5_ce', cost: 12},
+        {type: 'universal', universalType: 'hero_portrait', directBonus: 50, cost: 5}
+    ];
+    const supportCEPool = [
+        {type: 'universal', universalType: 'chaldea_teatime', ownBonusRate: 0.05, supportBonusRate: 0.15, cost: 0}
+    ];
+    const payload = {
+        costLimit: 70, cePool, supportCEPool, servantPool: servants,
+        mode: 'normal', grandServants: [], currentEvents: [],
+        baseBond: 1000, partyProviders: [], constraints: {},
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: true}
+    };
+    const prepared = prepareOptimization(payload);
+    assert.ok(!prepared.constraintError && !prepared.earlyResult);
+    const encoded = encodePreparedForBatches(prepared, 4);
+    assert.ok(encoded.batches.length > 1, '应切成多个批次');
+    assert.equal(encoded.base.comboCount, prepared.combos.length, 'base 应携带组合总数');
+    let decodedCombos = 0;
+    for (const batch of encoded.batches) decodedCombos += batch.offsets.length - 1;
+    assert.equal(decodedCombos, prepared.combos.length, '批次应覆盖全部组合');
+
+    const full = optimize(payload);
+    const unpruned = optimize({...payload, prune: false});
+    const coordSig = new Map();
+    const top = [];
+    const insertTop = (item, signature) => {
+        let existing = -1;
+        for (let i = 0; i < top.length; i++) if (top[i].sig === signature) { existing = i; break; }
+        if (existing >= 0) {
+            if (item.totalScore <= top[existing].totalScore) return;
+            top.splice(existing, 1);
+        }
+        if (top.length >= 5 && item.totalScore <= top[4].totalScore) return;
+        let i = 0;
+        while (i < top.length && top[i].totalScore >= item.totalScore) i++;
+        top.splice(i, 0, {sig: signature, totalScore: item.totalScore});
+        if (top.length > 5) top.length = 5;
+    };
+    let coordEvalCount = 0;
+    for (const batch of encoded.batches) {
+        const threshold = top.length >= 5 ? top[4].totalScore : null;
+        const part = optimize({
+            prepared: {...encoded.base, shardCombos: batch, initialThreshold: threshold}
+        });
+        coordEvalCount += part.evaluationCount || 0;
+        for (const item of part.topResults || []) {
+            const signature = item.sig || `${item.totalScore}`;
+            const previous = coordSig.get(signature);
+            if (!previous || item.totalScore > previous.totalScore) coordSig.set(signature, item);
+            insertTop(item, signature);
+        }
+    }
+    const coordScores = [...coordSig.values()].map(item => item.totalScore).sort((a, b) => b - a).slice(0, 5);
+    assert.deepEqual(coordScores, sortedTopScores(full), '逐批协调的 top5 分数应与单次求解一致');
+    assert.deepEqual(coordScores, sortedTopScores(unpruned), '共享阈值剪枝不应丢 top5');
+    assert.ok(coordEvalCount > 0);
 });

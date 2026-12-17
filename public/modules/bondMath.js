@@ -1,10 +1,19 @@
-import { BOND_CE_TRAIT_MAP, UNIVERSAL_BOND_CES, TEAM_SIZE, DEFAULT_BASE_BOND } from './constants.js';
+import {
+    BOND_CE_TRAIT_MAP, UNIVERSAL_BOND_CES, TEAM_SIZE, DEFAULT_BASE_BOND,
+    MASH_SERVANT_ID, MASH_PILLAR_MAIN_STORY_PERCENT
+} from './constants.js';
 import { getTraitCEBonusRate, getUniversalCEBonusValue, getCEDirectValue, matchesBondCETrait } from './bondBonusRules.js';
 import { filterServantsByCriteria, isBondPendingOpen } from './utils.js';
 import { getServantForms, findServantForm } from './servantForms.js';
 import { findExclusiveConflict } from './servantExclusion.js';
 import { computeServantPoints } from './teamBondScore.js';
 import { SEVEN_CLASSES } from './classConstraint.js';
+
+function resolveTeamMode(options) {
+    if (options && options.mode) return options.mode;
+    if (typeof window !== 'undefined' && window.currentTeamMode) return window.currentTeamMode;
+    return 'normal';
+}
 
 /**
  * 获取牵绊礼装的加成率
@@ -560,11 +569,12 @@ export function cacheBondCETraits(allServants) {
  * 队伍成员的从者 Cost：优先使用其形态 Cost（玛修灵衣可能是 16），
  * 没有 formKey 时（随机队伍）退回第一个形态 / 基础 Cost
  * @param {Object} member - { servant, formKey, isSupport }
+ * @param {string} [mode] 队伍模式；不传时页面侧回退 window.currentTeamMode
  * @returns {number}
  */
-export function getTeamMemberCost(member) {
+export function getTeamMemberCost(member, mode) {
     if (!member || !member.servant || member.isSupport) return 0;
-    const forms = getServantForms(member.servant);
+    const forms = getServantForms(member.servant, mode);
     const form = member.formKey
         ? (forms.find(item => item.k === member.formKey) || forms[0])
         : forms[0];
@@ -577,7 +587,7 @@ export function getTeamMemberCost(member) {
  *                      每个元素结构：{ servant: {...}, ce: {...}, extraCE: {...}, isSupport: boolean }
  * @returns {Object} - 包含总 cost 和详细计算信息
  */
-export function calculateTeamCost(team) {
+export function calculateTeamCost(team, mode) {
     if (!team || !Array.isArray(team)) {
         return {
             totalCost: 0,
@@ -610,7 +620,7 @@ export function calculateTeamCost(team) {
         }
 
         // 获取从者的 cost（按所选形态计算，助战为 0）
-        const servantCost = getTeamMemberCost(teamMember);
+        const servantCost = getTeamMemberCost(teamMember, mode);
 
         // 获取礼装的 cost
         let ceCost = 0;
@@ -734,8 +744,8 @@ export function validateTeam(team, mode = 'normal', selectedClass = 'saber', cla
  * @param {Array<{trait:string}>} traitCEList
  * @returns {Object} 形态对象
  */
-function pickBestFormForCraftEssences(servant, traitCEList) {
-    const forms = getServantForms(servant);
+function pickBestFormForCraftEssences(servant, traitCEList, mode) {
+    const forms = getServantForms(servant, mode);
     if (forms.length <= 1) return forms[0];
 
     let best = forms[0];
@@ -772,6 +782,10 @@ export function calculateTeamBondGain(team, userOptions = null, partyProviders =
     }
 
     const opts = userOptions || readUserOptions();
+    const mode = resolveTeamMode(opts);
+    // 终章柱子战：玛修算作第二部主线，己方编成里真有玛修时「占星的旅途」给全队 +20%
+    const mashMainStoryPercent = mode === 'pillar' && team.some(m => m && !m.isSupport && m.servant
+        && String(m.servant.id) === MASH_SERVANT_ID) ? MASH_PILLAR_MAIN_STORY_PERCENT : 0;
     const baseBond = Math.max(1, Number(opts && opts.baseBond) || DEFAULT_BASE_BOND);
     // 数组还是集合、元素是字符串还是数字都吃：在此按字符串归一
     const activeIds = new Set(Array.from((opts && opts.activeEventIds) || []).map(String));
@@ -844,8 +858,8 @@ export function calculateTeamBondGain(team, userOptions = null, partyProviders =
         const member = team[i];
         if (!member || !member.servant || member.isSupport) continue;
         const form = member.formKey
-            ? findServantForm(member.servant, member.formKey)
-            : pickBestFormForCraftEssences(member.servant, traitCEList);
+            ? findServantForm(member.servant, member.formKey, mode)
+            : pickBestFormForCraftEssences(member.servant, traitCEList, mode);
         formByIndex.set(i, form);
     }
 
@@ -963,7 +977,8 @@ export function calculateTeamBondGain(team, userOptions = null, partyProviders =
         const earnsBond = isUpgradable;
         // 浮点百分比会有 44.99999999999999 这种误差，直接 floor 会少 1 点基础羁绊；
         // 先按 1e-6 精度归一（仍保留 2.5% 这类小数加成）
-        const percentPoints = Math.round((totalCeBonus + partyPercentPoints / 100 + eventBonusPercent / 100) * 100 * 1e6) / 1e6;
+        const percentPoints = Math.round((totalCeBonus + partyPercentPoints / 100 + eventBonusPercent / 100
+            + mashMainStoryPercent / 100) * 100 * 1e6) / 1e6;
         // 固定值（英灵肖像 +50）在位次倍率之后结算，不会被前排/助战倍率放大
         const points = earnsBond
             ? computeServantPoints({
@@ -976,7 +991,8 @@ export function calculateTeamBondGain(team, userOptions = null, partyProviders =
             : 0;
 
         // 兼容旧的"倍率"显示口径
-        let finalBondGain = (1 + totalCeBonus + svtBond15Bonus + partyPercentPoints / 100 + eventBonusPercent / 100) * finalMultiplier;
+        let finalBondGain = (1 + totalCeBonus + svtBond15Bonus + partyPercentPoints / 100 + eventBonusPercent / 100
+            + mashMainStoryPercent / 100) * finalMultiplier;
         if (!earnsBond) finalBondGain = 0;
 
         adjustedTotalBondGain += finalBondGain;
@@ -1006,6 +1022,7 @@ export function calculateTeamBondGain(team, userOptions = null, partyProviders =
             points: earnsBond ? points : 0,
             bond15Bonus: svtBond15Bonus,
             eventBonus: eventBonusPercent / 100,
+            mainStoryBonus: mashMainStoryPercent / 100,
             finalBondGain
         });
     }
