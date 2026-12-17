@@ -9,8 +9,44 @@ const config = require('../../config');
 const capture = require('../capture');
 const {extractTopLoginTime, formatTopLoginTime} = require('../toploginTime');
 const {loadBondCECatalog} = require('../bondCEs');
+const localConfig = require('../localConfig');
+const {copyLatestToploginData} = require('../downloadServantData');
 
 const router = express.Router();
+
+// 本地配置：只保存在被 git 忽略的 config.local.json 中，配置项默认为空
+router.get('/local-config', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(localConfig.get());
+});
+
+router.post('/local-config', async (req, res) => {
+    try {
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const previousTopLoginDir = localConfig.get().topLoginDir;
+        const saved = await localConfig.save({
+            topLoginDir: body.topLoginDir,
+            adbPath: body.adbPath
+        });
+        let userDataUpdated = false;
+        if (saved.topLoginDir && saved.topLoginDir !== previousTopLoginDir) {
+            userDataUpdated = await copyLatestToploginData();
+            if (userDataUpdated) invalidateUserDataCaches();
+        }
+        res.json({...saved, userDataUpdated});
+    } catch (error) {
+        console.error('保存本地配置失败:', error);
+        res.status(500).json({error: `保存本地配置失败：${error.message}`});
+    }
+});
+
+function sendCaptureError(res, error) {
+    const status = error && error.code === 'CONFIG_MISSING' ? 400 : 500;
+    res.status(status).json({
+        error: error.message,
+        ...(error && error.code ? {code: error.code} : {})
+    });
+}
 
 // 数据类接口允许浏览器重验证：内容未变时直接 304 复用本地副本，省掉整包重传
 function allowRevalidation(res) {
@@ -923,7 +959,7 @@ router.get('/capture/device', async (req, res) => {
     try {
         res.json(await capture.detectDevices());
     } catch (error) {
-        res.status(500).json({error: error.message});
+        sendCaptureError(res, error);
     }
 });
 
@@ -933,7 +969,7 @@ router.post('/capture/cert', async (req, res) => {
         const serial = req.body && req.body.serial;
         res.json(await capture.installCertificate(serial));
     } catch (error) {
-        res.status(500).json({error: error.message});
+        sendCaptureError(res, error);
     }
 });
 
@@ -943,7 +979,7 @@ router.post('/capture/start', async (req, res) => {
         const serial = req.body && req.body.serial;
         res.json(await capture.startCapture(serial, invalidateUserDataCaches));
     } catch (error) {
-        res.status(500).json({error: error.message});
+        sendCaptureError(res, error);
     }
 });
 
@@ -952,7 +988,7 @@ router.post('/capture/stop', async (req, res) => {
     try {
         res.json(await capture.stopCapture());
     } catch (error) {
-        res.status(500).json({error: error.message});
+        sendCaptureError(res, error);
     }
 });
 

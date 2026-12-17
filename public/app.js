@@ -1756,6 +1756,174 @@ if (teamBondPanel) {
 // 暴露刷新数据方法至全局，供组队规划器同步使用
 window.refreshServantsData = refreshServantsData;
 
+// ==================== 本地配置（config.local.json，不入库） ====================
+let localConfigState = {topLoginDir: '', adbPath: '', initialSetupDone: false};
+let localConfigLoaded = false;
+
+function setLocalConfigNotice(message, isError = false) {
+    const notice = document.getElementById('local-config-notice');
+    if (!notice) return;
+    notice.textContent = message;
+    notice.style.color = isError ? '#b02a37' : '#495057';
+}
+
+async function loadLocalConfig(force = false) {
+    if (localConfigLoaded && !force) return localConfigState;
+    const response = await fetch('/api/local-config', {cache: 'no-store'});
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `加载本地配置失败（${response.status}）`);
+    localConfigState = {
+        topLoginDir: typeof data.topLoginDir === 'string' ? data.topLoginDir : '',
+        adbPath: typeof data.adbPath === 'string' ? data.adbPath : '',
+        initialSetupDone: data.initialSetupDone === true
+    };
+    localConfigLoaded = true;
+    return localConfigState;
+}
+
+async function openLocalConfigModal(options = {}) {
+    const modal = document.getElementById('local-config-modal');
+    if (!modal) return;
+    let config = options.config || null;
+    if (!config) {
+        try {
+            config = await loadLocalConfig(true);
+        } catch (err) {
+            config = localConfigState;
+            console.warn('加载本地配置失败:', err.message);
+        }
+    }
+    const topLoginInput = document.getElementById('local-config-toplogin');
+    const adbInput = document.getElementById('local-config-adb');
+    if (topLoginInput) topLoginInput.value = config.topLoginDir || '';
+    if (adbInput) adbInput.value = config.adbPath || '';
+    if (options.notice) {
+        setLocalConfigNotice(options.notice, true);
+    } else if (!config.initialSetupDone) {
+        setLocalConfigNotice('首次使用提示：以下配置均为可选，仅保存在本机 config.local.json 中，不会提交到 Git。');
+    } else {
+        setLocalConfigNotice('以下配置仅保存在本机 config.local.json 中，不会提交到 Git；均为可选，未配置时相关功能会提示。');
+    }
+    modal.classList.add('open');
+    modal.setAttribute('aria-hidden', 'false');
+    const focusId = options.focusField === 'adbPath'
+        ? 'local-config-adb'
+        : (options.focusField === 'topLoginDir' ? 'local-config-toplogin' : null);
+    if (focusId) {
+        setTimeout(() => {
+            const input = document.getElementById(focusId);
+            if (input) input.focus();
+        }, 0);
+    }
+}
+
+function hideLocalConfigModal() {
+    const modal = document.getElementById('local-config-modal');
+    if (!modal) return;
+    modal.classList.remove('open');
+    modal.setAttribute('aria-hidden', 'true');
+}
+
+async function closeLocalConfigModal() {
+    hideLocalConfigModal();
+    // 首次配置弹窗被关闭/稍后配置时也写入 initialSetupDone，避免每次打开页面都自动弹出
+    if (!localConfigState.initialSetupDone) {
+        try {
+            const response = await fetch('/api/local-config', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({})
+            });
+            const data = await response.json().catch(() => ({}));
+            if (response.ok) {
+                localConfigState = {
+                    topLoginDir: typeof data.topLoginDir === 'string' ? data.topLoginDir : localConfigState.topLoginDir,
+                    adbPath: typeof data.adbPath === 'string' ? data.adbPath : localConfigState.adbPath,
+                    initialSetupDone: true
+                };
+                localConfigLoaded = true;
+            }
+        } catch (err) {
+            console.warn('标记本地配置已关闭失败:', err.message);
+        }
+    }
+}
+
+async function saveLocalConfig() {
+    const saveButton = document.getElementById('local-config-save');
+    const topLoginInput = document.getElementById('local-config-toplogin');
+    const adbInput = document.getElementById('local-config-adb');
+    const topLoginDir = topLoginInput ? topLoginInput.value.trim() : '';
+    const adbPath = adbInput ? adbInput.value.trim() : '';
+    if (saveButton) saveButton.disabled = true;
+    try {
+        const response = await fetch('/api/local-config', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({topLoginDir, adbPath})
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || `保存失败（${response.status}）`);
+        localConfigState = {
+            topLoginDir: typeof data.topLoginDir === 'string' ? data.topLoginDir : topLoginDir,
+            adbPath: typeof data.adbPath === 'string' ? data.adbPath : adbPath,
+            initialSetupDone: true
+        };
+        localConfigLoaded = true;
+        hideLocalConfigModal();
+        if (data.userDataUpdated) {
+            alert('本地配置已保存，账号数据已更新，页面将刷新以加载新数据');
+            location.reload();
+        }
+    } catch (err) {
+        setLocalConfigNotice(`保存失败：${err.message}`, true);
+    } finally {
+        if (saveButton) saveButton.disabled = false;
+    }
+}
+
+function initLocalConfigModalEvents() {
+    const modal = document.getElementById('local-config-modal');
+    if (!modal) return;
+    document.getElementById('local-config-btn')?.addEventListener('click', () => {
+        void openLocalConfigModal();
+    });
+    document.getElementById('local-config-close')?.addEventListener('click', () => {
+        void closeLocalConfigModal();
+    });
+    document.getElementById('local-config-cancel')?.addEventListener('click', () => {
+        void closeLocalConfigModal();
+    });
+    document.getElementById('local-config-save')?.addEventListener('click', () => {
+        void saveLocalConfig();
+    });
+    modal.querySelector('.capture-modal-overlay')?.addEventListener('click', () => {
+        void closeLocalConfigModal();
+    });
+}
+
+async function initLocalConfig() {
+    initLocalConfigModalEvents();
+    try {
+        const config = await loadLocalConfig(true);
+        if (!config.initialSetupDone) {
+            await openLocalConfigModal({config});
+        }
+    } catch (err) {
+        console.warn('初始化本地配置失败:', err.message);
+    }
+}
+
+function handleCaptureConfigError(err, actionName) {
+    if (!err || err.code !== 'CONFIG_MISSING') return false;
+    captureLog(`${actionName}需要先配置 ADB 路径。`);
+    void openLocalConfigModal({
+        focusField: 'adbPath',
+        notice: `${err.message || '请先在本地配置中填写 ADB 路径。'}（保存后请重新操作）`
+    });
+    return true;
+}
+
 // ==================== 用户数据导入 / 抓包 ====================
 let captureSerial = null;
 let captureTimer = null;
@@ -1779,7 +1947,11 @@ function setCaptureBusy(busy) {
 async function captureApi(url, options) {
     const response = await fetch(url, options);
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || `请求失败（${response.status}）`);
+    if (!response.ok) {
+        const error = new Error(data.error || `请求失败（${response.status}）`);
+        error.code = data.code || null;
+        throw error;
+    }
     return data;
 }
 
@@ -1856,8 +2028,10 @@ async function detectCaptureDevice() {
             : (device.cert && device.cert.error ? `证书检测失败：${device.cert.error}` : '证书未安装');
         captureLog(`检测到 ${devices.length} 台设备，使用 ${captureSerial}；${certText}`);
     } catch (err) {
-        captureLog(`检测失败：${err.message}`);
-        setCaptureCertStatus(null);
+        if (!handleCaptureConfigError(err, '检测设备')) {
+            captureLog(`检测失败：${err.message}`);
+            setCaptureCertStatus(null);
+        }
     } finally {
         setCaptureBusy(false);
     }
@@ -1961,7 +2135,9 @@ function initUserDataTools() {
             captureLog(`证书安装完成：${data.hash}`);
             setCaptureCertStatus(data.cert || {installed: true, hash: data.hash});
         } catch (err) {
-            captureLog(`安装证书失败：${err.message}`);
+            if (!handleCaptureConfigError(err, '安装证书')) {
+                captureLog(`安装证书失败：${err.message}`);
+            }
         } finally {
             setCaptureBusy(false);
         }
@@ -1985,7 +2161,9 @@ function initUserDataTools() {
             captureLog('抓包已启动，请在设备上打开游戏并登录');
             pollCaptureStatus();
         } catch (err) {
-            captureLog(`启动抓包失败：${err.message}`);
+            if (!handleCaptureConfigError(err, '启动抓包')) {
+                captureLog(`启动抓包失败：${err.message}`);
+            }
         } finally {
             setCaptureBusy(false);
         }
@@ -2004,4 +2182,4 @@ function initUserDataTools() {
 }
 
 initUserDataTools();
-
+initLocalConfig();

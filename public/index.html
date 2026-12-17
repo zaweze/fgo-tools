@@ -227,6 +227,7 @@
                 <button id="reset-filters" class="reset">重置筛选</button>
                 <button id="team-bond-planner-btn" class="team-bond-planner">组队牵绊规划</button>
                 <div class="filter-actions-right">
+                    <button id="local-config-btn" class="user-data">本地配置</button>
                     <button id="import-user-data-btn" class="user-data">导入用户数据</button>
                     <button id="capture-user-data-btn" class="user-data">用户数据抓包</button>
                 </div>
@@ -648,6 +649,32 @@
             </ol>
         </details>
         <pre id="capture-log" class="capture-log"></pre>
+    </div>
+</div>
+
+<!-- 本地配置弹窗 -->
+<div id="local-config-modal" class="capture-modal local-config-modal" aria-hidden="true">
+    <div class="capture-modal-overlay"></div>
+    <div class="capture-modal-content local-config-modal-content">
+        <div class="capture-modal-header">
+            <h3>本地配置</h3>
+            <button id="local-config-close" class="capture-close" title="关闭">×</button>
+        </div>
+        <p id="local-config-notice" class="local-config-hint">以下配置仅保存在本机 config.local.json 中，不会提交到 Git；均为可选，未配置时相关功能会提示。</p>
+        <div class="local-config-field">
+            <label for="local-config-toplogin">账号数据目录（可选）</label>
+            <input id="local-config-toplogin" type="text" autocomplete="off" placeholder="填写包含 topLogin JSON 的本地/共享目录路径">
+            <p class="local-config-field-note">用于启动或保存配置时同步最新账号数据；留空则跳过自动同步，也可随时通过页面导入账号数据。</p>
+        </div>
+        <div class="local-config-field">
+            <label for="local-config-adb">ADB 路径（可选）</label>
+            <input id="local-config-adb" type="text" autocomplete="off" placeholder="填写 adb.exe 的完整路径">
+            <p class="local-config-field-note">用于「用户数据抓包」检测设备与安装证书；未配置时使用该功能会提示回来填写。</p>
+        </div>
+        <div class="capture-actions local-config-actions">
+            <button id="local-config-save" class="capture-btn primary">保存</button>
+            <button id="local-config-cancel" class="capture-btn">稍后配置</button>
+        </div>
     </div>
 </div>
 

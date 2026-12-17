@@ -7,6 +7,7 @@ const zlib = require('zlib');
 const {pipeline, Transform} = require('stream');
 const {StringDecoder} = require('string_decoder');
 const config = require('../config');
+const localConfig = require('./localConfig');
 const {extractTopLoginTime, formatTopLoginTime} = require('./toploginTime');
 const {buildBondCECatalog} = require('./bondCEs');
 
@@ -945,14 +946,19 @@ function isBase64Content(content) {
 // 从配置目录查找并复制最新的toplogin.json文件
 async function copyLatestToploginData() {
     try {
-        const userToploginDir = config.paths.userToploginDir;
+        const userToploginDir = localConfig.get().topLoginDir;
+
+        if (!userToploginDir) {
+            console.log('未配置账号数据目录，跳过自动同步（可在页面「本地配置」中填写）');
+            return false;
+        }
 
         // 检查用户数据目录是否存在
         try {
             await fsp.access(userToploginDir);
         } catch {
-            console.log(`用户数据目录不存在: ${userToploginDir}（如需自定义请设置环境变量 TOPLOGIN_DIR）`);
-            return;
+            console.log(`账号数据目录不存在或无法访问: ${userToploginDir}（可在页面「本地配置」中修改）`);
+            return false;
         }
 
         // 读取目录中的所有文件
@@ -963,7 +969,7 @@ async function copyLatestToploginData() {
 
         if (toploginFiles.length === 0) {
             console.log('在用户数据目录中未找到toplogin.json相关文件');
-            return;
+            return false;
         }
 
         // 按修改时间排序，找到最新的文件
@@ -1050,13 +1056,15 @@ async function copyLatestToploginData() {
         }
         if (localTime && localTime >= shareTime) {
             console.log(`本地用户数据（${formatTopLoginTime(localTime)}）不比共享目录最新文件（${formatTopLoginTime(shareTime)}）旧，跳过覆盖`);
-            return;
+            return false;
         }
 
         await fsp.writeFile(targetPath, textToWrite, 'utf8');
         console.log(`toplogin.json 已更新为 ${formatTopLoginTime(shareTime)}${localTime ? `（原 ${formatTopLoginTime(localTime)}）` : ''}`);
+        return true;
     } catch (error) {
         console.error('复制 toplogin.json文件时出错:', error.message);
+        return false;
     }
 }
 
@@ -1120,4 +1128,4 @@ function startFullDataUpdater() {
     fullDataTimer = setInterval(() => updateFullDataOnce(), intervalMinutes * 60 * 1000);
 }
 
-module.exports = {downloadAllData, startFullDataUpdater, buildServantForms, generateConsolidatedData};
+module.exports = {downloadAllData, startFullDataUpdater, buildServantForms, generateConsolidatedData, copyLatestToploginData};

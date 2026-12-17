@@ -7,9 +7,9 @@ const zlib = require('zlib');
 const {Proxy} = require('http-mitm-proxy');
 const forge = require('node-forge');
 const config = require('../config');
+const localConfig = require('./localConfig');
 
 const captureConfig = config.capture || {};
-const ADB_PATH = captureConfig.adbPath;
 const PROXY_PORT = Number(captureConfig.proxyPort) || 8899;
 const DATA_DIR = path.join(__dirname, '../data');
 const CAPTURE_DIR = path.join(DATA_DIR, 'capture');
@@ -54,9 +54,37 @@ function resetLog() {
     state.log = [];
 }
 
+function configMissingError(message) {
+    const error = new Error(message);
+    error.code = 'CONFIG_MISSING';
+    return error;
+}
+
+function getAdbPath() {
+    return localConfig.get().adbPath || '';
+}
+
+function requireAdbPath() {
+    const adbPath = getAdbPath();
+    if (!adbPath) {
+        throw configMissingError('尚未配置 ADB 路径，请先在「本地配置」中填写');
+    }
+    if (!fs.existsSync(adbPath)) {
+        throw configMissingError(`ADB 路径不存在：${adbPath}，请检查「本地配置」`);
+    }
+    return adbPath;
+}
+
 function adb(args, options = {}) {
     return new Promise((resolve, reject) => {
-        execFile(ADB_PATH, args, {
+        let adbPath;
+        try {
+            adbPath = requireAdbPath();
+        } catch (error) {
+            reject(error);
+            return;
+        }
+        execFile(adbPath, args, {
             timeout: options.timeout || 30000,
             windowsHide: true,
             maxBuffer: 32 * 1024 * 1024,
@@ -73,9 +101,7 @@ function adb(args, options = {}) {
 }
 
 async function detectDevices() {
-    if (!ADB_PATH || !fs.existsSync(ADB_PATH)) {
-        throw new Error(`未找到 adb，请检查 config.capture.adbPath（当前：${ADB_PATH || '未配置'}）`);
-    }
+    const adbPath = requireAdbPath();
     const {stdout} = await adb(['devices', '-l']);
     const devices = stdout
         .split(/\r?\n/)
@@ -99,7 +125,7 @@ async function detectDevices() {
         device.cert = await checkCertificateInstalled(device.serial);
     }));
     return {
-        adbPath: ADB_PATH,
+        adbPath,
         devices: onlineDevices,
         all: devices
     };

@@ -2618,6 +2618,54 @@ h1 {
     display: block;
 }
 
+.capture-modal.local-config-modal {
+    z-index: 10001;
+}
+
+.local-config-modal-content {
+    width: min(560px, 92vw);
+}
+
+.local-config-hint {
+    margin: 0 0 12px;
+    font-size: 12px;
+    line-height: 1.6;
+    color: #495057;
+}
+
+.local-config-field {
+    margin-bottom: 12px;
+}
+
+.local-config-field label {
+    display: block;
+    margin-bottom: 4px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #343a40;
+}
+
+.local-config-field input {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid #ced4da;
+    border-radius: 4px;
+    font-size: 13px;
+}
+
+.local-config-field-note {
+    margin: 4px 0 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: #868e96;
+}
+
+.local-config-actions {
+    margin-top: 14px;
+    margin-bottom: 0;
+}
+
 .capture-modal-overlay {
     position: absolute;
     inset: 0;

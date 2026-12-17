@@ -34,7 +34,7 @@
   服务端在 `/api/event-detail/:id` 返回 `partyBonus`，前端存入 `window.currentEvents`。
 - **牵绊规则**：支持 10 级初始上限、上限突破、15 绊（满绊/待开放）与 16 绊上限建模；达到当前上限的成员不赚自身牵绊，15 绊成员为队友提供 +25% 辐射。
 - **柱子战**：第二部终章模式下玛修算主线，系统强制 `cos:800190`（Cost 16），己方编成含玛修时全队 +20%（借来的不算）。
-- **账号数据**：`data/toplogin.json`（默认读取 `TOPLOGIN_DIR` 共享目录）提供持有从者、Cost 上限、牵绊等级等；支持页面导入 JSON/Base64 与 Android 抓包写入。
+- **账号数据**：`data/toplogin.json` 提供持有从者、Cost 上限、牵绊等级等；支持页面导入 JSON/Base64 与 Android 抓包写入。账号数据目录、ADB 路径等本机相关配置保存在根目录 `config.local.json`（Git 忽略，默认为空），通过页面「本地配置」弹窗填写；首次使用自动弹出，缺少配置时相关功能会提示。
 - **CN/JP 礼装目录**：`data/bond_ces.json` 由生成脚本产出；CN/JP 服务器切换仍待实现（TODO P1）。
 
 ## 3. 羁绊评分规范
@@ -103,6 +103,7 @@ total         = Σ points_s
 
 - 页面：[index.html](../public/index.html)、[app.js](../public/app.js)（图鉴）、[teamBondPlanner.js](../public/teamBondPlanner.js)（组队面板与 Worker 调度）。
 - 模式：通常 / 冠位戴冠战 / 第二部终章柱子战；支持 6 槽拖动交换、槽位锁定、职业/活动/从者/礼装筛选与牵绊可升级开关。
+- 本地配置：页面「本地配置」按钮与首次使用自动弹窗通过 `/api/local-config` 读写 `config.local.json`（账号数据目录、ADB 路径，默认为空）；抓包缺少 ADB 配置时返回 `CONFIG_MISSING` 并引导到配置弹窗。
 - Worker 消息：
   - 准备：`{action:'prepare', payload, batchSize}` → `{status:'prepared', data:{base, batches}}`（或 `constraintError` / `earlyResult`）；
   - 会话：`{action:'init', payload:{prepared: base}}`、`{action:'calculateBatch', batchId, payload:{shardCombos, initialThreshold}}`；
@@ -111,6 +112,6 @@ total         = Σ points_s
 
 ## 6. 测试与验收
 
-- `npm test`（`node --test "test/**/*.test.mjs"`）当前 114 项通过。覆盖：评分/礼装规则/形态/筛选/排除、暴力枚举对照、分片与准备编码、优化器开关对照（上界剪枝、位图、桶缓存）、戴冠/柱子战、provider/锁位/身份位、16 绊上限、批次编码与共享阈值协调、Worker 会话协议。
+- `npm test`（`node --test "test/**/*.test.mjs"`）当前 116 项通过。覆盖：评分/礼装规则/形态/筛选/排除、暴力枚举对照、分片与准备编码、优化器开关对照（上界剪枝、位图、桶缓存）、戴冠/柱子战、provider/锁位/身份位、16 绊上限、批次编码与共享阈值协调、Worker 会话协议、本地配置持久化/归一化。
 - 性能基准：`node test/bench-optimizer.mjs`（支持 `--mode normal|grand|pillar|all`、`--combos`、`--prune`、`--costbitmap`、`--bucketcache`、`--shards`、`--parallel`、`--batched`、`--batchsize`、`--upgradable`、`--prepare-only`）。
 - 验收要点：三模式 top5 正确；剪枝开启/关闭 top5 一致；Worker 与页面精确分一致（`__scoreMismatch` 为空）；约束不可满足时返回 `constraintError`。

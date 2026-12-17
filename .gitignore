@@ -5,6 +5,8 @@ node_modules/
 .vscode/  
 .npm/  
 .env  
+config.local.json
+config.local.json.tmp
 dist/  
 build/  
 .DS_Store  

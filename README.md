@@ -52,11 +52,16 @@ npm test
 | `PORT` | 服务端口，默认 `3001` |
 | `BIND_HOST` | 监听地址，默认 `0.0.0.0`；只允许本机访问可设为 `127.0.0.1` |
 | `OPEN_BROWSER` | 启动后是否自动打开浏览器；`0` 关闭、`1` 强制开启，`npm run dev`（nodemon）默认不打开 |
-| `TOPLOGIN_DIR` | 账号数据目录，默认 `//localhost/toplogin` |
-| `ADB_PATH` | 抓包使用的 adb 路径 |
 | `CAPTURE_PROXY_PORT` | 抓包代理端口，默认 `8899` |
 
 > 服务默认监听所有网卡，供局域网访问；没有鉴权，写接口（标记升满、导入/抓包）请只在可信网络内暴露。
+
+首次打开页面会自动弹出「本地配置」弹窗，也可随时点击页面上的「本地配置」按钮修改：
+
+- **账号数据目录**（可选）：包含 `topLogin` JSON 的本地或共享目录，用于同步账号数据。
+- **ADB 路径**（可选）：抓包使用的 `adb.exe` 路径，用于检测设备与安装证书。
+
+配置保存在项目根目录的 `config.local.json`，已被 Git 忽略；默认为空，不要求必须填写，相关功能缺少配置时会提示。
 
 ## 🔧 实现细节
 
@@ -83,7 +88,7 @@ npm test
 
 ### 测试与基准
 
-- `npm test`（`node:test`）当前 114 项通过，覆盖评分、礼装规则、形态、暴力枚举对照、分片/批次协调、Worker 会话协议、戴冠/柱子战与剪枝开关一致性。
+- `npm test`（`node:test`）当前 116 项通过，覆盖评分、礼装规则、形态、暴力枚举对照、分片/批次协调、Worker 会话协议、本地配置归一化/持久化、戴冠/柱子战与剪枝开关一致性。
 - `test/bench-optimizer.mjs` 等脚本可复现性能基线；优化记录见 [优化器性能优化记录](docs/optimizer-performance-borrowings.md)。
 
 ## 📁 项目结构
@@ -120,6 +125,7 @@ npm test
 │   ├── optimizer-performance-borrowings.md
 │   └── TODO.md
 ├── config.js                      # 进程级配置
+├── config.local.json              # 本机配置（不入库，首次使用页面弹窗生成）
 └── package.json
 ```
 
@@ -159,7 +165,3 @@ npm test
 
 本项目采用 [GNU Affero General Public License v3.0 或更新版本](LICENSE)（AGPL-3.0-or-later）许可。
 Copyright (C) 2026 zaweze.
-
----
-
-*Inspired by the Grand Order community.*

@@ -1,6 +1,6 @@
 module.exports = {
     // 静态资源版本号
-    assetVersion: '70',
+    assetVersion: '71',
 
     // 服务器配置
     server: {
@@ -64,12 +64,9 @@ module.exports = {
         dataDir: '../data',
         servantDetailsDir: '../data/servant_details',
         publicDir: '../public',
-        imagesDir: '../public/images/servants',
-        // 用户数据共享目录；换机器/换网段时用 TOPLOGIN_DIR 覆盖
-        userToploginDir: process.env.TOPLOGIN_DIR || '//localhost/toplogin'
+        imagesDir: '../public/images/servants'
     },
     capture: {
-        adbPath: process.env.ADB_PATH || 'adb',
         proxyPort: Number(process.env.CAPTURE_PROXY_PORT) || 8899
     }
 };
