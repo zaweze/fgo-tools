@@ -1,11 +1,32 @@
 import { BOND_CE_TRAIT_MAP, traitNameMap } from './modules/constants.js';
 import { filterServantsByCriteria, servantComparator, getAllServantTraits, getTraitDisplayName, getTraitTooltipHTML, getValidCostumes, getBondOpenCap, isBondPendingOpen, getBondMarkTarget } from './modules/utils.js';
-import { cacheBondCETraits } from './modules/bondMath.js';
+import { cacheBondCETraits, getTraitCEChoices } from './modules/bondMath.js';
 import { markServantBond, unmarkServantBond, confirmThenRun } from './modules/friendshipApi.js';
 
 // 全局变量
 export let allServants = [];
 window.allServants = allServants;
+let currentGameServer = 'CN';
+window.currentGameServer = currentGameServer;
+let appDataReady = false;
+let serverSwitchToken = 0;
+let eventsLoadToken = 0;
+let catalogLoadToken = 0;
+
+function serverQuery(server = currentGameServer) {
+    return `?server=${encodeURIComponent(server)}`;
+}
+
+function prepareServantList(servants) {
+    return servants.map(servant => {
+        const extractedTraits = getAllServantTraits(servant);
+        servant._cachedTraits = extractedTraits.traits;
+        servant._cachedTraitSources = extractedTraits.traitSources;
+        servant._searchString = `${servant.id}|${servant.collectionNo}|${servant.name}`.toLowerCase();
+        return servant;
+    });
+}
+
 let filteredServants = [];
 let currentPage = 1;
 const itemsPerPage = 50;
@@ -63,7 +84,7 @@ window.showPage = showPage;
 function initApp() {
     // 加载从者数据和用户数据
     Promise.all([
-        fetch('/api/servants').then(response => response.json()),
+        fetch(`/api/servants${serverQuery(currentGameServer)}`).then(response => response.json()),
         fetch('/api/user').then(response => response.json()).catch(err => {
             console.warn('加载用户数据失败:', err.message);
             return null; // 返回 null 表示用户数据加载失败
@@ -72,13 +93,7 @@ function initApp() {
         .then(([servants, user]) => {
             if (servants && Array.isArray(servants)) {
                 // 预计算和缓存数据，提升筛选和搜索性能
-                allServants = servants.map(servant => {
-                    const extractedTraits = getAllServantTraits(servant);
-                    servant._cachedTraits = extractedTraits.traits;
-                    servant._cachedTraitSources = extractedTraits.traitSources;
-                    servant._searchString = `${servant.id}|${servant.collectionNo}|${servant.name}`.toLowerCase();
-                    return servant;
-                });
+                allServants = prepareServantList(servants);
                 window.allServants = allServants;
                 filteredServants = [...allServants]; // 初始时显示所有从者
 
@@ -117,10 +132,12 @@ function initApp() {
                 }
 
                 // 加载完整羁绊礼装目录，供助战礼装池/约束使用
-                loadBondCECatalog();
+                loadBondCECatalog(currentGameServer);
 
                 // 加载活动信息（保证此时从者数据已完全载入内存）
-                loadCurrentEvents();
+                loadCurrentEvents(currentGameServer);
+                appDataReady = true;
+                updateServerSwitchButtons();
             } else {
                 const errorMsg = (servants && servants.error) ? servants.error : '返回的从者数据格式不正确';
                 throw new Error(errorMsg);
@@ -151,6 +168,8 @@ function initApp() {
     if (teamBondPanelToggleBtn) {
         teamBondPanelToggleBtn.addEventListener('click', toggleTeamBondPanel);
     }
+
+    initServerSwitches();
 
     // 新增：为从者列表容器绑定“标记升满”与“撤销”的事件委托
     const servantListContainer = document.getElementById('servant-list');
@@ -210,13 +229,133 @@ function initApp() {
     }
 }
 
+function updateServerSwitchButtons() {
+    document.querySelectorAll('.server-switch .server-tab').forEach(button => {
+        button.classList.toggle('active', button.dataset.server === currentGameServer);
+        button.disabled = !appDataReady;
+    });
+}
+
+function initServerSwitches() {
+    document.querySelectorAll('.server-switch').forEach(container => {
+        if (container._serverSwitchBound) return;
+        container._serverSwitchBound = true;
+        container.querySelectorAll('.server-tab').forEach(button => {
+            button.addEventListener('click', () => {
+                switchGameServer(button.dataset.server);
+            });
+        });
+    });
+    updateServerSwitchButtons();
+}
+
+const FILTER_CONTAINER_KEYS = {
+    'class-filters': 'classes',
+    'rarity-filters': 'rarities',
+    'gender-filters': 'genders',
+    'chaotic-alignments-filters': 'chaoticAlignments',
+    'other-alignments-filters': 'otherAlignments',
+    'attributes-filters': 'attributes',
+    'other-traits-filters': 'otherTraits',
+    'bond-ce-filters': 'bondCe',
+    'owned-filters': 'owned',
+    'friendship-upgrade-filters': 'friendshipUpgrade'
+};
+
+function restoreFilterSelectionUI() {
+    document.querySelectorAll('.filter-options').forEach(container => {
+        const key = FILTER_CONTAINER_KEYS[container.id];
+        if (!key || !filters[key]) return;
+        container.querySelectorAll('.filter-option').forEach(option => {
+            option.classList.toggle('selected', filters[key].has(option.dataset.value));
+        });
+    });
+}
+
+// 图鉴「牵绊礼装特性」筛选项随当前服务器礼装目录更新（日服新增中立/剑阶/杀阶/狂阶等）
+function syncBondCEFilterOptions() {
+    const container = document.getElementById('bond-ce-filters');
+    if (!container) return;
+    const actions = container.querySelector('.filter-actions-inline');
+    const choices = getTraitCEChoices();
+    const available = new Set(choices.map(choice => choice.key));
+    for (const selectedKey of [...filters.bondCe]) {
+        if (!available.has(selectedKey)) filters.bondCe.delete(selectedKey);
+    }
+    container.innerHTML = '';
+    if (actions) container.appendChild(actions);
+    choices.forEach(choice => {
+        const option = document.createElement('div');
+        option.className = 'filter-option';
+        option.dataset.value = choice.key;
+        option.textContent = choice.name;
+        if (filters.bondCe.has(choice.key)) option.classList.add('selected');
+        container.appendChild(option);
+    });
+    bindFilterEventsForContainer(container, 'bondCe');
+}
+
+async function switchGameServer(requestedServer) {
+    const nextServer = requestedServer === 'JP' ? 'JP' : 'CN';
+    if (!appDataReady || nextServer === currentGameServer) return;
+    const previousServer = currentGameServer;
+    currentGameServer = nextServer;
+    window.currentGameServer = nextServer;
+    updateServerSwitchButtons();
+    const token = ++serverSwitchToken;
+    try {
+        const response = await fetch(`/api/servants${serverQuery(nextServer)}`, {cache: 'no-cache'});
+        if (!response.ok) {
+            const errorBody = await response.json().catch(() => ({}));
+            throw new Error(errorBody.error || `HTTP ${response.status}`);
+        }
+        const servants = await response.json();
+        if (token !== serverSwitchToken) return;
+        if (!Array.isArray(servants)) throw new Error('返回的从者数据格式不正确');
+
+        allServants = prepareServantList(servants);
+        window.allServants = allServants;
+        filteredServants = [...allServants];
+        collectTraits();
+        populateFilters();
+        bindFilterEventsForContainer(classFiltersContainer, 'classes');
+        bindFilterEventsForContainer(otherTraitsFiltersContainer, 'otherTraits');
+        restoreFilterSelectionUI();
+        cacheBondCETraits(allServants);
+        applyFilters();
+
+        await Promise.all([
+            loadBondCECatalog(nextServer),
+            loadCurrentEvents(nextServer)
+        ]);
+        if (token !== serverSwitchToken) return;
+        if (typeof window.refreshPlannerAfterGameServerChange === 'function') {
+            window.refreshPlannerAfterGameServerChange();
+        }
+    } catch (err) {
+        if (token !== serverSwitchToken) return;
+        console.error('切换服务器数据失败:', err);
+        currentGameServer = previousServer;
+        window.currentGameServer = previousServer;
+        updateServerSwitchButtons();
+        alert(`切换服务器数据失败：${err.message}`);
+    }
+}
+
 // 加载完整羁绊礼装目录（助战礼装池使用，失败时保留内置回退池）
-function loadBondCECatalog() {
-    fetch('/api/bond-ces')
+function loadBondCECatalog(server = currentGameServer) {
+    const token = ++catalogLoadToken;
+    return fetch(`/api/bond-ces${serverQuery(server)}`)
         .then(res => res.ok ? res.json() : null)
         .then(catalog => {
+            if (token !== catalogLoadToken || currentGameServer !== server) return;
             if (catalog && Array.isArray(catalog.types)) {
                 window.bondCECatalog = catalog;
+                cacheBondCETraits(allServants);
+                syncBondCEFilterOptions();
+                if (typeof window.initPlannerTraitCEOptions === 'function') {
+                    window.initPlannerTraitCEOptions();
+                }
             }
         })
         .catch(() => {
@@ -226,16 +365,18 @@ function loadBondCECatalog() {
 
 // 异步获取当前进行的活动并渲染到左侧边栏并加载加成从者
 // 异步获取当前进行的活动并渲染到左侧边栏并加载加成从者
-function loadCurrentEvents() {
+function loadCurrentEvents(server = currentGameServer) {
     const eventsList = document.getElementById('events-list');
     if (!eventsList) return;
+    const token = ++eventsLoadToken;
 
     // 显示整体加载中状态
     eventsList.innerHTML = '<div class="no-events">⏱️ 正在加载活动及加成...</div>';
 
-    fetch('/api/current-events')
+    return fetch(`/api/current-events${serverQuery(server)}`)
         .then(res => res.json())
         .then(events => {
+            if (token !== eventsLoadToken || currentGameServer !== server) return;
             if (events && events.length > 0) {
                 // 从者 id → 从者：活动加成名单解析时复用，避免对全表反复 find
                 const servantById = new Map(allServants.map(servant => [String(servant.id), servant]));
@@ -292,7 +433,7 @@ function loadCurrentEvents() {
                 if (filteredEvents.length > 0) {
                     // 并发获取所有过滤出活动的详细加成信息
                     const fetchPromises = filteredEvents.map(event => {
-                        return fetch(`/api/event-detail/${event.id}`)
+                        return fetch(`/api/event-detail/${event.id}${serverQuery(server)}`)
                             .then(res => {
                                 if (!res.ok) throw new Error('API request failed');
                                 return res.json();
@@ -317,6 +458,7 @@ function loadCurrentEvents() {
 
                     // 等待所有详情请求均完成后一次性进行渲染
                     Promise.all(fetchPromises).then(() => {
+                        if (token !== eventsLoadToken || currentGameServer !== server) return;
                         eventsList.innerHTML = '';
 
                         // 插入“暂无符合条件活动”的提示节点，初始隐藏
@@ -396,12 +538,17 @@ function loadCurrentEvents() {
                     });
                 } else {
                     eventsList.innerHTML = '<div class="no-events">当前暂无进行中的活动</div>';
+                    window.currentEvents = [];
+                    if (typeof window.initPlannerEventsUI === 'function') window.initPlannerEventsUI();
                 }
             } else {
                 eventsList.innerHTML = '<div class="no-events">当前暂无进行中的活动</div>';
+                window.currentEvents = [];
+                if (typeof window.initPlannerEventsUI === 'function') window.initPlannerEventsUI();
             }
         })
         .catch(err => {
+            if (token !== eventsLoadToken || currentGameServer !== server) return;
             console.error('获取活动数据失败:', err);
             eventsList.innerHTML = '<div class="no-events">加载活动数据失败</div>';
         });
@@ -577,16 +724,10 @@ if (document.readyState === 'loading') {
 // 新增：重载并重新对齐从者数据以进行表格与加成状态重绘
 async function refreshServantsData(keepPage = true) {
     try {
-        const response = await fetch('/api/servants', {cache: 'no-cache'});
+        const response = await fetch(`/api/servants${serverQuery(currentGameServer)}`, {cache: 'no-cache'});
         const servants = await response.json();
         if (servants && Array.isArray(servants)) {
-            allServants = servants.map(servant => {
-                const extractedTraits = getAllServantTraits(servant);
-                servant._cachedTraits = extractedTraits.traits;
-                servant._cachedTraitSources = extractedTraits.traitSources;
-                servant._searchString = `${servant.id}|${servant.collectionNo}|${servant.name}`.toLowerCase();
-                return servant;
-            });
+            allServants = prepareServantList(servants);
             window.allServants = allServants;
             filteredServants = [...allServants];
             

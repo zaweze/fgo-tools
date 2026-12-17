@@ -8,7 +8,13 @@
     <link rel="stylesheet" href="/styles.css?v={{v}}">
 </head>
 <body>
-<h1>FGO从者列表</h1>
+<div class="codex-header">
+    <h1>FGO从者列表</h1>
+    <div class="server-switch codex-server-switch" id="codex-server-switch" role="group" aria-label="服务器切换">
+        <button type="button" class="server-tab active" data-server="CN" title="切换到国服数据">CN</button>
+        <button type="button" class="server-tab" data-server="JP" title="切换到日服数据">JP</button>
+    </div>
+</div>
 
 <div class="app-layout">
     <aside class="sidebar-events">
@@ -259,6 +265,10 @@
                     </svg>
                 </button>
                 <h2>组队牵绊规划</h2>
+                <div class="server-switch planner-server-switch" id="planner-server-switch" role="group" aria-label="服务器切换">
+                    <button type="button" class="server-tab active" data-server="CN" title="切换到国服数据">CN</button>
+                    <button type="button" class="server-tab" data-server="JP" title="切换到日服数据">JP</button>
+                </div>
             </div>
             <!-- 通常组队 / 冠位戴冠战组队 模式切换按钮 -->
             <div class="team-mode-toggle" id="team-mode-toggle">
@@ -468,10 +478,21 @@
                     <div class="config-options">
                         <div class="option-row">
                             <label class="checkbox-label">
+                                <span>预设关卡</span>
+                                <select id="base-bond-preset" title="选择后自动填入对应关卡的基础羁绊点数">
+                                    <option value="">自定义</option>
+                                    <option value="3797">白纸本（90★★，基础羁绊 3,797）</option>
+                                    <option value="4748">冠位戴冠战（Lv.100★★★，基础羁绊 4,748）</option>
+                                    <option value="5436">第二部终章柱子战（Lv.120★★★，基础羁绊 5,436）</option>
+                                </select>
+                            </label>
+                            <label class="checkbox-label">
                                 <span>基础羁绊点数</span>
-                                <input type="number" id="base-bond" min="1" step="10" value="1000" style="width: 80px;">
+                                <input type="number" id="base-bond" min="1" step="1" value="1000" style="width: 80px;">
                             </label>
                             <span style="font-size: 12px; color: #868e96;">仅影响固定值羁绊礼装与取整</span>
+                        </div>
+                        <div class="option-row">
                             <label class="checkbox-label">
                                 <input type="checkbox" id="disable-friend-support">
                                 <span>不可使用玩家助战</span>

@@ -8,6 +8,30 @@ import { BOND_CE_TRAIT_MAP, UNIVERSAL_BOND_CES } from './constants.js';
 
 // 配置项缺字段时的兜底，仅此处出现，不要在调用方重复写死
 const DEFAULT_TRAIT_BONUS_RATE = 0.2;
+const TRAIT_KEY_ALIASES = {
+    alignmentEvilAndStar: 'starOrEvil'
+};
+// 日服新增特性礼装统一按特性名称显示，而不是显示礼装卡名
+const EXTRA_TRAIT_NAMES = {
+    alignmentNeutral: '中立',
+    saberClass: '剑阶',
+    assassinClass: '杀阶',
+    berserkerClass: '狂阶'
+};
+
+export function canonicalTraitKey(trait) {
+    return TRAIT_KEY_ALIASES[trait] || trait;
+}
+
+function findCatalogTraitType(trait) {
+    if (typeof window === 'undefined' || !window.bondCECatalog || !Array.isArray(window.bondCECatalog.types)) return null;
+    const server = window.currentGameServer === 'JP' ? 'JP' : 'CN';
+    const key = canonicalTraitKey(trait);
+    return window.bondCECatalog.types.find(type => (
+        (!type.server || type.server === server)
+        && (type.traitKey || (type.traits && type.traits.length === 1 ? type.traits[0] : '')) === key
+    )) || null;
+}
 
 /**
  * 判定礼装形态：礼装池里的对象带 type，而队伍槽位上重新拼出的对象只有 trait / universalType
@@ -31,12 +55,19 @@ function resolveCEType(ce) {
  */
 export function matchesBondCETrait(trait, traits, className) {
     const servantTraits = traits || [];
+    trait = canonicalTraitKey(trait);
 
     switch (trait) {
         case 'casterClass':
             return className === 'caster';
         case 'riderClass':
             return className === 'rider';
+        case 'saberClass':
+            return className === 'saber';
+        case 'assassinClass':
+            return className === 'assassin';
+        case 'berserkerClass':
+            return className === 'berserker';
         case 'lawfulAndGood':
             return servantTraits.includes('alignmentLawful') && servantTraits.includes('alignmentGood');
         case 'lawfulAndFemale':
@@ -48,6 +79,7 @@ export function matchesBondCETrait(trait, traits, className) {
             return servantTraits.includes('alignmentChaotic') && servantTraits.includes('standardClassServant');
         // 其余特性（兽科、活在当下的人类、持有灵衣、FSN 从者）都是数据里的真实特性名，直接查集合
         default:
+            if (trait === 'alignmentNeutral') return servantTraits.includes('alignmentNeutral');
             return servantTraits.includes(trait);
     }
 }
@@ -58,8 +90,24 @@ export function matchesBondCETrait(trait, traits, className) {
  * @returns {number}
  */
 export function getTraitCEBonusRate(trait) {
-    const config = BOND_CE_TRAIT_MAP[trait];
-    return config && typeof config.bonusRate === 'number' ? config.bonusRate : DEFAULT_TRAIT_BONUS_RATE;
+    const key = canonicalTraitKey(trait);
+    const config = BOND_CE_TRAIT_MAP[key];
+    if (config && typeof config.bonusRate === 'number') return config.bonusRate;
+    const catalogType = findCatalogTraitType(key);
+    if (catalogType && Number(catalogType.rate) > 0) return Number(catalogType.rate) / 100;
+    return DEFAULT_TRAIT_BONUS_RATE;
+}
+
+/**
+ * 特性礼装显示名：优先静态译名；JP 新增特性从当前服务器礼装目录取名称。
+ */
+export function getTraitCEName(trait) {
+    const key = canonicalTraitKey(trait);
+    if (EXTRA_TRAIT_NAMES[key]) return EXTRA_TRAIT_NAMES[key];
+    const config = BOND_CE_TRAIT_MAP[key];
+    if (config) return typeof config === 'object' ? config.name : config;
+    const catalogType = findCatalogTraitType(key);
+    return catalogType?.names?.[0] || catalogType?.name || key;
 }
 
 /**

@@ -109,11 +109,16 @@ const questNameInFlight = new Map();
 // 缓存条数上限：对象上的数字键按值升序排列，超限时淘汰最小的 1000 个（即最老的关卡）
 const QUEST_NAME_CACHE_LIMIT = 5000;
 
-function fetchQuestNameOnce(qid) {
-    if (questNameInFlight.has(qid)) return questNameInFlight.get(qid);
+function getQuestCacheKey(server, qid) {
+    return server === 'CN' ? String(qid) : `${server}:${qid}`;
+}
 
-    const task = fetchQuestNameFromApi(qid).finally(() => questNameInFlight.delete(qid));
-    questNameInFlight.set(qid, task);
+function fetchQuestNameOnce(qid, server = 'CN') {
+    const key = `${server}:${qid}`;
+    if (questNameInFlight.has(key)) return questNameInFlight.get(key);
+
+    const task = fetchQuestNameFromApi(qid, server).finally(() => questNameInFlight.delete(key));
+    questNameInFlight.set(key, task);
     return task;
 }
 
@@ -128,9 +133,10 @@ function rememberQuestName(qid, name) {
         .forEach(key => delete questNameCache[key]);
 }
 
-function fetchQuestNameFromApi(qid) {
+function fetchQuestNameFromApi(qid, server = 'CN') {
     return new Promise((resolve, reject) => {
-        const url = `${config.api.baseUrl}${config.api.endpoints.questDetail}${qid}`;
+        const questPath = server === 'JP' ? `/nice/JP/quest/${qid}` : `${config.api.endpoints.questDetail}${qid}`;
+        const url = `${config.api.baseUrl}${questPath}`;
         const req = https.get(url, (res) => {
             if (res.statusCode !== 200) {
                 res.resume();
@@ -160,24 +166,52 @@ function fetchQuestNameFromApi(qid) {
 // --- 内存缓存机制 ---
 let dataVersion = 0; // 新增：内存标记数据版本，每次修改标记时自增，确保 ETag 绝对发生变化，避开 304 缓存未更新问题
 
-const niceServantsPath = path.join(__dirname, '../../data/nice_servants_full.json');
-const niceEventsPath = path.join(__dirname, '../../data/nice_events_full.json');
 const MARKED_FRIENDSHIP_PATH = path.join(__dirname, '../../data/marked_friendship.json');
 
-let niceServantsMap = new Map();
-let niceEventsMap = new Map();
-let niceServantsMtime = 0;
-let niceEventsMtime = 0;
+function resolveGameServer(value) {
+    return String(value || '').trim().toUpperCase() === 'JP' ? 'JP' : 'CN';
+}
 
-// 重载几十 MB 的文件要好几秒，这期间 mtime 标记还没更新，同一时间的其它请求会以为「仍然需要重载」，
-// 于是并解析出多份内存副本；这里让并发请求共用同一次加载
-let niceDataLoading = null;
+// CN/JP 各持有一套 nice 从者/活动内存缓存；文件均为几十 MB，
+// 每个服务器首次请求时才加载，避免启动时同时解析两套大文件。
+const niceServerData = {
+    CN: {
+        servantsPath: path.join(__dirname, '../../data/nice_servants_full.json'),
+        eventsPath: path.join(__dirname, '../../data/nice_events_full.json'),
+        servantsMap: new Map(),
+        eventsMap: new Map(),
+        servantsMtime: 0,
+        eventsMtime: 0,
+        loading: null,
+        limitTimeCampaignCache: new Map(),
+        eventPartyBonusIndex: new Map()
+    },
+    JP: {
+        servantsPath: path.join(__dirname, '../../data/nice_servants_jp_full.json'),
+        eventsPath: path.join(__dirname, '../../data/nice_events_jp_full.json'),
+        servantsMap: new Map(),
+        eventsMap: new Map(),
+        servantsMtime: 0,
+        eventsMtime: 0,
+        loading: null,
+        limitTimeCampaignCache: new Map(),
+        eventPartyBonusIndex: new Map()
+    }
+};
 
-// 限时活动的被动羁绊加成扫描结果：同一活动只扫一次，nice 从者数据换版时清空
-const limitTimeCampaignCache = new Map();
+function getNiceState(server) {
+    return niceServerData[resolveGameServer(server)];
+}
 
-// 全队型（funcTargetType=ptFull）羁绊加成索引：eventId → [{svtId, value}]
-let eventPartyBonusIndex = new Map();
+function loadNiceDataIfNeeded(server = 'CN') {
+    const state = getNiceState(server);
+    if (!state.loading) {
+        state.loading = readNiceDataIntoMemory(server).finally(() => {
+            state.loading = null;
+        });
+    }
+    return state.loading;
+}
 
 function buildEventPartyBonusIndex(servantsMap) {
     const index = new Map();
@@ -206,52 +240,44 @@ function buildEventPartyBonusIndex(servantsMap) {
     return index;
 }
 
-function loadNiceDataIfNeeded() {
-    if (!niceDataLoading) {
-        niceDataLoading = readNiceDataIntoMemory().finally(() => {
-            niceDataLoading = null;
-        });
-    }
-    return niceDataLoading;
-}
-
-async function readNiceDataIntoMemory() {
+async function readNiceDataIntoMemory(server = 'CN') {
+    const state = getNiceState(server);
     const [sMtime, eMtime] = await Promise.all([
-        getFileMtime(niceServantsPath),
-        getFileMtime(niceEventsPath)
+        getFileMtime(state.servantsPath),
+        getFileMtime(state.eventsPath)
     ]);
 
-    if (sMtime !== niceServantsMtime && sMtime > 0) {
-        console.log('API: 🔄 正在加载/重载 nice_servants_full.json 进入内存...');
+    if (sMtime !== state.servantsMtime && sMtime > 0) {
+        console.log(`API: 🔄 正在加载/重载 ${path.basename(state.servantsPath)} 进入内存...`);
         try {
-            const data = JSON.parse(await fsp.readFile(niceServantsPath, 'utf8'));
+            const data = JSON.parse(await fsp.readFile(state.servantsPath, 'utf8'));
             const newMap = new Map();
             for (const s of data) {
                 newMap.set(s.id.toString(), s);
             }
-            niceServantsMap = newMap;
-            niceServantsMtime = sMtime;
-            limitTimeCampaignCache.clear();
-            eventPartyBonusIndex = buildEventPartyBonusIndex(newMap);
-            console.log(`API: ✅ nice_servants_full.json 加载成功，共 ${niceServantsMap.size} 个从者（${eventPartyBonusIndex.size} 个活动含全队加成）`);
+            state.servantsMap = newMap;
+            state.servantsMtime = sMtime;
+            state.limitTimeCampaignCache.clear();
+            state.eventPartyBonusIndex = buildEventPartyBonusIndex(newMap);
+            console.log(`API: ✅ ${path.basename(state.servantsPath)} 加载成功，共 ${state.servantsMap.size} 个从者（${state.eventPartyBonusIndex.size} 个活动含全队加成）`);
         } catch (err) {
-            console.error('加载 nice_servants_full.json 失败:', err);
+            console.error(`加载 ${path.basename(state.servantsPath)} 失败:`, err);
         }
     }
 
-    if (eMtime !== niceEventsMtime && eMtime > 0) {
-        console.log('API: 🔄 正在加载/重载 nice_events_full.json 进入内存...');
+    if (eMtime !== state.eventsMtime && eMtime > 0) {
+        console.log(`API: 🔄 正在加载/重载 ${path.basename(state.eventsPath)} 进入内存...`);
         try {
-            const data = JSON.parse(await fsp.readFile(niceEventsPath, 'utf8'));
+            const data = JSON.parse(await fsp.readFile(state.eventsPath, 'utf8'));
             const newMap = new Map();
             for (const e of data) {
                 newMap.set(e.id.toString(), e);
             }
-            niceEventsMap = newMap;
-            niceEventsMtime = eMtime;
-            console.log(`API: ✅ nice_events_full.json 加载成功，共 ${niceEventsMap.size} 个活动`);
+            state.eventsMap = newMap;
+            state.eventsMtime = eMtime;
+            console.log(`API: ✅ ${path.basename(state.eventsPath)} 加载成功，共 ${state.eventsMap.size} 个活动`);
         } catch (err) {
-            console.error('加载 nice_events_full.json 失败:', err);
+            console.error(`加载 ${path.basename(state.eventsPath)} 失败:`, err);
         }
     }
 }
@@ -262,11 +288,12 @@ async function readNiceDataIntoMemory() {
  * @param {string} eventId
  * @returns {Array<{target:string, targetIds:number[], value:number}>}
  */
-function scanLimitTimeCampaigns(eventId) {
+function scanLimitTimeCampaigns(eventId, server = 'CN') {
+    const state = getNiceState(server);
     const numericEventId = Number(eventId);
     const matchingCampaigns = [];
 
-    for (const [svtId, servant] of niceServantsMap.entries()) {
+    for (const [svtId, servant] of state.servantsMap.entries()) {
         const extraPassives = servant.extraPassive || [];
         for (const ep of extraPassives) {
             const isEventMatch = ep.eventId === numericEventId ||
@@ -306,6 +333,7 @@ let userCache = {
 // 用户数据（toplogin.json）被替换后，强制下一次请求重新解析
 function invalidateUserDataCaches() {
     servantsCache.data = null;
+    jpServantsCache.data = null;
     userCache.data = null;
     userCache.mtime = 0;
     dataVersion++;
@@ -359,10 +387,129 @@ async function getCurrentServantsMtimeSum() {
     
     return consolidatedMtime + topMtime + markedMtime;
 }
+
+const JP_CONSOLIDATED_PATH = path.join(__dirname, '../../data/consolidated_servants_jp.json');
+const CN_BASIC_SERVANT_PATH = path.join(__dirname, '../../data/basic_servant.json');
+const TOPLOGIN_PATH = path.join(__dirname, '../../data/toplogin.json');
+let jpServantsCache = {
+    data: null,
+    mtimeSum: 0
+};
+const jpServantsBuild = {task: null, resolve: null};
+
+async function getJpServantsMtimeSum() {
+    const [jpMtime, cnBasicMtime, topMtime, markedMtime] = await Promise.all([
+        getFileMtime(JP_CONSOLIDATED_PATH),
+        getFileMtime(CN_BASIC_SERVANT_PATH),
+        getFileMtime(TOPLOGIN_PATH),
+        getFileMtime(MARKED_FRIENDSHIP_PATH)
+    ]);
+    return jpMtime + cnBasicMtime + topMtime + markedMtime;
+}
+
+async function readUserServantOverlay() {
+    const collectionMap = new Map();
+    const grandSet = new Set();
+    const hasToplogin = await getFileMtime(TOPLOGIN_PATH) > 0;
+    if (hasToplogin) {
+        await Promise.all([
+            parseJsonStreamItems(TOPLOGIN_PATH, ['cache', 'replaced', 'userSvtCollection', true], function (item) {
+                collectionMap.set(String(item.svtId), {
+                    friendship: Number(item.friendship) || 0,
+                    friendshipRank: Number(item.friendshipRank) || 0,
+                    friendshipExceedCount: Number(item.friendshipExceedCount) || 0,
+                    status: String(item.status || '0')
+                });
+            }),
+            parseJsonStreamItems(TOPLOGIN_PATH, ['cache', 'replaced', 'userSvtGrand', true], function (item) {
+                if (item.grandSvt === 1 || item.grandSvt === '1') {
+                    grandSet.add(String(item.svtId));
+                }
+            })
+        ]);
+    }
+    return {collectionMap, grandSet};
+}
+
+// 日服从者：使用 JP 独立 consolidated 数据，名称优先映射到国服译名；
+// 国服账号的持有/牵绊/冠位仅对同 id 从者复用，日服独占从者没有账号数据，按未拥有处理。
+async function handleJpServants(req, res) {
+    let claimed = false;
+    try {
+        const currentMtimeSum = await getJpServantsMtimeSum();
+        if (currentMtimeSum <= 0) {
+            return res.status(404).json({error: '日服从者基础数据尚未准备好，请等待服务器完成 JP 数据更新'});
+        }
+        const eTag = crypto.createHash('md5').update(`JP-${currentMtimeSum}-${dataVersion}`).digest('hex');
+        res.setHeader('ETag', eTag);
+        res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+        if (req.headers['if-none-match'] === eTag) {
+            console.log('API: ⚡ JP 从者数据未修改，返回 304 Not Modified');
+            return res.status(304).end();
+        }
+        if (jpServantsCache.data && jpServantsCache.mtimeSum === currentMtimeSum) {
+            console.log('API: ⚡ 从内存缓存高速返回 JP 从者数据');
+            return res.json(jpServantsCache.data);
+        }
+        claimed = claimBuild(jpServantsBuild);
+        if (!claimed) {
+            await jpServantsBuild.task;
+            if (jpServantsCache.data && jpServantsCache.mtimeSum === currentMtimeSum) {
+                console.log('API: ⚡ 从内存缓存高速返回 JP 从者数据');
+                return res.json(jpServantsCache.data);
+            }
+            claimed = claimBuild(jpServantsBuild);
+        }
+
+        console.log('API: 🔄 重新读取并构建 JP 从者数据缓存...');
+        const [jpData, basicCnData, overlay] = await Promise.all([
+            fsp.readFile(JP_CONSOLIDATED_PATH, 'utf8').then(JSON.parse),
+            fsp.readFile(CN_BASIC_SERVANT_PATH, 'utf8').then(JSON.parse).catch(() => []),
+            readUserServantOverlay()
+        ]);
+        const cnNameMap = new Map((basicCnData || []).map(servant => [String(servant.id), servant.name]));
+        const markedData = await readMarkedData();
+        const finalServantsData = (jpData || []).map(servant => {
+            const id = String(servant.id);
+            const user = overlay.collectionMap.get(id);
+            let friendshipRank = Number(user?.friendshipRank || 0);
+            let friendship = Number(user?.friendship || 0);
+            let isMarkedUpgrade = false;
+            const markedInfo = markedData[id];
+            if (markedInfo && Number(markedInfo.friendshipRank) > friendshipRank) {
+                friendshipRank = Number(markedInfo.friendshipRank);
+                friendship = Number(markedInfo.friendship || 0);
+                isMarkedUpgrade = true;
+            }
+            return {
+                ...servant,
+                name: cnNameMap.get(id) || servant.name,
+                friendship,
+                friendshipRank,
+                friendshipExceedCount: Number(user?.friendshipExceedCount || 0),
+                // 同 id 从者沿用国服账号的持有状态；日服独占从者没有账号数据，按未拥有处理
+                status: String(user?.status || '0'),
+                isGrandSvt: overlay.grandSet.has(id),
+                isMarkedUpgrade
+            };
+        });
+
+        jpServantsCache = {data: finalServantsData, mtimeSum: currentMtimeSum};
+        res.json(finalServantsData);
+    } catch (error) {
+        console.error('读取 JP 从者数据时出错:', error);
+        res.status(500).json({error: '无法获取日服从者数据'});
+    } finally {
+        if (claimed) releaseBuild(jpServantsBuild);
+    }
+}
 // ------------------
 
 // API 路由 - 提供从者数据
 router.get('/servants', async (req, res) => {
+    if (resolveGameServer(req.query.server) === 'JP') {
+        return handleJpServants(req, res);
+    }
     let claimed = false;
     try {
         const currentMtimeSum = await getCurrentServantsMtimeSum();
@@ -663,6 +810,7 @@ router.post('/mark-friendship', async (req, res) => {
         
         // 强制失效从者数据缓存，确保下一次 GET 重新计算
         servantsCache.data = null;
+        jpServantsCache.data = null;
         dataVersion++; // 自增版本号以更新 ETag
 
         res.json({ success: true });
@@ -690,6 +838,7 @@ router.delete('/mark-friendship', async (req, res) => {
 
         // 强制失效从者数据缓存
         servantsCache.data = null;
+        jpServantsCache.data = null;
         dataVersion++; // 自增版本号以更新 ETag
 
         res.json({ success: true });
@@ -703,7 +852,8 @@ router.delete('/mark-friendship', async (req, res) => {
 router.get('/current-events', async (req, res) => {
     try {
         allowRevalidation(res);
-        const eventDataPath = path.join(__dirname, '../../data/basic_event.json');
+        const server = resolveGameServer(req.query.server);
+        const eventDataPath = path.join(__dirname, `../../data/basic_event${server === 'JP' ? '_jp' : ''}.json`);
         
         // 检查文件是否存在
         try {
@@ -734,16 +884,18 @@ router.get('/current-events', async (req, res) => {
 router.get('/event-detail/:id', async (req, res) => {
     try {
         allowRevalidation(res);
+        const server = resolveGameServer(req.query.server);
+        const niceState = getNiceState(server);
         const eventId = req.params.id;
         if (!/^\d+$/.test(eventId)) {
             return res.status(400).json({ error: '无效的活动 ID' });
         }
 
         // 确保全量大数据已载入内存 Map
-        await loadNiceDataIfNeeded();
+        await loadNiceDataIfNeeded(server);
 
         // 1. 从内存的 niceEventsMap 中查找该活动
-        const cachedEvent = niceEventsMap.get(eventId);
+        const cachedEvent = niceState.eventsMap.get(eventId);
         if (!cachedEvent) {
             console.warn(`API: ⚠️ 内存中未找到活动 ${eventId} 详情`);
             return res.status(404).json({ error: `未找到活动 ${eventId} 详情` });
@@ -789,17 +941,18 @@ router.get('/event-detail/:id', async (req, res) => {
                 }
                 
                 // 2. 尝试从本地缓存中查找
-                if (questNameCache[qidStr]) {
-                    exceptedQuestNames[qidStr] = questNameCache[qidStr];
+                const questCacheKey = getQuestCacheKey(server, qidStr);
+                if (questNameCache[questCacheKey]) {
+                    exceptedQuestNames[qidStr] = questNameCache[questCacheKey];
                     return;
                 }
 
                 // 3. 尝试从在线 API 查找
                 try {
-                    name = await fetchQuestNameOnce(qidStr);
+                    name = await fetchQuestNameOnce(qidStr, server);
                     if (name) {
                         exceptedQuestNames[qidStr] = name;
-                        rememberQuestName(qidStr, name);
+                        rememberQuestName(questCacheKey, name);
                         hasNewCache = true;
                         return;
                     }
@@ -817,7 +970,7 @@ router.get('/event-detail/:id', async (req, res) => {
         }
         data.exceptedQuestNames = exceptedQuestNames;
         // 全队型活动加成（该从者入队时全队生效）
-        data.partyBonus = eventPartyBonusIndex.get(Number(eventId)) || [];
+        data.partyBonus = niceState.eventPartyBonusIndex.get(Number(eventId)) || [];
 
         // 3. 限时活动 (eventQuest/warBoard) 的被动羁绊从者和比例扫描
         // 判断是否为限时活动类型
@@ -825,10 +978,10 @@ router.get('/event-detail/:id', async (req, res) => {
         const hasNoBondCampaign = !data.campaigns || data.campaigns.length === 0;
 
         if (isLimitTimeEvent && hasNoBondCampaign) {
-            let matchingCampaigns = limitTimeCampaignCache.get(eventId);
+            let matchingCampaigns = niceState.limitTimeCampaignCache.get(eventId);
             if (!matchingCampaigns) {
-                matchingCampaigns = scanLimitTimeCampaigns(eventId);
-                limitTimeCampaignCache.set(eventId, matchingCampaigns);
+                matchingCampaigns = scanLimitTimeCampaigns(eventId, server);
+                niceState.limitTimeCampaignCache.set(eventId, matchingCampaigns);
                 if (matchingCampaigns.length > 0) {
                     const total = matchingCampaigns.reduce((acc, c) => acc + c.targetIds.length, 0);
                     console.log(`API: 🔍 成功从 Nice Servant 被动技能中为限时活动 ${eventId} 扫描到 ${total} 个加成从者`);
@@ -856,7 +1009,56 @@ router.get('/bond-ces', async (req, res) => {
             return res.status(404).json({error: '羁绊加成礼装目录尚未生成，请先更新全量概念礼装数据'});
         }
         allowRevalidation(res);
-        res.json(catalog);
+        const server = resolveGameServer(req.query.server);
+        const cnNames = new Map((catalog.ces || [])
+            .filter(ce => ce.server === 'CN')
+            .map(ce => [String(ce.id), ce.name]));
+        const cnTypesByIds = new Map((catalog.types || [])
+            .filter(type => type.server === 'CN')
+            .map(type => [(type.ids || []).map(String).sort().join(','), type]));
+        const ces = (catalog.ces || [])
+            .filter(ce => ce.server === server)
+            .map(ce => ({
+                ...ce,
+                // 日服礼装优先复用国服译名；国服尚未实装/没有同 id 的才保留日文名
+                name: server === 'JP' && cnNames.has(String(ce.id)) ? cnNames.get(String(ce.id)) : ce.name
+            }));
+        const types = (catalog.types || [])
+            .filter(type => type.server === server)
+            .map(type => {
+                // 同一张卡在 CN/JP 可能因说明文本差异被解析成不同 traitKey（例如异星之神
+                // CN 是星或恶，JP 被识别成恶且星）；按卡 id 集合统一回 CN 口径，避免重复/错配。
+                const sameCapsule = server === 'JP'
+                    ? cnTypesByIds.get((type.ids || []).map(String).sort().join(','))
+                    : null;
+                return {
+                    ...type,
+                    ...(sameCapsule ? {
+                        traitKey: sameCapsule.traitKey,
+                        traits: sameCapsule.traits,
+                        matchMode: sameCapsule.matchMode,
+                        rate: sameCapsule.rate,
+                        kind: sameCapsule.kind,
+                        direct: sameCapsule.direct,
+                        cost: sameCapsule.cost
+                    } : {}),
+                    names: (type.ids || []).map((id, index) => (
+                        server === 'JP' && cnNames.has(String(id))
+                            ? cnNames.get(String(id))
+                            : (type.names || [])[index] || ''
+                    ))
+                };
+            });
+        res.json({
+            ...catalog,
+            selectedServer: server,
+            ces,
+            types,
+            counts: {
+                ...catalog.counts,
+                selected: ces.length
+            }
+        });
     } catch (error) {
         console.error('读取羁绊加成礼装目录失败:', error);
         res.status(500).json({error: '无法读取羁绊加成礼装目录'});

@@ -3,7 +3,7 @@ import {
     MASH_SERVANT_ID, MASH_PILLAR_MAIN_STORY_PERCENT,
     PILLAR_MAX_SERVANT_COLLECTION_NO, PILLAR_MAX_CE_COLLECTION_NO
 } from './constants.js';
-import { getTraitCEBonusRate, getUniversalCEBonusValue, getCEDirectValue, matchesBondCETrait } from './bondBonusRules.js';
+import { getTraitCEBonusRate, getTraitCEName, getUniversalCEBonusValue, getCEDirectValue, matchesBondCETrait } from './bondBonusRules.js';
 import { filterServantsByCriteria, isBondPendingOpen } from './utils.js';
 import { getServantForms, findServantForm } from './servantForms.js';
 import { findExclusiveConflict } from './servantExclusion.js';
@@ -194,7 +194,8 @@ export function filterServantsByUserOptions(allServants, userOptions, mode = 'no
 
 function findCatalogTypeForCE(ce, catalog) {
     if (!catalog || !Array.isArray(catalog.types)) return null;
-    const types = catalog.types.filter(type => !type.server || type.server === 'CN');
+    const server = getActiveGameServer();
+    const types = catalog.types.filter(type => !type.server || type.server === server);
     if (ce.type === 'trait') {
         return types.find(type => {
             const traitKey = type.traitKey || (type.traits && type.traits.length === 1 ? type.traits[0] : '');
@@ -320,24 +321,56 @@ export function buildOwnCEPool(userOptions, mode = 'normal') {
     }
 
     // 添加牵绊特性加成礼装（仅添加用户勾选的）
-    if (typeof BOND_CE_TRAIT_MAP !== 'undefined' && BOND_CE_TRAIT_MAP) {
-        Object.entries(BOND_CE_TRAIT_MAP).forEach(([traitKey, config]) => {
-            const checkbox = document.getElementById(`trait-${traitKey}`);
-            const isChecked = checkbox?.checked ?? true;
-
-            if (isChecked) {
-                pushCopies({
-                    type: 'trait',
-                    trait: traitKey,
-                    name: typeof config === 'object' ? config.name : config,
-                    bonusRate: getTraitCEBonusRate(traitKey),
-                    cost: config.cost || 12
-                }, 1);
-            }
-        });
-    }
+    getTraitCEChoices().forEach(choice => {
+        const checkbox = document.getElementById(`trait-${choice.key}`);
+        const isChecked = checkbox?.checked ?? true;
+        if (isChecked) {
+            pushCopies({
+                type: 'trait',
+                trait: choice.key,
+                name: choice.name,
+                bonusRate: choice.bonusRate,
+                cost: choice.cost
+            }, 1);
+        }
+    });
 
     return cePool;
+}
+
+function getActiveGameServer() {
+    return (typeof window !== 'undefined' && window.currentGameServer === 'JP') ? 'JP' : 'CN';
+}
+
+/**
+ * 当前服务器可用的特性礼装选项：静态表 + 该服务器礼装目录里新增的特性礼装。
+ * 这样日服新增的中立/剑阶/杀阶/狂阶等羁绊礼装也能出现在勾选列表和己方礼装池中。
+ */
+export function getTraitCEChoices() {
+    const server = getActiveGameServer();
+    const choices = new Map();
+    for (const [traitKey, config] of Object.entries(BOND_CE_TRAIT_MAP || {})) {
+        choices.set(traitKey, {
+            key: traitKey,
+            name: getTraitCEName(traitKey),
+            bonusRate: getTraitCEBonusRate(traitKey),
+            cost: (config && config.cost) || 12
+        });
+    }
+    const catalog = typeof window !== 'undefined' ? window.bondCECatalog : null;
+    for (const type of (catalog && Array.isArray(catalog.types) ? catalog.types : [])) {
+        if (type.server && type.server !== server) continue;
+        const traitKey = type.traitKey || (type.traits && type.traits.length === 1 ? type.traits[0] : '');
+        if (!traitKey || choices.has(traitKey)) continue;
+        const rate = Number(type.rate) > 0 ? Number(type.rate) / 100 : getTraitCEBonusRate(traitKey);
+        choices.set(traitKey, {
+            key: traitKey,
+            name: getTraitCEName(traitKey),
+            bonusRate: rate,
+            cost: Number(type.cost) || 12
+        });
+    }
+    return [...choices.values()];
 }
 
 /**
@@ -352,14 +385,15 @@ export function buildSupportCEPool(userOptions, mode = 'normal') {
     // 有完整礼装目录时，助战池直接按目录生成；助战礼装一律 0 Cost。
     const catalog = typeof window !== 'undefined' ? window.bondCECatalog : null;
     if (catalog && Array.isArray(catalog.types) && catalog.types.length > 0) {
+        const server = getActiveGameServer();
         const cesById = new Map((catalog.ces || [])
-            .filter(ce => !ce.server || ce.server === 'CN')
+            .filter(ce => !ce.server || ce.server === server)
             .map(ce => [ce.id, ce]));
         const added = new Set();
         for (const rawType of catalog.types) {
             const type = restrictCETypeForMode(rawType, mode);
             if (!type) continue;
-            if (type.server && type.server !== 'CN') continue;
+            if (type.server && type.server !== server) continue;
             const collectionNos = Array.isArray(type.collectionNos) ? [...type.collectionNos] : null;
             const equipFaces = Array.isArray(type.equipFaces) ? type.equipFaces : [];
             const equipFaceLocals = Array.isArray(type.equipFaceLocals) ? type.equipFaceLocals : [];
@@ -372,7 +406,7 @@ export function buildSupportCEPool(userOptions, mode = 'normal') {
                 supportCEPool.push({
                     type: 'trait',
                     trait: traitKey,
-                    name: type.names?.[0] || (BOND_CE_TRAIT_MAP[traitKey]?.name || traitKey),
+                    name: getTraitCEName(traitKey),
                     bonusRate: (Number(type.rate) || 0) / 100,
                     cost: 0,
                     ...(collectionNos ? {collectionNos} : {}),
@@ -680,10 +714,10 @@ export function cacheBondCETraits(allServants) {
         return;
     }
 
-    // 从全局配置获取所有牵绊礼装特性筛选项
-    const bondCeTraits = Object.entries(BOND_CE_TRAIT_MAP).map(([value, config]) => ({
-        value,
-        name: config.name || value
+    // 当前服务器可用的特性礼装筛选项（含日服新增）
+    const bondCeTraits = getTraitCEChoices().map(choice => ({
+        value: choice.key,
+        name: choice.name
     }));
 
     // 遍历每个特性，创建临时筛选条件并执行筛选

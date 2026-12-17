@@ -18,6 +18,7 @@ const cacheMetaPath = path.join(dataDirPath, 'download_cache.json');
 // 由全量从者数据派生出来、API 直接读取的文件
 const extraTraitsPath = path.join(dataDirPath, 'extra_traits.json');
 const consolidatedPath = path.join(dataDirPath, 'consolidated_servants.json');
+const consolidatedJpPath = path.join(dataDirPath, 'consolidated_servants_jp.json');
 
 // 只声明本进程确实能解码的编码，避免拿到无法还原的响应体
 const DECODERS = {
@@ -455,6 +456,17 @@ function loadBasicServantData() {
     return JSON.parse(fs.readFileSync(servantDataPath, 'utf8'));
 }
 
+function loadBasicServantJpData() {
+    const servantDataPath = path.join(dataDirPath, 'basic_servant_jp.json');
+    if (!fs.existsSync(servantDataPath)) return null;
+    try {
+        return JSON.parse(fs.readFileSync(servantDataPath, 'utf8'));
+    } catch (err) {
+        console.error('读取 JP 基础从者数据失败:', err.message);
+        return null;
+    }
+}
+
 // 读取全量从者数据（同一轮流程里多处需要，只解析一次，不重复读几十 MB JSON）
 function loadFullServantData() {
     const fullDataPath = path.join(dataDirPath, 'nice_servants_full.json');
@@ -467,6 +479,17 @@ function loadFullServantData() {
         return JSON.parse(fs.readFileSync(fullDataPath, 'utf8'));
     } catch (err) {
         console.error('读取全量从者数据失败:', err.message);
+        return null;
+    }
+}
+
+function loadFullServantJpData() {
+    const fullDataPath = path.join(dataDirPath, 'nice_servants_jp_full.json');
+    if (!fs.existsSync(fullDataPath)) return null;
+    try {
+        return JSON.parse(fs.readFileSync(fullDataPath, 'utf8'));
+    } catch (err) {
+        console.error('读取 JP 全量从者数据失败:', err.message);
         return null;
     }
 }
@@ -624,7 +647,8 @@ function resolveFormImageUrl(fullServant, formKey) {
 }
 
 // 从已解析的全量从者数据中提取 extraTraits
-function extractExtraTraitsFromFullData(fullServants) {    console.log('正在从全量从者数据中提取额外特性数据 (extra_traits.json)...');
+function extractExtraTraitsFromFullData(fullServants, label = '') {
+    console.log(`正在从全量从者数据中提取额外特性数据${label ? `（${label}）` : ''}...`);
     const extraTraits = {};
 
     try {
@@ -881,16 +905,31 @@ async function downloadAllBondCEImages() {
  * @returns {Promise<boolean>} 本次是否重写了派生文件
  */
 async function rebuildDerivedData(basicServants, fullServants) {
-    if (!Array.isArray(fullServants) && fs.existsSync(consolidatedPath)) {
-        console.log('全量从者数据尚未就绪，跳过派生数据重建，沿用现有 extra_traits / consolidated_servants');
-        return false;
+    let rebuilt = false;
+
+    if (Array.isArray(fullServants)) {
+        // 先从全量 Nice 从者数据中提取特性，再与基础数据合并
+        const extraTraits = extractExtraTraitsFromFullData(fullServants);
+        await updateExtraTraitsFile(extraTraits);
+        await generateConsolidatedData(basicServants, extraTraits, fullServants);
+        rebuilt = true;
+    } else if (fs.existsSync(consolidatedPath)) {
+        console.log('CN 全量从者数据尚未就绪，跳过 CN 派生数据重建，沿用现有 extra_traits / consolidated_servants');
     }
 
-    // 先从全量 Nice 从者数据中提取特性，再与基础数据合并
-    const extraTraits = extractExtraTraitsFromFullData(fullServants);
-    await updateExtraTraitsFile(extraTraits);
-    await generateConsolidatedData(basicServants, extraTraits, fullServants);
-    return true;
+    // JP 从者数据独立重建；即使 CN 全量尚未更新，JP 也能单独就绪
+    const basicServantsJp = loadBasicServantJpData();
+    const fullServantsJp = loadFullServantJpData();
+    if (Array.isArray(basicServantsJp) && Array.isArray(fullServantsJp)) {
+        const extraTraitsJp = extractExtraTraitsFromFullData(fullServantsJp, 'JP');
+        await generateConsolidatedData(basicServantsJp, extraTraitsJp, fullServantsJp, {
+            outputPath: consolidatedJpPath,
+            label: 'JP'
+        });
+        rebuilt = true;
+    }
+
+    return rebuilt;
 }
 
 /**
@@ -956,9 +995,12 @@ async function downloadAllData(onComplete, onBasicDataComplete) {
 }
 
 // 生成整合后的从者基础数据文件（包含基础数据 + 额外特性 + bondGrowth）
-async function generateConsolidatedData(basicServants, extraTraits, fullServants) {
+async function generateConsolidatedData(basicServants, extraTraits, fullServants, options = {}) {
     try {
-        console.log('正在生成预合并的从者数据 (consolidated_servants.json)...');
+        const outputPath = options.outputPath || consolidatedPath;
+        const label = options.label || 'CN';
+        const outputName = path.basename(outputPath);
+        console.log(`正在生成预合并的从者数据 (${outputName} / ${label})...`);
         
         // 复用主流程已解析的全量从者数据，获取 bondGrowth
         const fullServantMap = buildFullServantMap(fullServants);
@@ -990,8 +1032,8 @@ async function generateConsolidatedData(basicServants, extraTraits, fullServants
             consolidatedData.push(mergedServant);
         }
 
-        await writeFileAtomic(consolidatedPath, JSON.stringify(consolidatedData, null, 2));
-        console.log(`✅ consolidated_servants.json 生成完毕，共包含 ${consolidatedData.length} 个从者数据（${formCount} 个形态）。`);
+        await writeFileAtomic(outputPath, JSON.stringify(consolidatedData, null, 2));
+        console.log(`✅ ${outputName} 生成完毕，共包含 ${consolidatedData.length} 个从者数据（${formCount} 个形态）。`);
     } catch (err) {
         console.error('生成合并后的从者数据时出错:', err.message);
     }

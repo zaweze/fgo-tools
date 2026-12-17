@@ -1,13 +1,13 @@
 // Team Bond Planner - FGO 从者组队牵绊规划工具
 
-import { UNIVERSAL_BOND_CES, BOND_CE_TRAIT_MAP, MIN_COST_LIMIT } from './modules/constants.js';
+import { UNIVERSAL_BOND_CES, MIN_COST_LIMIT } from './modules/constants.js';
 // 职阶约束/戴冠战职阶匹配的唯一实现，优化器 Worker 共用（见 modules/classConstraint.js）
 import { SEVEN_CLASSES, ALL_CLASS_KEYS, classKeyOf, buildAllowedClassKeys, matchGrandClassFor } from './modules/classConstraint.js';
-import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, isServantUpgradable, getTeamMemberCost, isNpcOnlyServant, isServantAllowedInMode } from './modules/bondMath.js';
+import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, isServantUpgradable, getTeamMemberCost, isNpcOnlyServant, isServantAllowedInMode, getTraitCEChoices } from './modules/bondMath.js';
 import { getBondMarkTarget } from './modules/utils.js';
 import { getServantForms } from './modules/servantForms.js';
 import { getExclusiveGroup } from './modules/servantExclusion.js';
-import { getCEBonusValue, getUniversalCEBonusValue, getTraitCEBonusRate, getCEDirectValue, sortCEsByBonusValue } from './modules/bondBonusRules.js';
+import { getCEBonusValue, getUniversalCEBonusValue, getTraitCEBonusRate, getTraitCEName, getCEDirectValue, sortCEsByBonusValue } from './modules/bondBonusRules.js';
 import { markServantBond, unmarkServantBond, confirmThenRun } from './modules/friendshipApi.js';
 
 // 组队面板槽位只显示礼装效果/名称，不重复显示加成倍率
@@ -15,7 +15,7 @@ function getCETeamLabel(ce) {
     if (ce && ce.custom) return '自定义礼装';
     if (!ce) return '概念礼装';
     if (ce.directBonus || ce.universalType === 'hero_portrait') return '英灵肖像';
-    if (ce.trait) return BOND_CE_TRAIT_MAP[ce.trait]?.name || ce.trait;
+    if (ce.trait) return getTraitCEName(ce.trait);
     if (ce.universalType === 'chaldea_teatime') return '迦勒底午茶时光';
     if (ce.universalType === 'chaldea_lunchtime') return '迦勒底午餐时光';
     if (ce.universalType === 'bond_2_ce') return '英灵极点';
@@ -70,7 +70,7 @@ function setCESlotPlaceholder(placeholder, ce) {
         ceBox.onmouseleave = null;
     }
     hideCESlotNameTip(placeholder);
-    placeholder.classList.remove('has-ce-strip');
+    placeholder.classList.remove('has-ce-strip', 'has-ce-text');
     if (ceBox) ceBox.classList.remove('has-ce-strip');
     placeholder.style.color = '';
     if (!ce) {
@@ -83,6 +83,7 @@ function setCESlotPlaceholder(placeholder, ce) {
     const imageUrls = getCETeamImageUrls(ce);
     placeholder.title = label;
     if (imageUrls.length === 0) {
+        placeholder.classList.add('has-ce-text');
         placeholder.textContent = label;
         return;
     }
@@ -105,6 +106,7 @@ function setCESlotPlaceholder(placeholder, ce) {
             return;
         }
         placeholder.classList.remove('has-ce-strip');
+        placeholder.classList.add('has-ce-text');
         if (ceBox) ceBox.classList.remove('has-ce-strip');
         if (ceBox) {
             ceBox.onmouseenter = null;
@@ -126,7 +128,7 @@ function getCEDisplayName(ce) {
         return `英灵肖像（+${direct}点）`;
     }
     if (ce.trait) {
-        const label = BOND_CE_TRAIT_MAP[ce.trait]?.name || ce.trait;
+        const label = getTraitCEName(ce.trait);
         const rate = Math.round(getTraitCEBonusRate(ce.trait) * 1000) / 10;
         return `${label}（+${rate}%）`;
     }
@@ -296,7 +298,16 @@ function updateTeamDisplay(team) {
         console.warn('updateTeamDisplay: 无效的队伍数据');
         return;
     }
+    const isNewTeam = team !== currentTeamData;
     currentTeamData = team;
+    if (isNewTeam) {
+        // 新一轮结果套用后，上一轮手动清空的字段重新允许显示新结果
+        slotPlans.forEach(plan => {
+            delete plan.servantCleared;
+            delete plan.ceCleared;
+            delete plan.ce2Cleared;
+        });
+    }
 
     // 遍历 6 个位置
     for (let i = 0; i < 6; i++) {
@@ -549,8 +560,7 @@ function updateTeamDisplay(team) {
                 // 显示特性加成礼装
                 if (detail.traitCEBonusList && detail.traitCEBonusList.length > 0) {
                     detail.traitCEBonusList.forEach(ce => {
-                        const config = typeof BOND_CE_TRAIT_MAP !== 'undefined' ? BOND_CE_TRAIT_MAP[ce.trait] : null;
-                        const traitName = (typeof config === 'object' ? config.name : config) || ce.trait;
+                        const traitName = getTraitCEName(ce.trait);
                         html += `<span class="bonus-detail-item ce-bonus-item">${traitName}: ${(ce.bonus * 100).toFixed(0)}%</span>`;
                     });
                 }
@@ -654,10 +664,16 @@ function updateTeamDisplay(team) {
         }
 
         // --- 新增：更新可替换从者列表 ---
+        const bonusBox = slotElement.querySelector('.slot-bonus');
         let alternativesContainer = slotElement.querySelector('.slot-alternatives');
         if (!alternativesContainer) {
             alternativesContainer = document.createElement('div');
             alternativesContainer.className = 'slot-alternatives';
+        }
+        // 可替换从者列表属于该槽位的加成信息区域，放进去后所有 slot-bonus 会在网格拉伸下等高并底部对齐
+        if (bonusBox && alternativesContainer.parentElement !== bonusBox) {
+            bonusBox.appendChild(alternativesContainer);
+        } else if (!bonusBox && alternativesContainer.parentElement !== slotElement) {
             slotElement.appendChild(alternativesContainer);
         }
 
@@ -1199,7 +1215,11 @@ function calculateOptimalBond() {
     const ceSlotLocks = {};
     slotPlans.forEach((plan, index) => {
         if (plan.servantId && plan.role !== 'support') servantSlotLocks[index] = {svtId: String(plan.servantId), formKey: plan.formKey || null};
-        if (plan.ce || plan.ce2) ceSlotLocks[index] = {...(plan.ce || {}), ...(plan.ce2 ? {extra: plan.ce2} : {})};
+        const svt = plan.servantId ? allServants.find(item => String(item.id) === String(plan.servantId)) : null;
+        const canUseExtraCE = (currentTeamMode === 'grand' || currentTeamMode === 'pillar')
+            && (plan.role === 'support' || (svt && (svt.isGrandSvt === true || svt.isGrandSvt === 'true' || svt.isGrandSvt === 1 || svt.isGrandSvt === '1')));
+        const ceLock = {...(plan.ce || {}), ...(canUseExtraCE && plan.ce2 ? {extra: plan.ce2} : {})};
+        if (Object.keys(ceLock).length > 0) ceSlotLocks[index] = ceLock;
     });
     const basePayload = {
         costLimit: effectiveCostLimit,
@@ -1372,26 +1392,25 @@ function showTopResult(index) {
  * 初始化特性礼装选择选项
  */
 function initTraitCEOptions() {
-    if (typeof BOND_CE_TRAIT_MAP === 'undefined' || !BOND_CE_TRAIT_MAP) {
-        setTimeout(initTraitCEOptions, 500);
-        return;
-    }
-
     const container = document.getElementById('trait-ce-options');
     if (!container) return;
 
+    const previousChecked = new Map();
+    container.querySelectorAll('input[type="checkbox"]').forEach(checkbox => {
+        previousChecked.set(checkbox.value, checkbox.checked);
+    });
     container.innerHTML = '';
-    Object.entries(BOND_CE_TRAIT_MAP).forEach(([traitKey, config]) => {
-        const traitName = typeof config === 'object' ? config.name : config;
-        const bonusRate = getTraitCEBonusRate(traitKey) * 100;
+    getTraitCEChoices().forEach(choice => {
+        const traitName = choice.name;
+        const bonusRate = choice.bonusRate * 100;
 
         const label = document.createElement('label');
         label.className = 'checkbox-label';
         const checkbox = document.createElement('input');
         checkbox.type = 'checkbox';
-        checkbox.id = `trait-${traitKey}`;
-        checkbox.value = traitKey;
-        checkbox.checked = true;
+        checkbox.id = `trait-${choice.key}`;
+        checkbox.value = choice.key;
+        checkbox.checked = previousChecked.has(choice.key) ? previousChecked.get(choice.key) : true;
 
         const text = document.createElement('span');
         text.textContent = `${traitName} (+${bonusRate}%)`;
@@ -1401,6 +1420,7 @@ function initTraitCEOptions() {
         container.appendChild(label);
     });
 }
+window.initPlannerTraitCEOptions = initTraitCEOptions;
 
 function initConfigSectionCollapse() {
     document.querySelectorAll('.config-section.collapsible > .config-label').forEach(label => {
@@ -1429,6 +1449,8 @@ function initModeToggle() {
     const grandClassSection = document.getElementById('grand-class-section');
     const pillarRuleTip = document.getElementById('pillar-servant-rule-tip');
     const pillarRuleTooltip = document.getElementById('pillar-servant-rule-tooltip');
+    const teamSlotsContainer = document.querySelector('.team-slots');
+    if (teamSlotsContainer) teamSlotsContainer.dataset.teamMode = currentTeamMode;
 
     tabs.forEach(tab => {
         tab.addEventListener('click', () => {
@@ -1437,6 +1459,7 @@ function initModeToggle() {
 
             currentTeamMode = selectedMode;
             window.currentTeamMode = currentTeamMode;
+            if (teamSlotsContainer) teamSlotsContainer.dataset.teamMode = currentTeamMode;
             if (pillarRuleTip) pillarRuleTip.style.display = currentTeamMode === 'pillar' ? 'inline-flex' : 'none';
             if (pillarRuleTooltip) pillarRuleTooltip.style.display = currentTeamMode === 'pillar' ? '' : 'none';
 
@@ -1487,7 +1510,38 @@ function initModeToggle() {
 
             console.log(`[Team Planner] 模式切换成功，当前模式为: ${currentTeamMode}`);
             syncClassConstraintWithMode();
+            applyQuestPresetForMode(currentTeamMode);
         });
+    });
+}
+
+function applyQuestPresetForMode(mode) {
+    const presetToValue = {
+        normal: '3797',
+        grand: '4748',
+        pillar: '5436'
+    };
+    const preset = document.getElementById('base-bond-preset');
+    const input = document.getElementById('base-bond');
+    const value = presetToValue[mode];
+    if (!preset || !input || !value) return;
+    preset.value = value;
+    input.value = value;
+    if (currentTeamData) updateTeamDisplay(currentTeamData);
+}
+
+function initBaseBondPreset() {
+    const preset = document.getElementById('base-bond-preset');
+    const input = document.getElementById('base-bond');
+    if (!preset || !input || preset.dataset.bound === '1') return;
+    preset.dataset.bound = '1';
+    preset.addEventListener('change', () => {
+        if (!preset.value) return;
+        input.value = preset.value;
+        if (currentTeamData) updateTeamDisplay(currentTeamData);
+    });
+    input.addEventListener('input', () => {
+        preset.value = '';
     });
 }
 
@@ -2282,6 +2336,7 @@ if (document.readyState === 'loading') {
         initTraitCEOptions();
         initConfigSectionCollapse();
         initModeToggle();
+        initBaseBondPreset();
         initGrandClassSelector();
         initPlannerMarkBtnEvents();
         initConstraintUI();
@@ -2292,6 +2347,7 @@ if (document.readyState === 'loading') {
     initTraitCEOptions();
     initConfigSectionCollapse();
     initModeToggle();
+    initBaseBondPreset();
     initGrandClassSelector();
     initPlannerMarkBtnEvents();
     initConstraintUI();
@@ -2496,6 +2552,27 @@ function slotPlanLabel(plan) {
     if (plan.ce || plan.ce2) return '指定礼装';
     return '';
 }
+
+// CN/JP 数据切换后由 app.js 调用：终止旧计算、清掉旧结果，再用新服务器的从者/礼装/活动重绘面板
+window.refreshPlannerAfterGameServerChange = function() {
+    if (typeof stopActiveCalc === 'function') stopActiveCalc();
+    if (typeof clearTopResults === 'function') clearTopResults();
+    currentTeamData = null;
+    slotPlans.forEach((plan, index) => {
+        const servantStillExists = !plan.servantId || allServants.some(servant => String(servant.id) === String(plan.servantId));
+        if (!servantStillExists) {
+            slotPlans[index] = {role: 'normal', servantId: null, formKey: null, ce: null, ce2: null};
+        }
+    });
+    renderSlotPlanBadges();
+    for (let i = 0; i < 6; i++) {
+        renderSlotPreview(i);
+        syncSlotConstraintChips(i);
+    }
+    if (typeof window.initPlannerEventsUI === 'function') {
+        window.initPlannerEventsUI();
+    }
+};
 
 function validateSlotPlans() {
     const disabled = slotPlans.map((plan, index) => plan.role === 'disabled' ? index : -1).filter(index => index >= 0);
@@ -2719,9 +2796,12 @@ function cancelSlotCalculation() {
 function resetSlotPlan(index) {
     cancelSlotCalculation();
     slotPlans[index] = {role: 'normal', servantId: null, formKey: null, ce: null, ce2: null};
+    // 清空该槽在本次计算结果中的缓存，否则未锁定字段会继续从旧结果回填
+    if (Array.isArray(currentTeamData)) currentTeamData[index] = null;
     renderSlotPlanBadges();
     renderSlotPreview(index);
     syncSlotConstraintChips(index);
+    if (Array.isArray(currentTeamData)) updateTeamStats(currentTeamData);
 }
 
 function setSlotRole(index, role) {
@@ -2938,12 +3018,19 @@ function openSlotServantPicker(index) {
         if (!selectedSvt) return;
         cancelSlotCalculation();
         const movedServantLock = clearSameServantOtherSlots(index, selectedSvt.id);
+        const previousPlan = slotPlans[index];
+        const selectedIsGrand = (currentTeamMode === 'grand' || currentTeamMode === 'pillar')
+            && (selectedSvt.isGrandSvt === true || selectedSvt.isGrandSvt === 'true' || selectedSvt.isGrandSvt === 1 || selectedSvt.isGrandSvt === '1');
+        const preservedCE2 = (movedServantLock.found ? movedServantLock.ce2 : previousPlan.ce2);
         slotPlans[index] = {
             role: 'normal',
             servantId: String(selectedSvt.id),
             formKey: selectedFormKey,
-            ce: movedServantLock.found ? movedServantLock.ce : slotPlans[index].ce,
-            ce2: movedServantLock.found ? movedServantLock.ce2 : slotPlans[index].ce2
+            ce: movedServantLock.found ? movedServantLock.ce : previousPlan.ce,
+            // 普通从者没有额外礼装位；换成非冠位时不要继承旧冠位的第二礼装锁
+            ce2: selectedIsGrand ? preservedCE2 : null,
+            ...(previousPlan.ceCleared ? {ceCleared: true} : {}),
+            ...(previousPlan.ce2Cleared ? {ce2Cleared: true} : {})
         };
         renderSlotPlanBadges();
         renderSlotPreview(index);
@@ -2994,11 +3081,18 @@ function openSlotCEPicker(index, field = 'ce') {
         if (key && plan[otherField]?.kind === 'bond' && plan[otherField].key === key) {
             const otherCE = slotCEFromPlan(index, otherField);
             const otherMax = otherCE ? getSlotCEMaxCount(otherCE, plan.role === 'support' ? 'support' : 'own') : 1;
-            if (otherMax <= 1) plan[otherField] = null;
+            if (otherMax <= 1) {
+                plan[otherField] = null;
+                if (otherField === 'ce') plan.ceCleared = true;
+                else plan.ce2Cleared = true;
+            }
         }
         plan[field] = key
             ? {kind: 'bond', key}
             : (Number.isFinite(customCost) ? {kind: 'custom', cost: customCost} : null);
+        if (plan[field]) delete plan[field === 'ce' ? 'ceCleared' : 'ce2Cleared'];
+        else if (field === 'ce') plan.ceCleared = true;
+        else plan.ce2Cleared = true;
         enforceSlotCEMax(index, field, previousCE);
         modal.remove();
         renderSlotPlanBadges();
@@ -3178,16 +3272,18 @@ function getQuickLockState(index) {
     const member = currentTeamData[index];
     if (!member) return {show: false, support: false, servantLocked: true, ceLocked: true};
     const plan = slotPlans[index];
+    const servantMatchesCalc = !plan.servantId
+        || (member.servant && String(plan.servantId) === String(member.servant.id));
     // 礼装是否已固定：计算结果里有该侧礼装而槽位上还没有，就还没锁
-    const ceLocked = !(member.ce && !plan.ce) && !(member.extraCE && !plan.ce2);
+    const ceLocked = !servantMatchesCalc || (!(member.ce && !plan.ce) && !(member.extraCE && !plan.ce2));
     if (member.isSupport) {
         // 好友助战位没有「从者」，锁从者 = 把该位设为助战位
         const servantLocked = plan.role === 'support';
         return {show: !servantLocked || !ceLocked, support: true, servantLocked, ceLocked};
     }
     if (plan.role === 'system' || plan.role === 'disabled') return {show: false, support: false, servantLocked: true, ceLocked: true};
-    const servantLocked = !!plan.servantId
-        && !(member.formKey && plan.formKey !== member.formKey);
+    // 只要槽位上已经明确指定了从者，就从者这一项视为已锁定（形态不指定不等于未锁定）
+    const servantLocked = !!plan.servantId;
     return {show: !servantLocked || !ceLocked, support: false, servantLocked, ceLocked};
 }
 
@@ -3199,17 +3295,21 @@ function lockCurrentCalculatedSlot(index, scope = 'all') {
     const plan = slotPlans[index];
     const lockServant = scope === 'servant' || scope === 'all';
     const lockCE = scope === 'ce' || scope === 'all';
+    // 从者已经被手动换掉时，旧结果的礼装（尤其是旧冠位的第二礼装）不能套到新从者身上
+    const servantMatchesCalc = !plan.servantId
+        || (member.servant && String(plan.servantId) === String(member.servant.id));
     let nextCE = plan.ce;
     let nextCE2 = plan.ce2;
     if (lockCE) {
-        nextCE = ceToPlanLock(member.ce);
-        nextCE2 = ceToPlanLock(member.extraCE);
+        // 用户已经手动换了礼装时，锁定动作不能再用旧计算结果把它覆盖回去
+        if (!nextCE && !plan.ceCleared && servantMatchesCalc) nextCE = ceToPlanLock(member.ce);
+        if (!nextCE2 && !plan.ce2Cleared && servantMatchesCalc) nextCE2 = ceToPlanLock(member.extraCE);
         if (nextCE?.key && nextCE2?.key === nextCE.key && (nextCE.key.startsWith('trait:') || nextCE.key.includes('chaldea_lunchtime') || nextCE.key.includes('chaldea_teatime') || nextCE.key.includes('hero_portrait'))) {
             nextCE2 = null;
         }
     }
     cancelSlotCalculation();
-    if (member.isSupport) {
+    if (member.isSupport && !plan.servantId) {
         // 助战礼装只能挂在助战位上，所以只锁礼装也要先确立助战位
         if (lockServant || lockCE) {
             slotPlans.forEach((other, i) => {
@@ -3222,9 +3322,12 @@ function lockCurrentCalculatedSlot(index, scope = 'all') {
         if (lockCE) { plan.ce = nextCE; plan.ce2 = nextCE2; }
     } else {
         if (lockServant) {
-            plan.role = 'normal';
-            plan.servantId = String(member.servant.id);
-            plan.formKey = member.formKey || null;
+            // 用户已手动指定其他从者时保留该选择，不覆盖回旧计算结果
+            if (!plan.servantId && !plan.servantCleared) {
+                plan.role = 'normal';
+                plan.servantId = String(member.servant.id);
+                plan.formKey = member.formKey || null;
+            }
         }
         if (lockCE) { plan.ce = nextCE; plan.ce2 = nextCE2; }
     }
@@ -3239,6 +3342,7 @@ function clearSlotServant(index) {
     const plan = slotPlans[index];
     plan.servantId = null;
     plan.formKey = null;
+    plan.servantCleared = true;
     renderSlotPlanBadges();
     renderSlotPreview(index);
     syncSlotConstraintChips(index);
@@ -3512,9 +3616,11 @@ function renderSlotLockMarks() {
 
 function clearSlotCE(index, field = 'ce') {
     const plan = slotPlans[index];
-    if (!plan || !plan[field]) return;
+    if (!plan) return;
     cancelSlotCalculation();
     plan[field] = null;
+    if (field === 'ce') plan.ceCleared = true;
+    else plan.ce2Cleared = true;
     renderSlotPlanBadges();
     renderSlotPreview(index);
     syncSlotConstraintChips(index);
@@ -3576,14 +3682,16 @@ function renderSlotPreview(index) {
     // 也才能在同一份结果上继续锁下一项。锁标记仍按 rawPlan 判定（renderSlotLockMarks 直接读 slotPlans）。
     const calcMember = Array.isArray(currentTeamData) ? currentTeamData[index] : null;
     const plan = {...rawPlan};
+    const servantMatchesCalc = !plan.servantId
+        || (calcMember && calcMember.servant && String(plan.servantId) === String(calcMember.servant.id));
     if (calcMember && plan.role !== 'system' && plan.role !== 'disabled'
         && (plan.role === 'support' ? !!calcMember.isSupport : !calcMember.isSupport)) {
-        if (plan.role === 'normal' && !plan.servantId && calcMember.servant) {
+        if (plan.role === 'normal' && !plan.servantId && calcMember.servant && !plan.servantCleared) {
             plan.servantId = String(calcMember.servant.id);
             plan.formKey = calcMember.formKey || null;
         }
-        if (!plan.ce && calcMember.ce) plan.ce = ceToPlanLock(calcMember.ce);
-        if (!plan.ce2 && calcMember.extraCE) plan.ce2 = ceToPlanLock(calcMember.extraCE);
+        if (!plan.ce && calcMember.ce && !plan.ceCleared && servantMatchesCalc) plan.ce = ceToPlanLock(calcMember.ce);
+        if (!plan.ce2 && calcMember.extraCE && !plan.ce2Cleared && servantMatchesCalc) plan.ce2 = ceToPlanLock(calcMember.extraCE);
     }
     slot.removeAttribute('data-calc-support');
     const servantPlaceholder = slot.querySelector('.slot-servant .slot-placeholder');
