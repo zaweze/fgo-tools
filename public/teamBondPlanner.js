@@ -3,7 +3,7 @@
 import { UNIVERSAL_BOND_CES, BOND_CE_TRAIT_MAP, MIN_COST_LIMIT } from './modules/constants.js';
 // 职阶约束/戴冠战职阶匹配的唯一实现，优化器 Worker 共用（见 modules/classConstraint.js）
 import { SEVEN_CLASSES, ALL_CLASS_KEYS, classKeyOf, buildAllowedClassKeys, matchGrandClassFor } from './modules/classConstraint.js';
-import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, isServantUpgradable, getTeamMemberCost, isNpcOnlyServant } from './modules/bondMath.js';
+import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, isServantUpgradable, getTeamMemberCost, isNpcOnlyServant, isServantAllowedInMode } from './modules/bondMath.js';
 import { getBondMarkTarget } from './modules/utils.js';
 import { getServantForms } from './modules/servantForms.js';
 import { getExclusiveGroup } from './modules/servantExclusion.js';
@@ -18,12 +18,104 @@ function getCETeamLabel(ce) {
     if (ce.trait) return BOND_CE_TRAIT_MAP[ce.trait]?.name || ce.trait;
     if (ce.universalType === 'chaldea_teatime') return '迦勒底午茶时光';
     if (ce.universalType === 'chaldea_lunchtime') return '迦勒底午餐时光';
+    if (ce.universalType === 'bond_2_ce') return '英灵极点';
     const config = ce.universalType ? UNIVERSAL_BOND_CES[ce.universalType] : null;
     const rate = config?.bonusRate ?? config?.ownBonusRate ?? ce.bonusRate;
     if (typeof rate === 'number' && rate > 0) {
         return `通用${Math.round(rate * 1000) / 10}%加成礼装`;
     }
     return '通用礼装';
+}
+
+// 组队面板上只对午餐、午茶以及单张卡的特性礼装显示横条小图；其余礼装保持文字名称。
+// 返回图片候选顺序：本地静态文件优先，尚未下载完成时回退到 Atlas 远程图。
+function getCETeamImageUrls(ce) {
+    if (!ce || ce.custom) return [];
+    if (ce.universalType === 'chaldea_lunchtime' || ce.universalType === 'chaldea_teatime') {
+        return [ce.equipFaceLocal, ce.equipFace].filter(Boolean);
+    }
+    if (ce.type === 'trait') return [ce.equipFaceLocal, ce.equipFace].filter(Boolean);
+    return [];
+}
+
+function hideCESlotNameTip(placeholder) {
+    if (!placeholder) return;
+    const teamSlot = placeholder.closest('.team-slot');
+    const tip = teamSlot && teamSlot.querySelector('.slot-ce-name-tip');
+    if (tip) tip.classList.remove('is-visible');
+}
+
+function showCESlotNameTip(placeholder, label) {
+    const teamSlot = placeholder && placeholder.closest('.team-slot');
+    if (!teamSlot) return;
+    let tip = teamSlot.querySelector('.slot-ce-name-tip');
+    if (!tip) {
+        tip = document.createElement('div');
+        tip.className = 'slot-ce-name-tip';
+        teamSlot.appendChild(tip);
+    }
+    tip.textContent = label;
+    tip.classList.add('is-visible');
+    const teamRect = teamSlot.getBoundingClientRect();
+    const imageRect = placeholder.getBoundingClientRect();
+    tip.style.left = `${imageRect.left - teamRect.left + imageRect.width / 2}px`;
+    tip.style.top = `${imageRect.top - teamRect.top + 2}px`;
+}
+
+function setCESlotPlaceholder(placeholder, ce) {
+    if (!placeholder) return;
+    const ceBox = placeholder.closest('.slot-ce');
+    if (ceBox) {
+        ceBox.onmouseenter = null;
+        ceBox.onmouseleave = null;
+    }
+    hideCESlotNameTip(placeholder);
+    placeholder.classList.remove('has-ce-strip');
+    if (ceBox) ceBox.classList.remove('has-ce-strip');
+    placeholder.style.color = '';
+    if (!ce) {
+        placeholder.textContent = '未设置';
+        placeholder.style.color = '#999';
+        placeholder.title = '';
+        return;
+    }
+    const label = ce.custom ? '自定义礼装' : getCETeamLabel(ce);
+    const imageUrls = getCETeamImageUrls(ce);
+    placeholder.title = label;
+    if (imageUrls.length === 0) {
+        placeholder.textContent = label;
+        return;
+    }
+    placeholder.classList.add('has-ce-strip');
+    if (ceBox) ceBox.classList.add('has-ce-strip');
+    if (ceBox) {
+        ceBox.onmouseenter = () => showCESlotNameTip(placeholder, label);
+        ceBox.onmouseleave = () => hideCESlotNameTip(placeholder);
+    }
+    placeholder.textContent = '';
+    const img = document.createElement('img');
+    img.className = 'slot-ce-strip';
+    img.alt = label;
+    img.loading = 'lazy';
+    img.draggable = false;
+    let imageIndex = 0;
+    img.addEventListener('error', () => {
+        imageIndex++;
+        if (imageIndex < imageUrls.length) {
+            img.src = imageUrls[imageIndex];
+            return;
+        }
+        placeholder.classList.remove('has-ce-strip');
+        if (ceBox) ceBox.classList.remove('has-ce-strip');
+        if (ceBox) {
+            ceBox.onmouseenter = null;
+            ceBox.onmouseleave = null;
+        }
+        hideCESlotNameTip(placeholder);
+        placeholder.textContent = label;
+    });
+    img.src = imageUrls[0];
+    placeholder.appendChild(img);
 }
 
 // 页面先按「效果」显示礼装，只有午餐/午茶保留礼装名
@@ -48,6 +140,10 @@ function getCEDisplayName(ce) {
     if (universalType === 'chaldea_lunchtime') {
         const rate = Math.round((config?.bonusRate ?? ce.bonusRate ?? 0.1) * 1000) / 10;
         return `迦勒底午餐时光（+${rate}%）`;
+    }
+    if (universalType === 'bond_2_ce') {
+        const rate = Math.round((config?.bonusRate ?? ce.bonusRate ?? 0.02) * 1000) / 10;
+        return `英灵极点（+${rate}%）`;
     }
     if (config) {
         const rate = config.bonusRate ?? config.ownBonusRate ?? ce.bonusRate ?? 0;
@@ -139,6 +235,59 @@ const slotPlans = Array.from({length: 6}, () => ({
     ce: null
 }));
 
+function getServantVerticalImageCandidates(servant, {formKey = null, formImg = null, formRemoteImg = null} = {}) {
+    if (!servant) return [];
+    const forms = Array.isArray(servant.forms) ? servant.forms : [];
+    const selected = forms.find(form => form.k === formKey) || forms[0] || {};
+    const defaultLocal = `/images/servants/nf_${servant.id}.png`;
+    const selectedLocal = formImg || selected.img || '';
+    const selectedRemote = formRemoteImg || selected.remoteImg || '';
+    const anyRemote = (forms.find(form => form.remoteImg) || {}).remoteImg || '';
+    // 本地静态资源优先；同一形态本地未下载时先用 Atlas 远程图，最后再退回默认本地立绘/其他形态远端图。
+    return [...new Set([selectedLocal, selectedRemote, defaultLocal, anyRemote].filter(Boolean))];
+}
+
+function cancelTeamSlotServantImage(slotServant) {
+    if (!slotServant) return;
+    slotServant.dataset.imageToken = String((Number(slotServant.dataset.imageToken) || 0) + 1);
+}
+
+function setTeamSlotServantImage(slotServant, servant, options = {}) {
+    if (!slotServant || !servant) return;
+    const candidates = getServantVerticalImageCandidates(servant, options);
+    const token = String((Number(slotServant.dataset.imageToken) || 0) + 1);
+    slotServant.dataset.imageToken = token;
+    const isCurrent = () => slotServant.dataset.imageToken === token;
+    const showFallback = () => {
+        if (!isCurrent()) return;
+        slotServant.style.backgroundImage = 'none';
+        slotServant.style.backgroundColor = '#ccc';
+        slotServant.setAttribute('data-no-image', '?');
+    };
+    if (candidates.length === 0) {
+        showFallback();
+        return;
+    }
+    const tryCandidate = index => {
+        if (!isCurrent()) return;
+        if (index >= candidates.length) {
+            showFallback();
+            return;
+        }
+        const candidate = candidates[index];
+        const probe = new Image();
+        probe.onload = () => {
+            if (!isCurrent()) return;
+            slotServant.style.backgroundImage = `url('${candidate}')`;
+            slotServant.style.backgroundColor = '';
+            slotServant.removeAttribute('data-no-image');
+        };
+        probe.onerror = () => tryCandidate(index + 1);
+        probe.src = candidate;
+    };
+    tryCandidate(0);
+}
+
 /**
  * 更新组队面板显示
  * @param {Array} team - 队伍数组，每个元素结构：{ servant: {...}, ce: {...}, isSupport: boolean }
@@ -173,39 +322,15 @@ function updateTeamDisplay(team) {
         if (servantPlaceholder && slotServant) {
             if (teamMember && teamMember.servant) {
                 // 有从者时显示头像和名字
-                const defaultImagePath = `/images/servants/nf_${teamMember.servant.id}.png`;
-
-                if (defaultImagePath && !teamMember.isSupport) {
-                    // 有形态立绘时优先用所选形态，缺失则退回默认立绘
-                    const formImagePath = teamMember.formImg || defaultImagePath;
-                    const narrowFigurePath = formImagePath;
-                    let fallbackTried = formImagePath === defaultImagePath;
-
-                    // 创建临时图片对象预加载
-                    const tempImg = new Image();
-                    tempImg.src = narrowFigurePath;
-
-                    // 图片加载成功后设置为背景
-                    tempImg.onload = () => {
-                        slotServant.style.backgroundImage = `url('${narrowFigurePath}')`;
-                        slotServant.style.backgroundColor = ''; // 清除背景色
-                        slotServant.removeAttribute('data-no-image'); // 清除问号标记
-                    };
-
-                    // 图片加载失败时先退回默认立绘，再失败才显示问号
-                    tempImg.onerror = function () {
-                        if (!fallbackTried) {
-                            fallbackTried = true;
-                            tempImg.src = defaultImagePath;
-                            return;
-                        }
-                        console.warn(`立绘加载失败：${teamMember.servant.name}`, narrowFigurePath);
-                        slotServant.style.backgroundImage = 'none';
-                        slotServant.style.backgroundColor = '#ccc'; // 浅灰色底
-                        slotServant.setAttribute('data-no-image', '?'); // 设置问号标记
-                    };
+                if (!teamMember.isSupport) {
+                    setTeamSlotServantImage(slotServant, teamMember.servant, {
+                        formKey: teamMember.formKey || null,
+                        formImg: teamMember.formImg || null,
+                        formRemoteImg: teamMember.formRemoteImg || null
+                    });
                 } else if (teamMember.isSupport) {
                     // 助战从者 - 水蓝色背景
+                    cancelTeamSlotServantImage(slotServant);
                     slotServant.style.backgroundImage = 'none';
                     slotServant.style.backgroundColor = '#87CEEB'; // 水蓝色
             if (currentTeamMode === 'grand' || currentTeamMode === 'pillar') {
@@ -221,6 +346,7 @@ function updateTeamDisplay(team) {
                     slotServant.removeAttribute('data-no-image'); // 清除问号标记
                 } else {
                     // 其他情况清除背景
+                    cancelTeamSlotServantImage(slotServant);
                     slotServant.style.backgroundImage = 'none';
                     slotServant.style.backgroundColor = '';
                     slotServant.removeAttribute('data-no-image'); // 清除问号标记
@@ -315,6 +441,7 @@ function updateTeamDisplay(team) {
                 servantPlaceholder.textContent = emptySlotRole === 'system' ? '系统助战' : (emptySlotRole === 'disabled' ? '禁用' : (emptySlotRole === 'support' ? '好友助战' : '未设置'));
                 servantPlaceholder.style.setProperty('display', 'flex', 'important');
                 servantPlaceholder.style.color = '#999'; // 灰色文字
+                cancelTeamSlotServantImage(slotServant);
                 slotServant.style.backgroundImage = 'none';
                 slotServant.style.backgroundColor = '#666'; // 深灰色背景
                 slotServant.removeAttribute('data-no-image'); // 清除问号标记
@@ -352,13 +479,7 @@ function updateTeamDisplay(team) {
         // 更新概念礼装区域 (仅展示主礼装)
         const cePlaceholder = slotElement.querySelector('.slot-ce .slot-placeholder');
         if (cePlaceholder) {
-            if (teamMember && teamMember.ce) {
-                cePlaceholder.textContent = getCETeamLabel(teamMember.ce);
-                cePlaceholder.style.color = ''; // 使用默认颜色
-            } else {
-                cePlaceholder.textContent = '未设置';
-                cePlaceholder.style.color = '#999'; // 灰色
-            }
+            setCESlotPlaceholder(cePlaceholder, teamMember && teamMember.ce);
         }
 
         // 新增：渲染额外无 Cost 礼装槽 (单独的分栏卡框展示)
@@ -385,8 +506,7 @@ function updateTeamDisplay(team) {
             // 填充内容
             const extraCePlaceholder = ceExtraElement.querySelector('.slot-placeholder');
             if (extraCePlaceholder) {
-                extraCePlaceholder.textContent = getCETeamLabel(teamMember.extraCE);
-                extraCePlaceholder.style.color = '';
+                setCESlotPlaceholder(extraCePlaceholder, teamMember.extraCE);
             }
             
             const extraCeCost = ceExtraElement.querySelector('.slot-cost');
@@ -444,10 +564,15 @@ function updateTeamDisplay(team) {
                             ceName = '迦勒底午餐时光';
                         } else if (ce.universalType === 'chaldea_teatime') {
                             ceName = '迦勒底午茶时光';
+                        } else if (ce.universalType === 'bond_2_ce') {
+                            ceName = '英灵极点';
                         } else {
                             ceName = `通用 +${(ce.bonus * 100).toFixed(0)}%`;
                         }
-                        html += `<span class="bonus-detail-item ce-bonus-item">${ceName}${ce.universalType === 'chaldea_lunchtime' || ce.universalType === 'chaldea_teatime' ? `: ${(ce.bonus * 100).toFixed(0)}%` : ''}</span>`;
+                        const showRate = ce.universalType === 'chaldea_lunchtime'
+                            || ce.universalType === 'chaldea_teatime'
+                            || ce.universalType === 'bond_2_ce';
+                        html += `<span class="bonus-detail-item ce-bonus-item">${ceName}${showRate ? `: ${(ce.bonus * 100).toFixed(0)}%` : ''}</span>`;
                     });
                 }
 
@@ -765,7 +890,7 @@ function calculateOptimalBond() {
     clearTopResults();
 
     const partyProviders = collectPartyProviders(userOptions.activeEventIds);
-    let filteredServants = filterServantsByUserOptions(allServants, userOptions);
+    let filteredServants = filterServantsByUserOptions(allServants, userOptions, currentTeamMode);
 
     // 职阶约束：必选职阶 = 只允许这些；排除职阶 = 从允许集合里去掉
     const allowedClassKeys = buildAllowedClassKeys(constraints.classConstraints);
@@ -826,8 +951,8 @@ function calculateOptimalBond() {
     const ownServantSlots = Math.max(0, 6 - inactiveSlotCount - supportSlotCount);
     const grandOwnCount = currentTeamMode === 'grand' ? 1 : (currentTeamMode === 'pillar' ? ownServantSlots : 0);
     const ceSlotLimit = Math.max(0, ownServantSlots + grandOwnCount - customOwnCECount);
-    const cePool = buildOwnCEPool(userOptions);
-    const supportCEPool = buildSupportCEPool(userOptions);
+    const cePool = buildOwnCEPool(userOptions, currentTeamMode);
+    const supportCEPool = buildSupportCEPool(userOptions, currentTeamMode);
     for (const supportKey of ['universal:bond_5_ce', 'universal:universal_2_5', 'universal:bond_2_ce']) {
         const base = supportCEPool.find(ce => ceConstraintKeyOf(ce) === supportKey);
         if (base) supportCEPool.push({...base});
@@ -1080,6 +1205,9 @@ function calculateOptimalBond() {
         let desiredWorkers = 1;
         if (workEstimate >= 200000) desiredWorkers = hardwareWorkers;
         else if (workEstimate >= 80000) desiredWorkers = Math.min(hardwareWorkers, 2);
+        // 精确前后排 DP 的每 Worker 状态表/带宽开销更大；柱子战实测 4 Worker 过度争用，
+        // 限制为 2 个 Worker 可显著低于 4 Worker 的墙钟时间。
+        if (base.objective === 'exactT') desiredWorkers = Math.min(desiredWorkers, 2);
         desiredWorkers = Math.max(1, Math.min(desiredWorkers, totalBatches));
         activeWorkerCount = desiredWorkers;
         try {
@@ -1215,6 +1343,18 @@ function initTraitCEOptions() {
     });
 }
 
+function initConfigSectionCollapse() {
+    document.querySelectorAll('.config-section.collapsible > .config-label').forEach(label => {
+        if (label.dataset.collapseBound === '1') return;
+        label.dataset.collapseBound = '1';
+        label.addEventListener('click', event => {
+            if (event.target.closest('.tooltip-icon, .filter-tooltip')) return;
+            const section = label.closest('.config-section');
+            if (section) section.classList.toggle('collapsed');
+        });
+    });
+}
+
 /**
  * 初始化模式切换滑动胶囊及双面板显示切换
  */
@@ -1228,6 +1368,8 @@ function initModeToggle() {
 
     const tabs = toggleContainer.querySelectorAll('.mode-tab');
     const grandClassSection = document.getElementById('grand-class-section');
+    const pillarRuleTip = document.getElementById('pillar-servant-rule-tip');
+    const pillarRuleTooltip = document.getElementById('pillar-servant-rule-tooltip');
 
     tabs.forEach(tab => {
         tab.addEventListener('click', () => {
@@ -1236,6 +1378,8 @@ function initModeToggle() {
 
             currentTeamMode = selectedMode;
             window.currentTeamMode = currentTeamMode;
+            if (pillarRuleTip) pillarRuleTip.style.display = currentTeamMode === 'pillar' ? 'inline-flex' : 'none';
+            if (pillarRuleTooltip) pillarRuleTooltip.style.display = currentTeamMode === 'pillar' ? '' : 'none';
 
             // 模式变了，上一轮算出的队伍不再适用：终止在算任务并清掉旧方案
             stopActiveCalc();
@@ -1328,9 +1472,12 @@ const CONSTRAINT_CE_OPTION_IDS = ['own-lunch', 'own-bond5', 'own-universal-2_5',
 function getConstraintCandidates() {
     const all = allServants.filter(svt => svt && !isNpcOnlyServant(svt));
     const userOptions = readUserOptions();
-    if (!userOptions.servantOwned) return all;
-    const owned = all.filter(svt => svt.status === '2');
-    return owned.length > 0 ? owned : all;
+    const modeAllowed = currentTeamMode === 'pillar'
+        ? all.filter(svt => isServantAllowedInMode(svt, currentTeamMode))
+        : all;
+    if (!userOptions.servantOwned) return modeAllowed;
+    const owned = modeAllowed.filter(svt => svt.status === '2');
+    return owned.length > 0 ? owned : modeAllowed;
 }
 
 // 职阶筛选只给 7 骑 + Extra 8 项；所有非七骑（Shielder/Ruler/…/Beast）都归到 Extra
@@ -1543,7 +1690,7 @@ function renderConstraintPicker() {
             const stateClass = state === 'required' ? ' is-required' : (state === 'excluded' ? ' is-excluded' : '');
             const mark = state === 'required' ? CONSTRAINT_ICON_REQUIRED : (state === 'excluded' ? CONSTRAINT_ICON_EXCLUDED : '');
             return `<div class="picker-servant${stateClass}" data-svt-id="${svt.id}" title="${svt.name || ''}">
-                <img src="${getConstraintFaceUrl(svt)}" data-fallback="${CONSTRAINT_FACE_FALLBACK}" alt="${svt.name || ''}" loading="lazy" onerror="this.onerror=null;this.src=this.dataset.fallback;">
+                <img src="${getConstraintFaceUrl(svt)}" data-fallback="${svt.face || ''}" data-placeholder="${CONSTRAINT_FACE_FALLBACK}" alt="${svt.name || ''}" loading="lazy" onerror="if(this.dataset.fallback&&!this.dataset.fallbackTried){this.dataset.fallbackTried='1';this.src=this.dataset.fallback;}else{this.onerror=null;this.src=this.dataset.placeholder;}">
                 <div class="picker-servant-name">${svt.name || svt.id}</div>
                 ${mark ? `<span class="picker-state-mark">${mark}</span>` : ''}
                 <div class="picker-actions">
@@ -1691,7 +1838,7 @@ function renderConstraintFormPicker() {
             const chosenKey = selected.get(String(svt.id));
             const chosenName = chosenKey ? (forms.find(form => form.k === chosenKey)?.n || '') : '';
             return `<div class="picker-servant picker-form-servant${chosenKey ? ' is-required' : ''}" data-svt-id="${svt.id}" title="${svt.name || ''}">
-                <img src="${getConstraintFaceUrl(svt)}" data-fallback="${CONSTRAINT_FACE_FALLBACK}" alt="${svt.name || ''}" loading="lazy" onerror="this.onerror=null;this.src=this.dataset.fallback;">
+                <img src="${getConstraintFaceUrl(svt)}" data-fallback="${svt.face || ''}" data-placeholder="${CONSTRAINT_FACE_FALLBACK}" alt="${svt.name || ''}" loading="lazy" onerror="if(this.dataset.fallback&&!this.dataset.fallbackTried){this.dataset.fallbackTried='1';this.src=this.dataset.fallback;}else{this.onerror=null;this.src=this.dataset.placeholder;}">
                 <div class="picker-servant-name">${svt.name || svt.id}</div>
                 ${chosenName ? `<span class="picker-state-mark picker-form-mark">${chosenName}</span>` : ''}
                 <div class="picker-form-actions">
@@ -1724,7 +1871,7 @@ function ceConstraintKeyOf(ce) {
 // ==================== 礼装约束：chip 输入框 + 下拉 ====================
 function getCEConstraintPool(side) {
     const userOptions = readUserOptions();
-    const pool = side === 'support' ? buildSupportCEPool(userOptions) : buildOwnCEPool(userOptions);
+    const pool = side === 'support' ? buildSupportCEPool(userOptions, currentTeamMode) : buildOwnCEPool(userOptions, currentTeamMode);
     const seen = new Set();
     const result = [];
     for (const ce of pool) {
@@ -2074,6 +2221,7 @@ function collectSearchConstraints() {
 if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => {
         initTraitCEOptions();
+        initConfigSectionCollapse();
         initModeToggle();
         initGrandClassSelector();
         initPlannerMarkBtnEvents();
@@ -2082,6 +2230,7 @@ if (document.readyState === 'loading') {
     });
 } else {
     initTraitCEOptions();
+    initConfigSectionCollapse();
     initModeToggle();
     initGrandClassSelector();
     initPlannerMarkBtnEvents();
@@ -2174,12 +2323,14 @@ window.initPlannerEventsUI = function() {
     limitContainer.innerHTML = '';
     campaignContainer.innerHTML = '';
 
-    // 过滤出有从者羁绊加成的活动
+    // 过滤出有从者羁绊加成的活动；仅有全队型 provider 加成（如玛修活动 +5%）的活动也要显示
     const bondEvents = currentEvents.filter(evt => {
-        return evt.campaigns && evt.campaigns.some(camp => {
+        const hasCampaignBond = evt.campaigns && evt.campaigns.some(camp => {
             const isFriendship = camp.target === 'questFriendship' || camp.target === 'friendship';
             return isFriendship && camp.targetIds && camp.targetIds.length > 0;
         });
+        const hasPartyBonus = Array.isArray(evt.partyBonus) && evt.partyBonus.some(item => item && item.svtId !== undefined);
+        return hasCampaignBond || hasPartyBonus;
     });
 
     if (bondEvents.length === 0) {
@@ -2673,7 +2824,7 @@ function openSlotServantPicker(index) {
                     ? `<div class="slot-form-choices"><button type="button" data-form-key="" class="slot-form-choice${selected && !selectedFormKey ? ' active' : ''}">不限形态</button>${forms.map(form => `<button type="button" data-form-key="${form.k}" class="slot-form-choice${selected && selectedFormKey === form.k ? ' active' : ''}">${form.n}</button>`).join('')}</div>`
                     : '';
                 return `<div class="picker-servant${selected ? ' is-required' : ''}" data-svt-id="${svt.id}" title="${svt.name || ''}">
-                    <img src="${getConstraintFaceUrl(svt)}" data-fallback="/images/servants/nf_${svt.id}.png" alt="${svt.name || ''}" loading="lazy" onerror="this.onerror=null;this.src=this.dataset.fallback;">
+                    <img src="${getConstraintFaceUrl(svt)}" data-fallback="${svt.face || ''}" data-placeholder="${CONSTRAINT_FACE_FALLBACK}" alt="${svt.name || ''}" loading="lazy" onerror="if(this.dataset.fallback&&!this.dataset.fallbackTried){this.dataset.fallbackTried='1';this.src=this.dataset.fallback;}else{this.onerror=null;this.src=this.dataset.placeholder;}">
                     <div class="picker-servant-name">${svt.name || svt.id}</div>
                     ${formButtons}
                 </div>`;
@@ -3346,8 +3497,7 @@ function ensureGrandSupportExtraCE(index, planOverride = null) {
     const ce2 = slotCEFromPlan(index, 'ce2', plan);
     const ph = extra.querySelector('.slot-placeholder');
     if (ph) {
-        ph.textContent = ce2 ? (ce2.custom ? '自定义礼装' : getCETeamLabel(ce2)) : '未设置';
-        ph.style.color = ce2 ? '' : '#999';
+        setCESlotPlaceholder(ph, ce2);
     }
     const cost = extra.querySelector('.slot-cost');
     if (cost) cost.textContent = ce2 ? String(ce2.cost || 0) : '0';
@@ -3428,6 +3578,7 @@ function renderSlotPreview(index) {
             servantPlaceholder.style.color = '#999';
         }
         if (slotServant) {
+            cancelTeamSlotServantImage(slotServant);
             slotServant.style.backgroundImage = 'none';
             slotServant.style.backgroundColor = '#666';
         }
@@ -3446,6 +3597,7 @@ function renderSlotPreview(index) {
             servantPlaceholder.style.color = '';
         }
         if (slotServant) {
+            cancelTeamSlotServantImage(slotServant);
             slotServant.style.backgroundImage = 'none';
             slotServant.style.backgroundColor = '#87CEEB';
             if (currentTeamMode === 'grand' || currentTeamMode === 'pillar') {
@@ -3470,8 +3622,11 @@ function renderSlotPreview(index) {
             if (slotServant) {
                 const forms = getServantForms(svt);
                 const form = forms.find(item => item.k === plan.formKey) || forms[0];
-                slotServant.style.backgroundImage = form?.img ? `url('${form.img}')` : 'none';
-                slotServant.style.backgroundColor = form?.img ? '' : '#ccc';
+                setTeamSlotServantImage(slotServant, svt, {
+                    formKey: plan.formKey || null,
+                    formImg: form?.img || null,
+                    formRemoteImg: form?.remoteImg || null
+                });
             }
             const cost = slot.querySelector('.slot-servant .slot-cost');
             if (cost) {
@@ -3524,13 +3679,7 @@ function renderSlotPreview(index) {
 
     const ce = slotCEFromPlan(index, 'ce', plan);
     if (cePlaceholder) {
-        if (ce) {
-            cePlaceholder.textContent = ce.custom ? '自定义礼装' : getCETeamLabel(ce);
-            cePlaceholder.style.color = '';
-        } else {
-            cePlaceholder.textContent = '未设置';
-            cePlaceholder.style.color = '#999';
-        }
+        setCESlotPlaceholder(cePlaceholder, ce);
     }
     const ceCost = slot.querySelector('.slot-ce .slot-cost');
     if (ceCost) ceCost.textContent = ce ? String(ce.cost ?? 0) : '0';

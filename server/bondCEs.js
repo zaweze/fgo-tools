@@ -113,8 +113,15 @@ function extractBondCEs(equipList, server) {
     for (const ce of equipList || []) {
         const effect = extractBondEffect(ce);
         if (!effect) continue;
+        const equipFaceMap = ce.extraAssets && ce.extraAssets.equipFace && ce.extraAssets.equipFace.equip
+            ? ce.extraAssets.equipFace.equip
+            : {};
+        const equipFace = equipFaceMap[String(ce.id)] || equipFaceMap[ce.id] || '';
         result.push({
             id: ce.id,
+            collectionNo: Number(ce.collectionNo) || 0,
+            equipFace,
+            equipFaceLocal: ce.id ? `/images/ces/ef_${ce.id}.png` : '',
             name: ce.name,
             server,
             cost: Number(ce.cost) || 12,
@@ -157,12 +164,18 @@ function buildTypes(ces) {
                 // 英灵肖像/FSN 这类是「多选一兑换」，同效果只能带一张；通用礼装按不同卡计数
                 maxCount: (ce.traits.length > 0 || ce.direct > 0) ? 1 : undefined,
                 ids: [],
-                names: []
+                names: [],
+                collectionNos: [],
+                equipFaces: [],
+                equipFaceLocals: []
             });
         }
         const type = map.get(key);
         type.ids.push(ce.id);
         type.names.push(ce.name);
+        type.collectionNos.push(ce.collectionNo);
+        type.equipFaces.push(ce.equipFace || '');
+        type.equipFaceLocals.push(ce.equipFaceLocal || '');
     }
     // 多选一兑换（肖像/FSN 等特性或固定值）只能带 1 张；通用礼装按不同卡计数
     for (const type of map.values()) {

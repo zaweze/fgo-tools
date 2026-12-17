@@ -15,6 +15,7 @@ build/
 /data/*.json
 /data/servant_details/
 /public/images/servants/*
+/public/images/ces/*
 *.iml
 
 # Logs

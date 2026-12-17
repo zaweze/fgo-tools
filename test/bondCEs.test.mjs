@@ -26,7 +26,10 @@ test('extractBondCEs picks max effect, excludes event/self-only', () => {
         // 活动限定：应排除
         equip(1, '活动礼装', [skill('活动', [bondFunc({rate: 1000, eventId: 12345})])]),
         // 特性礼装：基础 4%、满破 20%，取 20
-        equip(2, '秘密任务', [skill('基础', [bondFunc({rate: 40, traits: ['classRider']})]), skill('满破', [bondFunc({rate: 200, traits: ['classRider']})])]),
+        equip(2, '秘密任务', [skill('基础', [bondFunc({rate: 40, traits: ['classRider']})]), skill('满破', [bondFunc({rate: 200, traits: ['classRider']})])], {
+            collectionNo: 2517,
+            extraAssets: {equipFace: {equip: {'2': 'https://example.test/f_2.png'}}}
+        }),
         // 固定 +50
         equip(3, '英灵肖像', [skill('+50', [bondFunc({add: 50})])]),
         // 仅自身生效：应排除
@@ -42,6 +45,9 @@ test('extractBondCEs picks max effect, excludes event/self-only', () => {
     assert.equal(byId.has(1), false);
     assert.equal(byId.has(4), false);
     assert.equal(byId.get(2).rate, 20);
+    assert.equal(byId.get(2).collectionNo, 2517);
+    assert.equal(byId.get(2).equipFace, 'https://example.test/f_2.png');
+    assert.equal(byId.get(2).equipFaceLocal, '/images/ces/ef_2.png');
     assert.deepEqual(byId.get(2).traits, ['riderClass']);
     assert.equal(byId.get(3).direct, 50);
     assert.equal(byId.get(5).rate, 2.5);

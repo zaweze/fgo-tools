@@ -22,7 +22,7 @@ function makeServant({id, name, cost = 12, rank = 0, traits = [], className = 's
     };
 }
 
-function runOptimize({servants, cePool = [], supportCEPool = [], costLimit = 56, baseBond = 1000, partyProviders = [], currentEvents = [], activeEventIds = [], constraints = null, algorithm = null, prune = null}) {
+function runOptimize({servants, cePool = [], supportCEPool = [], costLimit = 56, baseBond = 1000, partyProviders = [], currentEvents = [], activeEventIds = [], constraints = null, algorithm = null, prune = null, kbest = null, objective = null, costBitmap = null, servantUpgradable = true}) {
     return optimize({
         costLimit,
         cePool,
@@ -36,7 +36,10 @@ function runOptimize({servants, cePool = [], supportCEPool = [], costLimit = 56,
         constraints: constraints || {},
         algorithm,
         ...(prune === null ? {} : {prune}),
-        userOptions: {activeEventIds, servantOwned: true, servantUpgradable: true}
+        ...(kbest === null ? {} : {kbest}),
+        ...(objective === null ? {} : {objective}),
+        ...(costBitmap === null ? {} : {costBitmap}),
+        userOptions: {activeEventIds, servantOwned: true, servantUpgradable}
     });
 }
 
@@ -132,6 +135,102 @@ test('优化器与暴力枚举结果一致（小规模）', () => {
     assert.ok(result.topResults.length > 0);
     assert.ok(Math.abs(result.topResults[0].totalScore - expected) < 1e-6,
         `worker=${result.topResults[0].totalScore} brute=${expected}`);
+});
+
+test('计分口径：低 baseBond 下 DP 点数按真实双层 floor 公式，与暴力枚举一致', () => {
+    // 旧实现把百分比和 15 绊辐射分别 floor 后再乘位次倍率；baseBond=1 时百分比会被完全舍掉，
+    // 导致 DP 选了真实分更低的队伍（此例旧实现 top1=3，真实最优=4）。
+    const servants = [
+        makeServant({id: 11120, name: 'p1', cost: 9, rank: 15, traits: ['chaoticAndSevenKnights', 'lawfulAndGood', 'livingHuman']}),
+        makeServant({id: 11121, name: 'p2', cost: 9, rank: 15, traits: ['livingHuman']}),
+        makeServant({id: 11122, name: 'a', cost: 9, rank: 3, traits: ['lawfulAndGood', 'livingHuman']}),
+        makeServant({id: 11123, name: 'b', cost: 12, rank: 7, traits: ['lawfulAndGood', 'attributeStar']}),
+        makeServant({id: 11124, name: 'c', cost: 9, rank: 4, traits: ['chaoticAndSevenKnights', 'lawfulAndGood']})
+    ];
+    const cePool = [
+        {type: 'universal', universalType: 'bond_5_ce', cost: 12},
+        {type: 'universal', universalType: 'bond_5_ce', cost: 12},
+        {type: 'universal', universalType: 'bond_2_ce', cost: 9},
+        {type: 'trait', trait: 'attributeStar', cost: 12}
+    ];
+    const supportCEPool = [
+        {type: 'universal', universalType: 'chaldea_teatime', ownBonusRate: 0.05, supportBonusRate: 0.15, cost: 0},
+        {type: 'trait', trait: 'attributeStar', cost: 0}
+    ];
+    const costLimit = 110;
+    const baseBond = 1;
+    const result = runOptimize({servants, cePool, supportCEPool, costLimit, baseBond});
+    const expected = bruteForce({servants, cePool, supportCEPool, costLimit, baseBond});
+    assert.equal(result.topResults[0].totalScore, expected);
+});
+
+test('计分口径：随机小规模配置的 top1 与独立暴力精确最优一致（含低 baseBond/肖像/15 绊）', () => {
+    let seed = 0x7e57c0de;
+    const nextRandom = () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 0x100000000;
+    };
+    const traitPool = ['chaoticAndSevenKnights', 'lawfulAndGood', 'attributeStar', 'livingHuman'];
+    const baseBonds = [1, 10, 100, 999, 1000, 4748];
+    for (let iter = 0; iter < 120; iter++) {
+        const servants = Array.from({length: 5}, (_, i) => makeServant({
+            id: 12000 + iter * 10 + i,
+            name: 'exact' + i,
+            cost: [4, 6, 9, 12][Math.floor(nextRandom() * 4)],
+            rank: nextRandom() < 0.2 ? 15 : Math.floor(nextRandom() * 8),
+            traits: traitPool.filter(() => nextRandom() < 0.5),
+            className: nextRandom() < 0.3 ? 'caster' : 'saber'
+        }));
+        const cePool = [];
+        if (nextRandom() < 0.5) cePool.push({type: 'universal', universalType: 'chaldea_lunchtime', cost: 12});
+        const fiveCopies = 1 + Math.floor(nextRandom() * 3);
+        for (let c = 0; c < fiveCopies; c++) {
+            cePool.push({type: 'universal', universalType: c < 2 ? 'bond_5_ce' : 'bond_2_ce', cost: c < 2 ? 12 : 9});
+        }
+        if (nextRandom() < 0.5) cePool.push({type: 'universal', universalType: 'hero_portrait', directBonus: 50, cost: 5});
+        for (const trait of traitPool) {
+            if (nextRandom() < 0.25 && cePool.length < 6) cePool.push({type: 'trait', trait, cost: 12});
+        }
+        const supportCEPool = [];
+        if (nextRandom() < 0.6) {
+            supportCEPool.push({type: 'universal', universalType: 'chaldea_teatime', ownBonusRate: 0.05, supportBonusRate: 0.15, cost: 0});
+        } else {
+            supportCEPool.push({type: 'trait', trait: traitPool[Math.floor(nextRandom() * traitPool.length)], cost: 0});
+        }
+        const costLimit = 95 + Math.floor(nextRandom() * 30);
+        const baseBond = baseBonds[Math.floor(nextRandom() * baseBonds.length)];
+        const result = runOptimize({servants, cePool, supportCEPool, costLimit, baseBond, prune: false});
+        const expected = bruteForce({servants, cePool, supportCEPool, costLimit, baseBond});
+        assert.equal(result.topResults[0]?.totalScore, expected, `iter=${iter} baseBond=${baseBond}`);
+        const kbest = runOptimize({servants, cePool, supportCEPool, costLimit, baseBond, prune: false, objective: 'unweighted'});
+        assert.ok((kbest.topResults[0]?.totalScore ?? -Infinity) <= expected,
+            `kbest 不应高于暴力精确最优 iter=${iter} baseBond=${baseBond}`);
+        if (iter === 0) {
+            const exactDense = runOptimize({servants, cePool, supportCEPool, costLimit, baseBond, prune: false, objective: 'exactT', costBitmap: false});
+            assert.equal(exactDense.topResults[0]?.totalScore, expected, 'exactT dense');
+        }
+    }
+});
+
+test('位次倍率：k-best DP 的最终结果仍与独立暴力精确最优一致', () => {
+    // 固定礼装组合下存在多支候选队伍，用来校验 k-best 回溯与真实 T 计分的组合结果。
+    const servants = [
+        makeServant({id: 14001, name: 't1a', cost: 12, traits: ['alignmentLawful', 'alignmentGood', 'FSNServant']}),
+        makeServant({id: 14002, name: 't1b', cost: 12, traits: ['alignmentLawful', 'alignmentGood', 'FSNServant']}),
+        makeServant({id: 14003, name: 't2a', cost: 9, traits: ['FSNServant']}),
+        makeServant({id: 14004, name: 't2b', cost: 9, traits: ['FSNServant']}),
+        makeServant({id: 14005, name: 't2c', cost: 9, traits: ['FSNServant']}),
+        makeServant({id: 14006, name: 'plainA', cost: 7, traits: []}),
+        makeServant({id: 14007, name: 'plainB', cost: 7, traits: []})
+    ];
+    const cePool = [
+        {type: 'trait', trait: 'lawfulAndGood', cost: 12},
+        {type: 'trait', trait: 'FSNServant', cost: 12}
+    ];
+    const payload = {servants, cePool, supportCEPool: [], costLimit: 60, baseBond: 1000};
+    const expected = bruteForce(payload);
+    const k2 = runOptimize({...payload, kbest: 2});
+    assert.equal(k2.topResults[0]?.totalScore, expected);
 });
 
 test('交叉剪枝：助战特性 A + 己方同 Cost 通用 B 时跳过，结果仍与暴力枚举一致', () => {
@@ -1629,6 +1728,33 @@ test('上界剪枝：15 绊辐射 / 活动自身与全队加成 / 固定值礼�
         userOptions: {...base.userOptions, activeEventIds: ['2']}
     };
     assertPruneEquivalent(eventPartyFallback, '活动 partyBonus 回退');
+});
+
+test('活动全队型 provider：满绊/不可升级的玛修形态也可入队提供全队 +5%', () => {
+    const mash = makeServant({id: 800100, name: '玛修', cost: 12, rank: 15, traits: []});
+    const earners = Array.from({length: 4}, (_, i) => makeServant({
+        id: 3200 + i, name: 'earner' + i, cost: 12, rank: 0, traits: ['livingHuman']
+    }));
+    const base = {
+        costLimit: 60, cePool: [], supportCEPool: [], servantPool: [mash, ...earners],
+        mode: 'normal', grandServants: [], currentEvents: [], baseBond: 1000,
+        constraints: {},
+        userOptions: {activeEventIds: [], servantOwned: true, servantUpgradable: false}
+    };
+    const withoutEvent = optimize(base);
+    const eventPayload = {
+        ...base,
+        currentEvents: [{id: 'evt-mash', campaigns: [], partyBonus: [{svtId: 800100, value: 5}]}],
+        partyProviders: [{svtId: 800100, percent: 5}],
+        userOptions: {...base.userOptions, activeEventIds: ['evt-mash']}
+    };
+    const withEvent = optimize(eventPayload);
+    assert.ok(withEvent.topResults.length > 0);
+    const team = withEvent.topResults[0].team;
+    assert.ok(team.some(m => m && !m.isSupport && String(m.servant.id) === '800100'),
+        '满绊玛修应能被选为活动 provider');
+    assert.ok(withEvent.topResults[0].totalScore > withoutEvent.topResults[0].totalScore,
+        '全队 +5% 应提高最优分');
 });
 
 test('上界剪枝：戴冠战与柱子战（含玛修/免费礼装位）结果一致', () => {

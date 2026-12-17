@@ -1,6 +1,6 @@
 module.exports = {
     // 静态资源版本号
-    assetVersion: '71',
+    assetVersion: '89',
 
     // 服务器配置
     server: {
@@ -29,8 +29,12 @@ module.exports = {
         endpoints: {
             basicServant: '/export/CN/basic_servant.json',
             basicEvent: '/export/CN/basic_event.json',
+            basicServantJp: '/export/JP/basic_servant.json',
+            basicEventJp: '/export/JP/basic_event.json',
             niceServant: '/export/CN/nice_servant.json',
             niceEvent: '/export/CN/nice_event.json',
+            niceServantJp: '/export/JP/nice_servant.json',
+            niceEventJp: '/export/JP/nice_event.json',
             niceEquip: '/export/CN/nice_equip.json',
             niceEquipJp: '/export/JP/nice_equip.json',
             questDetail: '/nice/CN/quest/'
@@ -64,7 +68,8 @@ module.exports = {
         dataDir: '../data',
         servantDetailsDir: '../data/servant_details',
         publicDir: '../public',
-        imagesDir: '../public/images/servants'
+        imagesDir: '../public/images/servants',
+        cesImagesDir: '../public/images/ces'
     },
     capture: {
         proxyPort: Number(process.env.CAPTURE_PROXY_PORT) || 8899

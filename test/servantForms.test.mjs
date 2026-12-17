@@ -153,6 +153,7 @@ test('buildServantForms：形态立绘路径按形态键生成，缺失资源时
     );
     const byKey = new Map(forms.map(form => [form.k, form]));
     assert.equal(byKey.get('asc0').img, '/images/servants/nf_800100_asc0.png');
+    assert.equal(byKey.get('asc0').remoteImg, 'https://x/nf1.png');
     assert.equal(byKey.get('asc1').img, '/images/servants/nf_800100_asc1.png');
     // 第二套形象代表状态 1（ascension["2"]），第三套代表状态 3（ascension["4"]）
     assert.equal(byKey.get('asc3').img, '/images/servants/nf_800100_asc3.png');

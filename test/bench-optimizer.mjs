@@ -1,6 +1,6 @@
 // 优化器性能基准：三模式默认约束（直接读 data/ 下的本地数据，不依赖服务器）
 // 用法：node test/bench-optimizer.mjs [--mode normal|grand|pillar|all] [--combos N] [--offset N]
-//        [--prune on|off] [--costbitmap on|off] [--bucketcache on|off] [--bucketcachemax N] [--shards N] [--parallel]
+//        [--prune on|off] [--kbest N] [--objective unweighted|exactT] [--costbitmap on|off] [--bucketcache on|off] [--bucketcachemax N] [--shards N] [--parallel]
 //        [--upgradable on|off] [--batched] [--batchsize N] [--workers N] [--prepare-only]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,6 +21,8 @@ const comboLimit = Number(argValue('combos', 0)) || 0;
 const comboOffset = Number(argValue('offset', 0)) || 0;
 const pruneArg = argValue('prune', 'on');
 const costBitmapArg = argValue('costbitmap', 'on');
+const kbestArg = Number(argValue('kbest', 0)) || 0;
+const objectiveArg = argValue('objective', '');
 const bucketCacheArg = argValue('bucketcache', 'off');
 const upgradableArg = argValue('upgradable', 'on');
 const bucketCacheMax = Number(argValue('bucketcachemax', 4096)) || 4096;
@@ -110,6 +112,8 @@ function buildPayload(mode) {
         constraints: {},
         partyProviders: [],
         prune: pruneArg !== 'off',
+        ...(kbestArg ? {kbest: kbestArg} : {}),
+        ...(objectiveArg ? {objective: objectiveArg} : {}),
         costBitmap: costBitmapArg !== 'off',
         bucketCache: bucketCacheArg !== 'off',
         bucketCacheMax
@@ -343,6 +347,8 @@ for (const mode of modes) {
         bucketCacheEvicted,
         crossPruned,
         dupSkipped,
+        kbest: prepared.kbest,
+        objective: prepared.objective,
         topScores
     };
     console.log(mode, JSON.stringify(summary[mode]));

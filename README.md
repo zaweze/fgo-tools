@@ -11,13 +11,15 @@
   - 支持 **通常组队 / 冠位戴冠战 / 第二部终章柱子战** 三种模式。
   - 自动计算当前持有从者和礼装下的最优 6 人队伍，给出前 5 套方案。
   - 支持必选/排除从者、指定从者形态、必选/排除礼装、戴冠职阶、活动加成等条件。
+  - 从者筛选提供四项递进下拉单选：全部（含未拥有）、仅已拥有（含满级/待开放）、已拥有且(可升级或15绊+)、已拥有且可升级。
   - 支持拖动交换、槽位锁定、禁用/系统位与固定助战位。
 - **结果清晰**
   - 每套方案给出预计羁绊点数、加成倍率与每槽收益明细。
   - 支持查看同加成候选，方便按实际持有情况调整编队。
 - **规则贴合游戏**
   - 再临/灵衣按战斗形态分别计算特性；支持通用、特性与固定值礼装。
-  - 支持活动羁绊加成、10/15/16 绊上限、15 绊辐射、柱子战玛修加成等规则。
+  - 支持活动羁绊加成、10/15/16 绊上限、15 绊辐射、第二部主线玛修 +20%（当前仅终章柱子战模式生效）等规则。
+  - 第二部终章柱子战按序号限制：从者只到所罗门（collectionNo ≤ 459），概念礼装只到英灵极点（2%）（collectionNo ≤ 2532，含混沌且七骑士 2509）；缺失序号的旧/测试数据放行。
 - **数据与账号**
   - 首次启动自动下载并持续更新从者/活动数据。
   - 支持导入账号数据（JSON/Base64）或通过 Android 抓包同步。
@@ -69,27 +71,28 @@ npm test
 
 - 计算在浏览器 Web Worker 中执行：准备 Worker 只做一次共享预处理（约束、形态条目、礼装组合、活动状态、必选指派等），之后由常驻 DP Worker 分批求解。
 - 页面协调器按工作量自适应 1～多个 Worker，动态派发批次，并把已找到的全局 top5 第 5 名分数共享给后续批次剪枝；同一 Worker 会话复用上界预计算与 DP 缓冲。
-- 求解核心为统一 Cost 桶背包 DP，状态包含 `(g, 已用收益位, 净 Cost, 冲突身份位)`，统一处理无约束、必选、多形态指派、冠位与活动 provider。
+- 求解核心为统一 Cost 桶背包 DP，默认按真实羁绊分 `T` 做精确前后排 DP（状态含 `(g, 已用收益位, 净 Cost, 冲突身份位, 已用前排位)`），统一处理无约束、必选、多形态指派、冠位、活动 provider 与必选槽锁；可传 `objective:'unweighted'` 回退 k-best 近似。
 - 性能优化包括礼装支配链/肖像替换/交叉剪枝、上下文与组合级上界剪枝、31 位/字可达 Cost 位图、固定开销复用；Cost 桶缓存可选，默认关闭。页面不设 60 秒计算超时。
-- 当前已知近似（DP 目标未加权、活动 provider 上限 4/16 且仅可升级、柱子战静态桶每 Cost 保留 12 个形态）记录在 [TODO.md](docs/TODO.md)。
+- 当前已知近似（活动全队型 provider 目前仅玛修在部分活动提供 +5%、柱子战静态桶每 Cost 保留 12 个形态；纯 API 未设为必选的可选从者槽锁与 CE 锁不在 Worker 内层 DP 状态中）记录在 [TODO.md](docs/TODO.md)。
 
 ### 规则与口径
 
 - 页面与 Worker 共用 `public/modules/` 下的 [bondBonusRules.js](public/modules/bondBonusRules.js)、[teamBondScore.js](public/modules/teamBondScore.js)、[bondMath.js](public/modules/bondMath.js)、[servantForms.js](public/modules/servantForms.js) 等，评分只有一套实现。
 - 从者 `forms` 由服务端生成（三套战斗形象 + 灵衣，含形态 Cost、特性与属性覆盖）。
-- 活动加成拆为自身型/全队型/乘区型；10/15/16 绊、15 绊辐射与柱子战玛修规则在准备阶段统一建模。
+- 活动加成拆为自身型/全队型/乘区型；10/15/16 绊、15 绊辐射与第二部主线玛修 +20% 规则在准备阶段统一建模。玛修 +20% 属于第二部主线（含终章柱子战）特有机制，当前仅终章柱子战模式生效，通常组队与冠位戴冠战暂不生效。
 
 ### 数据与接口
 
-- 启动时同步 Atlas Academy CN 基础数据（从者/活动/礼装），全量从者/活动数据由后台定时更新；写入原子化，并带条件请求与下载缓存。
-- 生成 CN/JP 礼装目录 `data/bond_ces.json`；CN/JP 从者/活动数据切换入口尚未实现。
+- 启动时同步 Atlas Academy CN 基础数据（从者/活动/礼装）及 JP 基础从者/活动数据；全量 CN/JP 从者/活动与礼装数据由后台定时更新；写入原子化，并带条件请求与下载缓存。
+- 生成 CN/JP 礼装目录 `data/bond_ces.json`；CN/JP 从者/活动数据文件已分服务器保存，页面/API 切换入口尚未实现。
+- 从者头像/竖幅立绘与礼装横条图分别下载到 `public/images/servants`、`public/images/ces`；页面优先使用本地文件，本地尚未下载完成时才回退到 Atlas 远程图片。
 - `/api/event-detail/:id` 返回活动全队加成 `partyBonus`；账号数据支持 JSON/Base64 导入与 adb + MITM 代理抓包写入。
 - Worker 协议、批次编码与模块职责见 [计算器设计文档](docs/calculator-design.md)。
 
 ### 测试与基准
 
-- `npm test`（`node:test`）当前 118 项通过，覆盖评分、礼装规则、形态、暴力枚举对照、分片/批次协调、Worker 会话协议、本地配置归一化/持久化、路径选择器命令、戴冠/柱子战与剪枝开关一致性。
-- `test/bench-optimizer.mjs` 等脚本可复现性能基线；优化记录见 [优化器性能优化记录](docs/optimizer-performance-borrowings.md)。
+- `npm test`（`node:test`）当前 127 项通过，覆盖评分、礼装规则、形态、暴力枚举对照、分片/批次协调、Worker 会话协议、本地配置归一化/持久化、路径选择器命令、戴冠/柱子战与剪枝开关一致性。
+- `test/bench-optimizer.mjs` 等脚本可复现性能基线；优化记录见 [优化器性能记录](docs/optimizer-performance.md)。
 
 ## 📁 项目结构
 
@@ -122,7 +125,7 @@ npm test
 ├── test/                          # node:test 单元测试与性能基准
 ├── docs/
 │   ├── calculator-design.md       # 计算器设计文档
-│   ├── optimizer-performance-borrowings.md
+│   ├── optimizer-performance.md
 │   └── TODO.md
 ├── config.js                      # 进程级配置
 ├── config.local.json              # 本机配置（首次使用页面弹窗生成）
@@ -135,18 +138,18 @@ npm test
 - **Backend**：Express、compression
 - **Frontend**：Vanilla JavaScript (ES Modules)、CSS3
 - **Optimizer**：Web Worker（module worker）、Cost 桶背包 DP、多 Worker 批次调度
-- **Data**：Atlas Academy API；CN/JP 礼装目录；Android 抓包（http-mitm-proxy、node-forge）
+- **Data**：Atlas Academy API；CN/JP 从者/活动/礼装数据与礼装目录；Android 抓包（http-mitm-proxy、node-forge）
 - **Tests**：`node --test`，另有 `test/bench-optimizer.mjs` 等基准脚本
 
 ## 📚 文档
 
 - [计算器设计文档](docs/calculator-design.md)：数据模型、评分规范、求解器与接口。
-- [优化器性能优化记录](docs/optimizer-performance-borrowings.md)：优化项、基线与测试方法。
+- [优化器性能记录](docs/optimizer-performance.md)：优化项、当前基线与评估结论。
 - [TODO.md](docs/TODO.md)：待办、已知近似与假设。
 
 当前待办摘要：
 
-- **P0**：DP 目标与位次倍率/固定值口径完全一致（k-best DP 等收口方案）；活动全队型 provider 的数量/形态近似收敛；柱子战静态桶预筛验证。
+- **P0**：默认已切换为 `exactT` 精确前后排 DP（真实双层 floor + direct + 位次倍率；页面限制 exactT 最多 2 个 DP Worker）；k-best 仅保留为 `objective:'unweighted'` 性能回退。其余 P0 为柱子战静态桶预筛验证。
 - **P1**：CN/JP 服务器数据切换。
 - **P3**：关卡化前排/助战加成、每张礼装贡献值、面板选项持久化等。
 
@@ -154,7 +157,7 @@ npm test
 
 - **游戏数据**：[Atlas Academy](https://atlasacademy.io/)（Atlas Academy API）。
 - **页面设计参考**：[fgowiki (Mooncell)](https://fgo.wiki/)。
-- **性能优化参考**：[fgo-calc](https://github.com/pikaball/fgo-calc)、[Chaldea](https://github.com/chaldea-center/chaldea)、[FGOBondApp](https://github.com/NOBU1999/FGOBondApp)。[详见优化器性能优化记录](docs/optimizer-performance-borrowings.md)。
+- **性能优化参考**：[fgo-calc](https://github.com/pikaball/fgo-calc)、[Chaldea](https://github.com/chaldea-center/chaldea)、[FGOBondApp](https://github.com/NOBU1999/FGOBondApp)。[详见优化器性能记录](docs/optimizer-performance.md)。
 
 ## ⚖️ 版权与使用声明
 

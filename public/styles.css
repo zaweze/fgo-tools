@@ -1004,9 +1004,10 @@ h1 {
     position: absolute;
     top: 0;
     right: -100%;
-    width: auto; /* 改为自动宽度 */
+    /* 固定宽度，避免配置区块折叠/展开时面板左边界来回移动 */
+    width: 80vw;
     min-width: 950px; /* 最小宽度：6 * 148px + 5 * 6px 间距 + padding */
-    max-width: 90vw; /* 最大宽度为视口的 90% */
+    max-width: none;
     height: 100%;
     background-color: white;
     box-shadow: -2px 0 10px rgba(0, 0, 0, 0.2);
@@ -1129,10 +1130,56 @@ h1 {
     border-bottom: 2px solid #dee2e6;
 }
 
+.config-label .filter-tooltip,
+.constraint-label .filter-tooltip {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    background-color: #fff;
+    border: 1px solid #ccc;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+    padding: 8px;
+    z-index: 1000;
+    font-size: 12px;
+    font-weight: normal;
+    line-height: 1.5;
+    white-space: normal;
+    max-width: 340px;
+    margin-top: 5px;
+    color: #333;
+}
+
+.config-label:hover .filter-tooltip,
+.constraint-label:hover .filter-tooltip {
+    display: block;
+}
+
 .team-config .config-label::before {
-    content: '▼ ';
+    content: '▶';
+    display: inline-block;
+    line-height: 1;
+    transform: rotate(90deg);
     margin-right: 5px;
     transition: transform 0.3s ease;
+}
+
+.config-section.collapsible > .config-label {
+    cursor: pointer;
+    user-select: none;
+}
+
+.config-section.collapsible > .config-label:hover {
+    color: #0056b3;
+}
+
+.config-section.collapsible.collapsed > .config-label::before {
+    content: '▶';
+    transform: rotate(0deg);
+}
+
+.config-section.collapsible.collapsed > *:not(.config-label) {
+    display: none;
 }
 
 .config-section {
@@ -1174,6 +1221,20 @@ h1 {
     transition: all 0.2s ease;
 }
 
+.servant-filter-select {
+    flex: 0 1 auto;
+    align-self: flex-start;
+    width: auto;
+    min-width: 0;
+    max-width: 100%;
+    padding: 4px 8px;
+    font-size: 13px;
+    color: #212529;
+    background-color: #fff;
+    border: 1px solid #ced4da;
+    border-radius: 3px;
+}
+
 .option-row .checkbox-label:hover {
     background-color: #dee2e6;
     border-color: #adb5bd;
@@ -1212,6 +1273,7 @@ h1 {
     color: #495057;
     line-height: 28px;
     white-space: nowrap;
+    position: relative;
 }
 
 .constraint-control {
@@ -2013,7 +2075,8 @@ h1 {
 }
 
 .slot-ce {
-    flex: 0 0 50px;
+    /* 与 150:68 横条礼装图的显示框同高（图片框约 67px + 上下边框/padding 后约 69px） */
+    flex: 0 0 61px;
     display: flex;
     align-items: flex-start;
     justify-content: center;
@@ -2029,6 +2092,60 @@ h1 {
 
 .slot-ce .slot-placeholder {
     white-space: nowrap; /* 礼装名称不换行 */
+}
+
+.slot-ce.has-ce-strip {
+    flex: 0 0 auto;
+    height: auto;
+    padding-top: 0;
+    padding-bottom: 0;
+}
+
+.slot-ce .slot-placeholder.has-ce-strip {
+    position: relative;
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+    aspect-ratio: 150 / 68;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: visible;
+    border-radius: 3px;
+    background-color: transparent;
+    box-shadow: none;
+}
+
+.slot-ce-name-tip {
+    position: absolute;
+    display: none;
+    transform: translateX(-50%);
+    padding: 2px 7px;
+    border-radius: 3px;
+    background-color: rgba(33, 37, 41, 0.92);
+    color: #fff;
+    font-size: 11px;
+    line-height: 1.35;
+    white-space: nowrap;
+    pointer-events: none;
+    z-index: 9999;
+}
+
+.slot-ce-name-tip.is-visible {
+    display: block;
+}
+
+.slot-ce .slot-placeholder.has-ce-strip .slot-ce-strip {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    object-position: center;
+    border-radius: 3px;
+    pointer-events: none;
+    user-select: none;
 }
 
 .slot-bonus {

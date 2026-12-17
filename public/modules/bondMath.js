@@ -1,6 +1,7 @@
 import {
     BOND_CE_TRAIT_MAP, UNIVERSAL_BOND_CES, TEAM_SIZE, DEFAULT_BASE_BOND,
-    MASH_SERVANT_ID, MASH_PILLAR_MAIN_STORY_PERCENT
+    MASH_SERVANT_ID, MASH_PILLAR_MAIN_STORY_PERCENT,
+    PILLAR_MAX_SERVANT_COLLECTION_NO, PILLAR_MAX_CE_COLLECTION_NO
 } from './constants.js';
 import { getTraitCEBonusRate, getUniversalCEBonusValue, getCEDirectValue, matchesBondCETrait } from './bondBonusRules.js';
 import { filterServantsByCriteria, isBondPendingOpen } from './utils.js';
@@ -13,6 +14,61 @@ function resolveTeamMode(options) {
     if (options && options.mode) return options.mode;
     if (typeof window !== 'undefined' && window.currentTeamMode) return window.currentTeamMode;
     return 'normal';
+}
+
+/**
+ * 第二部终章柱子战的从者序号限制：只到所罗门为止。
+ * 缺少 collectionNo 的历史/测试数据不拦截，真实图鉴数据均带该字段。
+ */
+export function isServantAllowedInMode(servant, mode = 'normal') {
+    if (mode !== 'pillar') return true;
+    const collectionNo = Number(servant && servant.collectionNo);
+    return !Number.isFinite(collectionNo) || collectionNo <= PILLAR_MAX_SERVANT_COLLECTION_NO;
+}
+
+function getCECollectionNos(ce) {
+    if (!ce) return [];
+    if (Array.isArray(ce.collectionNos)) {
+        return ce.collectionNos.map(Number).filter(Number.isFinite);
+    }
+    const single = Number(ce.collectionNo);
+    return Number.isFinite(single) ? [single] : [];
+}
+
+/**
+ * 第二部终章柱子战的概念礼装序号限制：只到「英灵极点（2%）」为止
+ * （同类型多张时按 collectionNos 列表判断）。
+ */
+export function isCEAllowedInMode(ce, mode = 'normal') {
+    if (mode !== 'pillar') return true;
+    const collectionNos = getCECollectionNos(ce);
+    if (collectionNos.length === 0) return true;
+    return collectionNos.some(no => no <= PILLAR_MAX_CE_COLLECTION_NO);
+}
+
+function restrictCETypeForMode(type, mode) {
+    if (mode !== 'pillar') return type;
+    const collectionNos = Array.isArray(type.collectionNos)
+        ? type.collectionNos.map(Number)
+        : [];
+    if (collectionNos.length === 0) return type;
+    const allowedIndexes = [];
+    for (let i = 0; i < collectionNos.length; i++) {
+        if (Number.isFinite(collectionNos[i]) && collectionNos[i] <= PILLAR_MAX_CE_COLLECTION_NO) {
+            allowedIndexes.push(i);
+        }
+    }
+    if (allowedIndexes.length === 0) return null;
+    if (allowedIndexes.length === collectionNos.length) return type;
+    return {
+        ...type,
+        ids: Array.isArray(type.ids) ? allowedIndexes.map(i => type.ids[i]) : type.ids,
+        names: Array.isArray(type.names) ? allowedIndexes.map(i => type.names[i]) : type.names,
+        collectionNos: allowedIndexes.map(i => collectionNos[i]),
+        equipFaces: Array.isArray(type.equipFaces) ? allowedIndexes.map(i => type.equipFaces[i]) : type.equipFaces,
+        equipFaceLocals: Array.isArray(type.equipFaceLocals) ? allowedIndexes.map(i => type.equipFaceLocals[i]) : type.equipFaceLocals,
+        maxCount: type.maxCount === undefined ? undefined : Math.min(type.maxCount, allowedIndexes.length)
+    };
 }
 
 /**
@@ -91,22 +147,42 @@ export function isNpcOnlyServant(servant) {
  * @param {Object} userOptions - 用户筛选选项
  * @returns {Array} 筛选后的从者池
  */
-export function filterServantsByUserOptions(allServants, userOptions) {
+export function filterServantsByUserOptions(allServants, userOptions, mode = 'normal') {
     // 剧情 NPC 图鉴单位一律不参与组队规划：它们的 Cost 为 0，若不剔除会被优化器当成「零成本战力」选进队伍
-    const poolWithoutNpc = allServants.filter(servant => !isNpcOnlyServant(servant));
+    let poolWithoutNpc = allServants.filter(servant => !isNpcOnlyServant(servant));
+    if (mode === 'pillar') {
+        poolWithoutNpc = poolWithoutNpc.filter(servant => isServantAllowedInMode(servant, mode));
+    }
     let filteredServants = poolWithoutNpc;
 
+    const servantFilter = userOptions && userOptions.servantFilter;
+    if (['all', 'owned', 'ownedUpgradableOr15', 'ownedUpgradable'].includes(servantFilter)) {
+        if (servantFilter !== 'all') {
+            // 四项范围依次收窄：全部 → 已拥有 → 已拥有且(可升级或15绊+) → 已拥有且可升级
+            let owned = filteredServants.filter(servant => servant.status === '2');
+            if (servantFilter === 'ownedUpgradable') {
+                owned = owned.filter(isServantUpgradable);
+            } else if (servantFilter === 'ownedUpgradableOr15') {
+                owned = owned.filter(servant => isServantUpgradable(servant)
+                    || Number(servant.friendshipRank) >= 15);
+            }
+            filteredServants = owned;
+            if (filteredServants.length === 0) {
+                console.warn('⚠️ 筛选后从者池为空，将使用柱子战/当前模式允许的所有从者');
+                filteredServants = poolWithoutNpc;
+            }
+        }
+        return filteredServants;
+    }
+
+    // 兼容旧版 servantOwned / servantUpgradable 组合（测试与外部调用）
     if (userOptions.servantOwned || userOptions.servantUpgradable) {
         if (userOptions.servantOwned) {
-            // 只选择已拥有从者（根据 status 字段判断，'2'表示拥有）
             filteredServants = filteredServants.filter(servant => servant.status === '2');
         }
-
         if (userOptions.servantUpgradable) {
-            // 只选择牵绊可升级从者
             filteredServants = filteredServants.filter(isServantUpgradable);
         }
-
         if (filteredServants.length === 0) {
             console.warn('⚠️ 筛选后从者池为空，将使用所有从者');
             filteredServants = poolWithoutNpc;
@@ -116,41 +192,89 @@ export function filterServantsByUserOptions(allServants, userOptions) {
     return filteredServants;
 }
 
+function findCatalogTypeForCE(ce, catalog) {
+    if (!catalog || !Array.isArray(catalog.types)) return null;
+    const types = catalog.types.filter(type => !type.server || type.server === 'CN');
+    if (ce.type === 'trait') {
+        return types.find(type => {
+            const traitKey = type.traitKey || (type.traits && type.traits.length === 1 ? type.traits[0] : '');
+            return traitKey === ce.trait;
+        }) || null;
+    }
+    if (ce.type !== 'universal') return null;
+    const direct = Number(ce.directBonus ?? ce.direct ?? 0);
+    const rate = ce.bonusRate !== undefined ? Number(ce.bonusRate) * 100 : NaN;
+    return types.find(type => {
+        if (type.traitKey) return false;
+        if (Number(type.direct || 0) !== direct) return false;
+        if (Number(type.cost) !== Number(ce.cost)) return false;
+        return !Number.isFinite(rate) || Math.abs(Number(type.rate || 0) - rate) < 1e-6;
+    }) || null;
+}
+
+function getCEForMode(ce, catalog, mode) {
+    const type = findCatalogTypeForCE(ce, catalog);
+    if (!type) return {ce, known: false};
+    const restricted = restrictCETypeForMode(type, mode);
+    if (!restricted) return {ce: null, known: true};
+    const collectionNos = Array.isArray(restricted.collectionNos) && restricted.collectionNos.length > 0
+        ? [...restricted.collectionNos]
+        : null;
+    const equipFaces = Array.isArray(restricted.equipFaces) ? restricted.equipFaces : [];
+    const equipFaceLocals = Array.isArray(restricted.equipFaceLocals) ? restricted.equipFaceLocals : [];
+    // 特性礼装同类型多张时（如 FSN 从者加成）不指定单张图，继续显示文字名称
+    const equipFace = ce.type === 'trait' && equipFaces.length !== 1 ? '' : (equipFaces[0] || '');
+    const equipFaceLocal = ce.type === 'trait' && equipFaces.length !== 1 ? '' : (equipFaceLocals[0] || '');
+    return {
+        ce: {
+            ...ce,
+            ...(collectionNos ? {collectionNos} : {}),
+            ...(equipFace ? {equipFace} : {}),
+            ...(equipFaceLocal ? {equipFaceLocal} : {})
+        },
+        known: true,
+        maxAllowed: collectionNos ? collectionNos.length : undefined
+    };
+}
+
 /**
  * 构建己方礼装池（包含通用加成礼装和特性加成礼装）
  * @param {Object} userOptions - 用户选项
  * @returns {Array} 礼装池数组
  */
-export function buildOwnCEPool(userOptions) {
+export function buildOwnCEPool(userOptions, mode = 'normal') {
     // 这里只负责「用户勾选后有哪些礼装」，不做优化剪枝；
     // 被支配的低加成礼装由 Worker 在计算开始时整池剔除。
     const cePool = [];
+    const catalog = typeof window !== 'undefined' ? window.bondCECatalog : null;
+    const pushCopies = (ce, count) => {
+        const info = getCEForMode(ce, catalog, mode);
+        if (!info.ce || count <= 0) return;
+        const maxCopies = info.maxAllowed === undefined ? count : Math.min(count, info.maxAllowed);
+        for (let i = 0; i < maxCopies; i++) cePool.push({...info.ce});
+    };
 
     // 添加 Chaldea Lunchtime
     if (userOptions.ownLunch !== false) {
-        for (let i = 0; i < UNIVERSAL_BOND_CES.chaldea_lunchtime.maxCount; i++) {
-            cePool.push({
-                type: 'universal',
-                universalType: 'chaldea_lunchtime',
-                name: UNIVERSAL_BOND_CES.chaldea_lunchtime.name,
-                bonusRate: UNIVERSAL_BOND_CES.chaldea_lunchtime.bonusRate,
-                cost: UNIVERSAL_BOND_CES.chaldea_lunchtime.cost || 12
-            });
-        }
+        pushCopies({
+            type: 'universal',
+            universalType: 'chaldea_lunchtime',
+            name: UNIVERSAL_BOND_CES.chaldea_lunchtime.name,
+            bonusRate: UNIVERSAL_BOND_CES.chaldea_lunchtime.bonusRate,
+            cost: UNIVERSAL_BOND_CES.chaldea_lunchtime.cost || 12
+        }, UNIVERSAL_BOND_CES.chaldea_lunchtime.maxCount);
     }
 
     // 添加牵绊 5% 通用加成礼装
     if (userOptions.ownBond5 !== false) {
         const ownBond5Max = userOptions.ownBond5Max || 5;
-        for (let i = 0; i < ownBond5Max; i++) {
-            cePool.push({
-                type: 'universal',
-                universalType: 'bond_5_ce',
-                name: UNIVERSAL_BOND_CES.bond_5_ce.name,
-                bonusRate: UNIVERSAL_BOND_CES.bond_5_ce.bonusRate,
-                cost: UNIVERSAL_BOND_CES.bond_5_ce.cost || 12
-            });
-        }
+        pushCopies({
+            type: 'universal',
+            universalType: 'bond_5_ce',
+            name: UNIVERSAL_BOND_CES.bond_5_ce.name,
+            bonusRate: UNIVERSAL_BOND_CES.bond_5_ce.bonusRate,
+            cost: UNIVERSAL_BOND_CES.bond_5_ce.cost || 12
+        }, ownBond5Max);
     }
 
     // 2.5% 通用礼装：最多 3 张，页面上可选实际张数
@@ -158,15 +282,13 @@ export function buildOwnCEPool(userOptions) {
         const config = UNIVERSAL_BOND_CES.universal_2_5;
         if (config) {
             const max = Math.max(1, Math.min(config.maxCount || 3, userOptions.ownUniversal25Max || config.maxCount || 3));
-            for (let i = 0; i < max; i++) {
-                cePool.push({
-                    type: 'universal',
-                    universalType: 'universal_2_5',
-                    name: config.name,
-                    bonusRate: config.bonusRate,
-                    cost: config.cost || 12
-                });
-            }
+            pushCopies({
+                type: 'universal',
+                universalType: 'universal_2_5',
+                name: config.name,
+                bonusRate: config.bonusRate,
+                cost: config.cost || 12
+            }, max);
         }
     }
 
@@ -175,28 +297,26 @@ export function buildOwnCEPool(userOptions) {
         const config = UNIVERSAL_BOND_CES.bond_2_ce;
         if (config) {
             const max = Math.max(1, Math.min(config.maxCount || 12, userOptions.ownBond2Max || 6));
-            for (let i = 0; i < max; i++) {
-                cePool.push({
-                    type: 'universal',
-                    universalType: 'bond_2_ce',
-                    name: config.name,
-                    bonusRate: config.bonusRate,
-                    cost: config.cost || 9
-                });
-            }
+            pushCopies({
+                type: 'universal',
+                universalType: 'bond_2_ce',
+                name: config.name,
+                bonusRate: config.bonusRate,
+                cost: config.cost || 9
+            }, max);
         }
     }
 
     // 英灵肖像：固定 +50 羁绊点，最多只能获得 1 张
     if (userOptions.ownPortrait !== false) {
         const portraitConfig = UNIVERSAL_BOND_CES.hero_portrait;
-        cePool.push({
+        pushCopies({
             type: 'universal',
             universalType: 'hero_portrait',
             name: portraitConfig.name,
             directBonus: portraitConfig.directBonus,
             cost: portraitConfig.cost || 5
-        });
+        }, 1);
     }
 
     // 添加牵绊特性加成礼装（仅添加用户勾选的）
@@ -206,13 +326,13 @@ export function buildOwnCEPool(userOptions) {
             const isChecked = checkbox?.checked ?? true;
 
             if (isChecked) {
-                cePool.push({
+                pushCopies({
                     type: 'trait',
                     trait: traitKey,
                     name: typeof config === 'object' ? config.name : config,
                     bonusRate: getTraitCEBonusRate(traitKey),
                     cost: config.cost || 12
-                });
+                }, 1);
             }
         });
     }
@@ -225,7 +345,7 @@ export function buildOwnCEPool(userOptions) {
  * @param {Object} userOptions - 用户选项
  * @returns {Array} 助战礼装池数组
  */
-export function buildSupportCEPool(userOptions) {
+export function buildSupportCEPool(userOptions, mode = 'normal') {
     // 同上：这里只描述可选礼装，不做优化剪枝。
     const supportCEPool = [];
 
@@ -236,8 +356,13 @@ export function buildSupportCEPool(userOptions) {
             .filter(ce => !ce.server || ce.server === 'CN')
             .map(ce => [ce.id, ce]));
         const added = new Set();
-        for (const type of catalog.types) {
+        for (const rawType of catalog.types) {
+            const type = restrictCETypeForMode(rawType, mode);
+            if (!type) continue;
             if (type.server && type.server !== 'CN') continue;
+            const collectionNos = Array.isArray(type.collectionNos) ? [...type.collectionNos] : null;
+            const equipFaces = Array.isArray(type.equipFaces) ? type.equipFaces : [];
+            const equipFaceLocals = Array.isArray(type.equipFaceLocals) ? type.equipFaceLocals : [];
             const traitKey = type.traitKey || (type.traits && type.traits.length === 1 ? type.traits[0] : '');
             if (traitKey) {
                 const checkbox = document.getElementById(`trait-${traitKey}`);
@@ -249,7 +374,10 @@ export function buildSupportCEPool(userOptions) {
                     trait: traitKey,
                     name: type.names?.[0] || (BOND_CE_TRAIT_MAP[traitKey]?.name || traitKey),
                     bonusRate: (Number(type.rate) || 0) / 100,
-                    cost: 0
+                    cost: 0,
+                    ...(collectionNos ? {collectionNos} : {}),
+                    ...(type.ids && type.ids.length === 1 && equipFaces[0] ? {equipFace: equipFaces[0]} : {}),
+                    ...(type.ids && type.ids.length === 1 && equipFaceLocals[0] ? {equipFaceLocal: equipFaceLocals[0]} : {})
                 });
                 continue;
             }
@@ -265,18 +393,25 @@ export function buildSupportCEPool(userOptions) {
                 universalType = 'chaldea_lunchtime';
             } else if (rate === 5) {
                 const ids = type.ids || [];
-                const hasTea = ids.some(id => cesById.get(id)?.supportRate);
+                const teaId = ids.find(id => cesById.get(id)?.supportRate);
+                const hasTea = !!teaId;
                 const hasPlain = ids.some(id => !cesById.get(id)?.supportRate);
                 if (hasTea && userOptions.supportTea !== false && !added.has('universal:chaldea_teatime')) {
                     added.add('universal:chaldea_teatime');
                     const config = UNIVERSAL_BOND_CES.chaldea_teatime;
+                    const teaIndex = Array.isArray(type.ids) ? type.ids.indexOf(teaId) : -1;
+                    const teaFace = teaIndex >= 0 ? equipFaces[teaIndex] : '';
+                    const teaFaceLocal = teaIndex >= 0 ? equipFaceLocals[teaIndex] : '';
                     supportCEPool.push({
                         type: 'universal',
                         universalType: 'chaldea_teatime',
                         name: config.name,
                         ownBonusRate: config.ownBonusRate,
                         supportBonusRate: config.supportBonusRate,
-                        cost: 0
+                        cost: 0,
+                        ...(collectionNos ? {collectionNos} : {}),
+                        ...(teaFace ? {equipFace: teaFace} : {}),
+                        ...(teaFaceLocal ? {equipFaceLocal: teaFaceLocal} : {})
                     });
                 }
                 if (hasPlain && userOptions.supportBond5 !== false && !added.has('universal:bond_5_ce')) {
@@ -287,7 +422,8 @@ export function buildSupportCEPool(userOptions) {
                         universalType: 'bond_5_ce',
                         name: config.name,
                         bonusRate: config.bonusRate,
-                        cost: 0
+                        cost: 0,
+                        ...(collectionNos ? {collectionNos} : {})
                     });
                 }
                 continue;
@@ -313,7 +449,10 @@ export function buildSupportCEPool(userOptions) {
                     ...(config.ownBonusRate !== undefined ? {ownBonusRate: config.ownBonusRate} : {}),
                     ...(config.supportBonusRate !== undefined ? {supportBonusRate: config.supportBonusRate} : {})
                 } : {bonusRate: rate / 100}),
-                cost: 0
+                cost: 0,
+                ...(collectionNos ? {collectionNos} : {}),
+                ...(equipFaces[0] ? {equipFace: equipFaces[0]} : {}),
+                ...(equipFaceLocals[0] ? {equipFaceLocal: equipFaceLocals[0]} : {})
             });
         }
         return supportCEPool;
@@ -440,6 +579,7 @@ export function readUserOptions() {
     const bond2ModeMax = window.currentTeamMode === 'grand' ? 7 : (window.currentTeamMode === 'pillar' ? 12 : 6);
     let ownBond2Max = parseInt(document.getElementById('own-bond-2-max')?.value) || 6;
     ownBond2Max = Math.max(1, Math.min(bond2ModeMax, ownBond2Max));
+    const servantFilter = document.getElementById('servant-filter-select')?.value || 'ownedUpgradable';
 
     // 英灵肖像最多只能获得 1 张，这里不再需要数量选项
     return {
@@ -460,9 +600,11 @@ export function readUserOptions() {
         supportBond2: document.getElementById('support-bond-2')?.checked ?? true,
         // 关卡基础羁绊（固定值礼装与取整用）
         baseBond: Math.max(1, parseInt(document.getElementById('base-bond')?.value, 10) || DEFAULT_BASE_BOND),
-        // 从者筛选选项
-        servantOwned: document.getElementById('servant-owned')?.checked ?? true,
-        servantUpgradable: document.getElementById('servant-upgradable')?.checked ?? true,
+        // 从者筛选（四选一，范围依次收窄）：all → owned → ownedUpgradableOr15 → ownedUpgradable
+        servantFilter,
+        // 兼容旧调用方的布尔字段（实际筛选以 servantFilter 为准）
+        servantOwned: servantFilter !== 'all',
+        servantUpgradable: servantFilter === 'ownedUpgradable' || servantFilter === 'ownedUpgradableOr15',
         disableFriendSupport: document.getElementById('disable-friend-support')?.checked ?? false,
         // 活动加成选项 (收集所有当前被勾选的活动 ID)
         // 形态契约：字符串数组。同一个对象既要原样发给优化器，又要喂给结算函数，
@@ -488,7 +630,7 @@ export const bondCEFilterCache = new Map();
 export function buildServantCostGroupCache(filteredServants) {
     servantCostGroupCache.clear();
     const userOptions = readUserOptions();
-    const allowUnowned = userOptions && userOptions.servantOwned === false;
+    const allowUnowned = userOptions && (userOptions.servantFilter === 'all' || userOptions.servantOwned === false);
 
     filteredServants.forEach(servant => {
         const cost = servant.cost || 0;
@@ -896,6 +1038,7 @@ export function calculateTeamBondGain(team, userOptions = null, partyProviders =
             const list = servantCEBonusMap.get(member.servant.id) || [];
             list.push({
                 universalName: universalCE.name,
+                universalType: universalCE.universalType || '',
                 bonus: bonusRate,
                 ceIndex: universalCE.position,
                 isUniversal: true

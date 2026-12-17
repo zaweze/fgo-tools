@@ -297,6 +297,9 @@ function loadCurrentEvents() {
                             .then(detail => {
                                 // 解析该活动的加成详情，并将解析结果挂载在 event 对象上
                                 event.campaigns = detail.campaigns || [];
+                                // 全队型 provider 加成（如玛修在部分活动的 +5%）由 event-detail 返回，
+                                // 必须随事件对象带入 window.currentEvents，供 planner 与结算逻辑使用。
+                                event.partyBonus = Array.isArray(detail.partyBonus) ? detail.partyBonus : [];
                                 const parsedResult = parseEventDetail(event, detail, servantById);
                                 event.isBond = parsedResult.isBond;
                                 event.bonusHtml = parsedResult.html;
@@ -472,7 +475,26 @@ function parseEventDetail(event, detail, servantById) {
         }
     }
 
-    // 3. 处理排除关卡
+    // 3. 全队型 provider 加成（例如玛修在部分活动的全队 +5%）
+    if (Array.isArray(detail.partyBonus) && detail.partyBonus.length > 0) {
+        const partyPercentBySvt = new Map();
+        for (const item of detail.partyBonus) {
+            if (!item || item.svtId === undefined) continue;
+            const id = String(item.svtId);
+            if (!servantById.has(id)) continue;
+            partyPercentBySvt.set(id, (partyPercentBySvt.get(id) || 0) + (Number(item.value) || 0));
+        }
+        for (const [id, value] of partyPercentBySvt) {
+            bonuses.push({
+                type: '全队羁绊',
+                val: `+${value}%`,
+                servants: [servantById.get(id).name]
+            });
+            isBondBonus = true;
+        }
+    }
+
+    // 4. 处理排除关卡
     let exceptedQuestsHtml = '';
     if (detail.exceptedQuestNames && Object.keys(detail.exceptedQuestNames).length > 0) {
         const qNames = Object.values(detail.exceptedQuestNames);
@@ -1550,7 +1572,13 @@ function showPage(page) {
         img.src = localImagePath;
         img.alt = servant.name;
         img.loading = 'lazy'; // 延迟加载图像
+        let avatarFallbackTried = false;
         img.onerror = function (event) {
+            if (!avatarFallbackTried && servant.face) {
+                avatarFallbackTried = true;
+                event.target.src = servant.face;
+                return;
+            }
             event.target.onerror = null;
             event.target.src = 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cmVjdCB3aWR0aD0iMTAwJSIgaGVpZ2h0PSIxMDAlIiBmaWxsPSIjZGRkIi8+PHRleHQgeD0iNTAlIiB5PSI1MCUiIGZvbnQtc2l6ZT0iMTIiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGRvbWluYW50LWJhc2VsaW5lPSJtaWRkbGUiPk5vIEltYWdlPC90ZXh0Pjwvc3ZnPg==';
         };

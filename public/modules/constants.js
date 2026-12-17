@@ -10,6 +10,12 @@ export const MASH_SERVANT_ID = '800100';
 export const MASH_PILLAR_FORM_KEY = 'cos:800190';
 export const MASH_PILLAR_MAIN_STORY_PERCENT = 20;
 
+// 第二部终章柱子战系统限制：按从者/概念礼装 collectionNo（序号）截止。
+// 从者截止到所罗门（No.459）；概念礼装截止到「英灵极点（2%）」系列最后一张
+// （No.2532，「混沌且七骑士」为 No.2509）。
+export const PILLAR_MAX_SERVANT_COLLECTION_NO = 459;
+export const PILLAR_MAX_CE_COLLECTION_NO = 2532;
+
 // 队伍 Cost 预算下限：御主 1 级的 Cost 上限就是 56，账号数据不可能低于这个值，
 // 因此 costMax 缺失或异常偏小时统一按它兜底
 export const MIN_COST_LIMIT = 56;
@@ -81,7 +87,7 @@ export const UNIVERSAL_BOND_CES = {
     // 上限按模式取值——普通 6 张、戴冠战 12 张（6 槽 × 2），maxCount 存的是上限 12
     'bond_2_ce': {
         id: 'universal_bond_2_ce',
-        name: '牵绊 2% 通用加成礼装',
+        name: '英灵极点',
         bonusRate: 0.02,
         cost: 9,
         maxCount: 12,

@@ -9,7 +9,7 @@ const {StringDecoder} = require('string_decoder');
 const config = require('../config');
 const localConfig = require('./localConfig');
 const {extractTopLoginTime, formatTopLoginTime} = require('./toploginTime');
-const {buildBondCECatalog} = require('./bondCEs');
+const {buildBondCECatalog, loadBondCECatalog} = require('./bondCEs');
 
 const dataDirPath = path.join(__dirname, config.paths.dataDir);
 // 数据文件的服务端缓存标识（last-modified 等），用于条件请求，避免每次启动都全量重下
@@ -373,6 +373,25 @@ function checkAndUpdateBasicEventData() {
     });
 }
 
+// 检查并更新 JP 基础从者/活动数据
+function checkAndUpdateBasicServantJpData() {
+    return ensureDataFile({
+        label: '基础从者数据（JP）',
+        fileName: 'basic_servant_jp.json',
+        url: config.api.baseUrl + config.api.endpoints.basicServantJp,
+        checkInterval: config.dataUpdate.checkInterval
+    });
+}
+
+function checkAndUpdateBasicEventJpData() {
+    return ensureDataFile({
+        label: '基础活动数据（JP）',
+        fileName: 'basic_event_jp.json',
+        url: config.api.baseUrl + config.api.endpoints.basicEventJp,
+        checkInterval: config.dataUpdate.checkInterval
+    });
+}
+
 // 检查并更新全量从者数据
 function checkAndUpdateNiceServantData() {
     return ensureDataFile({
@@ -389,6 +408,24 @@ function checkAndUpdateNiceEventData() {
         label: '全量活动详细数据',
         fileName: 'nice_events_full.json',
         url: config.api.baseUrl + config.api.endpoints.niceEvent,
+        checkInterval: config.dataUpdate.fullDataCheckInterval
+    });
+}
+
+function checkAndUpdateNiceServantJpData() {
+    return ensureDataFile({
+        label: '全量从者详细数据（JP）',
+        fileName: 'nice_servants_jp_full.json',
+        url: config.api.baseUrl + config.api.endpoints.niceServantJp,
+        checkInterval: config.dataUpdate.fullDataCheckInterval
+    });
+}
+
+function checkAndUpdateNiceEventJpData() {
+    return ensureDataFile({
+        label: '全量活动详细数据（JP）',
+        fileName: 'nice_events_jp_full.json',
+        url: config.api.baseUrl + config.api.endpoints.niceEventJp,
         checkInterval: config.dataUpdate.fullDataCheckInterval
     });
 }
@@ -535,7 +572,10 @@ function buildServantForms(basicServant, fullServant, nowSeconds = Math.floor(Da
         const cost = ascensionCost[representative] !== undefined ? Number(ascensionCost[representative]) : baseCost;
         const form = {k: `asc${representative}`, n: battleForm.name, c: cost, t: traits};
         const imageUrl = narrowAscension[String(Math.min(Number(representative) + 1, 4))];
-        if (hasNarrowFigure(imageUrl)) form.img = buildFormImage(form.k);
+        if (hasNarrowFigure(imageUrl)) {
+            form.img = buildFormImage(form.k);
+            form.remoteImg = imageUrl;
+        }
         forms.push(form);
     }
 
@@ -551,7 +591,10 @@ function buildServantForms(basicServant, fullServant, nowSeconds = Math.floor(Da
             : baseCost;
         const name = basicCostume && basicCostume.shortName ? basicCostume.shortName.trim() : '';
         const form = { k: `cos:${costumeKey}`, n: name || '灵衣', c: cost, t: traits };
-        if (hasNarrowFigure(narrowCostume[costumeKey])) form.img = buildFormImage(form.k);
+        if (hasNarrowFigure(narrowCostume[costumeKey])) {
+            form.img = buildFormImage(form.k);
+            form.remoteImg = narrowCostume[costumeKey];
+        }
         forms.push(form);
     }
 
@@ -785,6 +828,53 @@ async function downloadAllServantImages(servants, fullServants) {
     }
 }
 
+// 下载羁绊礼装横条图到本地静态目录；目录里的礼装记录带 equipFaceLocal 路径。
+// 页面始终先请求本地文件，文件尚不存在时才回退到 Atlas 的远程图。
+async function downloadAllBondCEImages() {
+    try {
+        const catalog = loadBondCECatalog();
+        if (!catalog || !Array.isArray(catalog.ces)) return;
+        const unique = new Map();
+        for (const ce of catalog.ces) {
+            if (ce && ce.id && ce.equipFace) unique.set(String(ce.id), ce);
+        }
+        const list = [...unique.values()];
+        if (list.length === 0) return;
+        const imageDir = path.join(__dirname, config.paths.cesImagesDir);
+        await fsp.mkdir(imageDir, {recursive: true});
+        console.log(`开始检查/下载 ${list.length} 张礼装横条图...`);
+        const limit = config.dataUpdate.concurrencyLimit || 15;
+        let successCount = 0;
+        let skippedCount = 0;
+        let failCount = 0;
+        for (let i = 0; i < list.length; i += limit) {
+            const chunk = list.slice(i, i + limit);
+            await Promise.all(chunk.map(async ce => {
+                const fileName = path.basename(ce.equipFaceLocal || `ef_${ce.id}.png`);
+                const filepath = path.join(imageDir, fileName);
+                try {
+                    await fsp.access(filepath);
+                    skippedCount++;
+                } catch {
+                    try {
+                        await downloadImage(ce.equipFace, filepath);
+                        successCount++;
+                    } catch (err) {
+                        console.warn(`下载礼装横条图失败 ${ce.name || ce.id}: ${err.message}`);
+                        failCount++;
+                    }
+                }
+            }));
+            if (i + limit < list.length) {
+                await new Promise(resolve => setTimeout(resolve, config.dataUpdate.requestDelay));
+            }
+        }
+        console.log(`礼装横条图 - 新下载：${successCount}, 已存在：${skippedCount}, 失败：${failCount}`);
+    } catch (err) {
+        console.error('下载礼装横条图过程中出错:', err.message);
+    }
+}
+
 /**
  * 重建依赖全量从者数据的派生文件（extra_traits / consolidated_servants）
  * 全量数据还没就绪时，只要本地已有一版派生数据就原样保留，免得把正确数据清成空值
@@ -814,7 +904,9 @@ async function downloadAllData(onComplete, onBasicDataComplete) {
         // 两个基础文件互不依赖，并发下载；命中 304 时几乎零流量
         await Promise.all([
             checkAndUpdateBasicServantData(),
-            checkAndUpdateBasicEventData()
+            checkAndUpdateBasicEventData(),
+            checkAndUpdateBasicServantJpData(),
+            checkAndUpdateBasicEventJpData()
         ]);
 
         // 全量数据这里不下载，只用本地已有的那份（可能来自上一轮后台更新）
@@ -831,6 +923,8 @@ async function downloadAllData(onComplete, onBasicDataComplete) {
 
         // 下载所有从者头像和窄幅立绘
         await downloadAllServantImages(servantData, fullServants);
+        // 礼装横条图同样先落本地，页面再按本地优先/远程回退
+        await downloadAllBondCEImages();
 
         // 异步清理旧零碎数据目录 (如果有的话)
         const oldDetailsDir = path.join(__dirname, config.paths.servantDetailsDir);
@@ -1086,12 +1180,15 @@ async function updateFullDataOnce() {
         const updatedFlags = await Promise.all([
             checkAndUpdateNiceServantData(),
             checkAndUpdateNiceEventData(),
+            checkAndUpdateNiceServantJpData(),
+            checkAndUpdateNiceEventJpData(),
             checkAndUpdateNiceEquipData(),
             checkAndUpdateNiceEquipJpData()
         ]);
 
         // 礼装数据可能没更新，但 bond_ces.json 缺失（首次升级/删缓存）时也要重建
         await buildBondCECatalog();
+        await downloadAllBondCEImages();
 
         if (!updatedFlags.some(Boolean)) {
             console.log(`全量数据无需更新，本轮检查用时 ${((Date.now() - startedAt) / 1000).toFixed(1)} 秒`);
@@ -1128,4 +1225,15 @@ function startFullDataUpdater() {
     fullDataTimer = setInterval(() => updateFullDataOnce(), intervalMinutes * 60 * 1000);
 }
 
-module.exports = {downloadAllData, startFullDataUpdater, buildServantForms, generateConsolidatedData, copyLatestToploginData};
+module.exports = {
+    downloadAllData,
+    startFullDataUpdater,
+    buildServantForms,
+    generateConsolidatedData,
+    copyLatestToploginData,
+    checkAndUpdateBasicServantJpData,
+    checkAndUpdateBasicEventJpData,
+    checkAndUpdateNiceServantJpData,
+    checkAndUpdateNiceEventJpData,
+    downloadAllBondCEImages
+};

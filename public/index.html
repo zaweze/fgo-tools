@@ -271,7 +271,7 @@
             <!-- 组队条件配置区域 -->
             <div class="team-config">
                 <!-- 戴冠战专属出战职阶设定，默认在通常模式下隐藏，在冠位战模式下于顶部显示 -->
-                <div class="config-section" id="grand-class-section" style="display: none;">
+                <div class="config-section collapsible" id="grand-class-section" style="display: none;">
                     <div class="config-label">戴冠战出战职阶设定 (单选)</div>
                     <div class="grand-class-selector" id="grand-class-selector">
                         <button class="class-selector-btn active" data-class="saber">Saber</button>
@@ -285,7 +285,7 @@
                         <button class="class-selector-btn" data-class="extra2">ExtraⅡ</button>
                     </div>
                 </div>
-                <div class="config-section" id="global-constraint-section">
+                <div class="config-section collapsible collapsed" id="global-constraint-section">
                     <div class="config-label">全局约束</div>
                     <div class="config-options constraint-options">
                         <div class="global-group">
@@ -310,7 +310,7 @@
                                 </label>
                                 <label class="checkbox-label" for="own-bond-2">
                                     <input type="checkbox" id="own-bond-2" checked>
-                                    <span>牵绊 2% 通用加成礼装 (2%) (最多</span>
+                                    <span>英灵极点 (2%) (最多</span>
                                     <input type="number" id="own-bond-2-max" min="1" max="6" value="6" style="width: 28px;">
                                     <span>张)</span>
                                 </label>
@@ -339,7 +339,7 @@
                                 </label>
                                 <label class="checkbox-label" for="support-bond-2">
                                     <input type="checkbox" id="support-bond-2" checked>
-                                    <span>牵绊 2% 通用加成礼装 (2%)</span>
+                                    <span>英灵极点 (2%)</span>
                                 </label>
                                 <label class="checkbox-label" for="support-portrait">
                                     <input type="checkbox" id="support-portrait" checked>
@@ -355,29 +355,23 @@
                             </div>
                         </div>
 
-                        <div class="global-group">
-                            <div class="global-group-title">从者筛选</div>
-                            <div class="option-row">
-                                <label class="checkbox-label">
-                                    <input type="checkbox" id="servant-owned" checked>
-                                    <span>只选择已拥有从者</span>
-                                </label>
-                                <label class="checkbox-label">
-                                    <input type="checkbox" id="servant-upgradable" checked>
-                                    <span>只选择牵绊可升级从者</span>
-                                </label>
-                                <label class="checkbox-label">
-                                    <input type="checkbox" id="disable-friend-support">
-                                    <span>不可使用玩家助战</span>
-                                </label>
-                            </div>
-                        </div>
                     </div>
                 </div>
  
-                <div class="config-section" id="constraint-section">
+                <div class="config-section collapsible collapsed" id="constraint-section">
                     <div class="config-label">搜索约束（可选）</div>
                     <div class="config-options constraint-options">
+                        <div class="constraint-line">
+                            <span class="constraint-label">从者筛选：</span>
+                            <div class="constraint-control">
+                                <select id="servant-filter-select" name="servant-filter" class="servant-filter-select">
+                                    <option value="all">全部从者（包含未拥有从者）</option>
+                                    <option value="owned">只选择已拥有从者（包含牵绊已满级或待开放下一级）</option>
+                                    <option value="ownedUpgradableOr15">只选择已拥有的牵绊可升级从者和羁绊15级以上从者</option>
+                                    <option value="ownedUpgradable" selected>只选择已拥有的牵绊可升级从者</option>
+                                </select>
+                            </div>
+                        </div>
                         <div class="constraint-line">
                             <span class="constraint-label">职阶约束：</span>
                             <div class="constraint-control">
@@ -386,7 +380,12 @@
                             </div>
                         </div>
                         <div class="constraint-line">
-                            <span class="constraint-label">从者约束：</span>
+                            <div class="constraint-label">从者约束：
+                                <span class="tooltip-icon pillar-rule-tooltip-icon" id="pillar-servant-rule-tip" style="display: none;">?</span>
+                                <div class="filter-tooltip pillar-rule-tooltip" id="pillar-servant-rule-tooltip" style="display: none;">
+                                    第二部终章柱子战系统限制（按序号）：从者仅限到所罗门（No.459）；概念礼装仅限到「混沌且七骑士」（No.2509）与「英灵极点（2%）」（No.2512–2532）为止。
+                                </div>
+                            </div>
                             <div class="constraint-control">
                                 <div class="constraint-servant-box" id="constraint-servant-box">
                                     <input type="text" id="constraint-servant-input" class="constraint-inline-input" placeholder="点击选择从者（必选/排除），或输入名字/ID" autocomplete="off">
@@ -440,9 +439,14 @@
                     </div>
                 </div>
 
-                 <div class="config-section">
-                     <div class="config-label">活动加成选择</div>
-                     <div class="config-options" style="display: flex; flex-direction: column; gap: 8px;">
+                 <div class="config-section collapsible collapsed">
+                     <div class="config-label">活动加成选择
+                         <span class="tooltip-icon">?</span>
+                         <div class="filter-tooltip" style="white-space: normal; max-width: 320px;">
+                             玛修「占星的旅途」+20% 为第二部主线（含终章柱子战）特有机制；当前仅「第二部终章柱子战」模式生效，通常组队与冠位戴冠战暂不生效。
+                         </div>
+                     </div>
+                     <div class="config-options">
                          <div>
                              <div style="font-size: 12px; font-weight: bold; color: #495057; margin-bottom: 4px;">限时活动 (单选)</div>
                              <div id="limit-time-events-container" style="display: flex; flex-direction: column; gap: 4px; padding-left: 4px;">
@@ -459,8 +463,8 @@
                      </div>
                  </div>
 
-                <div class="config-section">
-                    <div class="config-label">关卡基础羁绊</div>
+                <div class="config-section collapsible">
+                    <div class="config-label">关卡设置</div>
                     <div class="config-options">
                         <div class="option-row">
                             <label class="checkbox-label">
@@ -468,6 +472,10 @@
                                 <input type="number" id="base-bond" min="1" step="10" value="1000" style="width: 80px;">
                             </label>
                             <span style="font-size: 12px; color: #868e96;">仅影响固定值羁绊礼装与取整</span>
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="disable-friend-support">
+                                <span>不可使用玩家助战</span>
+                            </label>
                         </div>
                     </div>
                 </div>
