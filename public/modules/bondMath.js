@@ -1,7 +1,8 @@
 import {
     BOND_CE_TRAIT_MAP, UNIVERSAL_BOND_CES, TEAM_SIZE, DEFAULT_BASE_BOND,
     MASH_SERVANT_ID, MASH_PILLAR_MAIN_STORY_PERCENT,
-    PILLAR_MAX_SERVANT_COLLECTION_NO, PILLAR_MAX_CE_COLLECTION_NO
+    PILLAR_MAX_SERVANT_COLLECTION_NO, PILLAR_MAX_CE_COLLECTION_NO,
+    CHALDEA_TEATIME_CE_ID, CHALDEA_TEATIME_COLLECTION_NO
 } from './constants.js';
 import { getTraitCEBonusRate, getTraitCEName, getUniversalCEBonusValue, getCEDirectValue, matchesBondCETrait } from './bondBonusRules.js';
 import { filterServantsByCriteria, isBondPendingOpen } from './utils.js';
@@ -427,9 +428,16 @@ export function buildSupportCEPool(userOptions, mode = 'normal') {
                 universalType = 'chaldea_lunchtime';
             } else if (rate === 5) {
                 const ids = type.ids || [];
-                const teaId = ids.find(id => cesById.get(id)?.supportRate);
+                // 目录里旧数据可能缺 supportRate（例如早期只按中文文案提取导致日服条目漏字段），
+                // 这里用 id / collectionNo 再兜底一次，确保午茶始终被识别出来
+                const isTeaCE = ce => !!ce && (
+                    !!ce.supportRate
+                    || Number(ce.collectionNo) === CHALDEA_TEATIME_COLLECTION_NO
+                    || Number(ce.id) === CHALDEA_TEATIME_CE_ID
+                );
+                const teaId = ids.find(id => isTeaCE(cesById.get(id)));
                 const hasTea = !!teaId;
-                const hasPlain = ids.some(id => !cesById.get(id)?.supportRate);
+                const hasPlain = ids.some(id => !isTeaCE(cesById.get(id)));
                 if (hasTea && userOptions.supportTea !== false && !added.has('universal:chaldea_teatime')) {
                     added.add('universal:chaldea_teatime');
                     const config = UNIVERSAL_BOND_CES.chaldea_teatime;

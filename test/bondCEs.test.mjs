@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import bondCEs from '../server/bondCEs.js';
+import {buildSupportCEPool} from '../public/modules/bondMath.js';
 
 const {extractBondCEs} = bondCEs;
 
@@ -12,12 +13,13 @@ function skill(detail, funcs) {
     return {detail, functions: funcs};
 }
 
-function bondFunc({rate = 0, add = 0, traits = [], eventId = 0, target = 'ptFull'}) {
+function bondFunc({rate = 0, add = 0, traits = [], eventId = 0, target = 'ptFull', followerRate = 0}) {
     return {
         funcType: 'servantFriendshipUp',
         funcTargetType: target,
         functvals: traits.map(name => ({name})),
-        svals: [{RateCount: rate, AddCount: add, EventId: eventId}]
+        svals: [{RateCount: rate, AddCount: add, EventId: eventId}],
+        ...(followerRate > 0 ? {followerVals: [{Individuality: 0, RateCount: followerRate}]} : {})
     };
 }
 
@@ -52,6 +54,18 @@ test('extractBondCEs picks max effect, excludes event/self-only', () => {
     assert.equal(byId.get(3).direct, 50);
     assert.equal(byId.get(5).rate, 2.5);
     assert.equal(byId.get(6).supportRate, 15);
+});
+
+test('extractBondCEs reads supportRate from followerVals for JP text', () => {
+    // 日服说明不含中文「助战时增加」，助战档位应从 followerVals 读取
+    const jpTea = equip(9403520, 'カルデア・ティータイム', [
+        skill('クエストクリア時に得られる絆を1%増やす(サポート時は3%増やす)', [bondFunc({rate: 10, followerRate: 30})]),
+        skill('クエストクリア時に得られる絆を5%増やす(サポート時は15%増やす)[最大解放]', [bondFunc({rate: 50, followerRate: 150})])
+    ]);
+    const result = extractBondCEs([jpTea], 'JP');
+    assert.equal(result.length, 1);
+    assert.equal(result[0].rate, 5);
+    assert.equal(result[0].supportRate, 15);
 });
 
 test('extractBondCEs supports overwriteTvals and OR traits', () => {
@@ -107,4 +121,53 @@ test('extractBondCEs keeps all overwriteTvals groups (Solomon servant id group)'
     }])]);
     const lawfulResult = extractBondCEs([lawful], 'CN');
     assert.equal(lawfulResult[0].servantIds, undefined);
+});
+
+test('buildSupportCEPool keeps teatime even when catalog entry lacks supportRate', () => {
+    const prevWindow = globalThis.window;
+    const prevDocument = globalThis.document;
+    try {
+        globalThis.window = {
+            currentGameServer: 'JP',
+            bondCECatalog: {
+                ces: [
+                    // 旧版数据：日服条目缺 supportRate 字段
+                    {id: 9403520, server: 'JP', collectionNo: 910, name: 'カルデア・ティータイム', rate: 5}
+                ],
+                types: [
+                    {server: 'JP', kind: 'percent', rate: 5, direct: 0, cost: 12, traits: [], traitKey: '', matchMode: 'single',
+                        ids: [9403520, 9403990], names: ['カルデア・ティータイム', '名探偵フォウムズ'], collectionNos: [910, 917]}
+                ]
+            }
+        };
+        globalThis.document = {getElementById: () => null};
+        const pool = buildSupportCEPool({supportTea: true}, 'normal');
+        assert.ok(pool.some(ce => ce.universalType === 'chaldea_teatime'), '助战池应包含午茶');
+        assert.ok(pool.some(ce => ce.universalType === 'bond_5_ce'), '普通 5% 通用礼装也应保留');
+    } finally {
+        globalThis.window = prevWindow;
+        globalThis.document = prevDocument;
+    }
+});
+
+test('buildSupportCEPool respects supportTea=false', () => {
+    const prevWindow = globalThis.window;
+    const prevDocument = globalThis.document;
+    try {
+        globalThis.window = {
+            currentGameServer: 'CN',
+            bondCECatalog: {
+                ces: [{id: 9403520, server: 'CN', collectionNo: 910, supportRate: 15}],
+                types: [
+                    {server: 'CN', kind: 'percent', rate: 5, direct: 0, cost: 12, traits: [], traitKey: '', matchMode: 'single', ids: [9403520]}
+                ]
+            }
+        };
+        globalThis.document = {getElementById: () => null};
+        const pool = buildSupportCEPool({supportTea: false}, 'normal');
+        assert.ok(!pool.some(ce => ce.universalType === 'chaldea_teatime'), '取消勾选午茶后不应再出现在助战池');
+    } finally {
+        globalThis.window = prevWindow;
+        globalThis.document = prevDocument;
+    }
 });

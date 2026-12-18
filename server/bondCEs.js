@@ -93,6 +93,11 @@ function extractBondEffect(ce) {
             if (sval.EventId) continue; // 活动限定/关卡限定，不能作为通用羁绊礼装
             const percent = (Number(sval.RateCount) || 0) / 10;
             const direct = Number(sval.AddCount) || 0;
+            // 午茶这类「自己/助战不同数值」的礼装：助战档位存在 followerVals（日服说明文本是
+            // 「サポート時は15%増やす」，不能只靠中文「助战时增加」匹配）
+            const followerVal = (func.followerVals || [])[0] || {};
+            const followerRate = (Number(followerVal.RateCount) || 0) / 10;
+            if (followerRate > supportValue) supportValue = followerRate;
             const score = percent + direct;
             const {traits, matchMode, servantIds} = collectTraits(func, detail);
             if (!best || score > best.score) {

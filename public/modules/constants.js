@@ -16,6 +16,11 @@ export const MASH_PILLAR_MAIN_STORY_PERCENT = 20;
 export const PILLAR_MAX_SERVANT_COLLECTION_NO = 459;
 export const PILLAR_MAX_CE_COLLECTION_NO = 2532;
 
+// 迦勒底午茶时光：5% 档位里唯一「自己 5%、助战 15%」的礼装。
+// 目录数据缺失 supportRate 时用 id / collectionNo 兜底识别，避免助战池漏掉午茶。
+export const CHALDEA_TEATIME_CE_ID = 9403520;
+export const CHALDEA_TEATIME_COLLECTION_NO = 910;
+
 // 队伍 Cost 预算下限：御主 1 级的 Cost 上限就是 56，账号数据不可能低于这个值，
 // 因此 costMax 缺失或异常偏小时统一按它兜底
 export const MIN_COST_LIMIT = 56;
