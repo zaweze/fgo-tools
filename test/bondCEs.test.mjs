@@ -76,3 +76,35 @@ test('extractBondCEs supports overwriteTvals and OR traits', () => {
     assert.equal(byId.get(12).traitKey, 'starOrEvil');
     assert.equal(byId.get(12).matchMode, 'or');
 });
+
+test('extractBondCEs keeps all overwriteTvals groups (Solomon servant id group)', () => {
+    // 迦勒底之人：第一组是「混沌且七骑士」，第二组是额外生效的从者编号 2801200（所罗门）
+    const solomon = equip(9408990, '迦勒底之人', [skill('混沌且七骑士 20%', [{
+        funcType: 'servantFriendshipUp',
+        funcTargetType: 'ptFull',
+        functvals: [],
+        svals: [{RateCount: 200, EventId: 0}],
+        script: {overwriteTvals: [
+            [{id: 301, name: 'alignmentChaotic'}, {id: 2858, name: 'standardClassServant'}],
+            [{id: 2801200, name: 'unknown'}]
+        ]}
+    }])], {collectionNo: 2509});
+    const result = extractBondCEs([solomon], 'CN');
+    assert.equal(result.length, 1);
+    assert.equal(result[0].traitKey, 'chaoticAndSevenKnights');
+    assert.equal(result[0].matchMode, 'and');
+    assert.equal(result[0].rate, 20);
+    assert.deepEqual(result[0].traits, ['alignmentChaotic', 'standardClassServant']);
+    assert.deepEqual(result[0].servantIds, [2801200]);
+
+    // 单组 overwriteTvals（检查报告）不应凭空带出 servantIds
+    const lawful = equip(11, '检查报告', [skill('秩序且善 20%', [{
+        funcType: 'servantFriendshipUp',
+        funcTargetType: 'ptFull',
+        functvals: [],
+        svals: [{RateCount: 200, EventId: 0}],
+        script: {overwriteTvals: [[{id: 300, name: 'alignmentLawful'}, {id: 303, name: 'alignmentGood'}]]}
+    }])]);
+    const lawfulResult = extractBondCEs([lawful], 'CN');
+    assert.equal(lawfulResult[0].servantIds, undefined);
+});

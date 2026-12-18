@@ -79,7 +79,7 @@ function bruteForce({servants, cePool, supportCEPool, costLimit, baseBond}) {
                         const traits = svt.forms[0].t;
                         const ownPercent = usedCEs.reduce((sum, ce) => {
                             if (ce.type === 'trait') {
-                                return sum + (matchesBondCETrait(ce.trait, traits, svt.className)
+                                return sum + (matchesBondCETrait(ce.trait, traits, svt.className, svt.id)
                                     ? getTraitCEBonusRate(ce.trait) * 100 : 0);
                             }
                             if (ce.type === 'universal') return sum + getUniversalCEBonusValue(ce, false) * 100;
@@ -88,7 +88,7 @@ function bruteForce({servants, cePool, supportCEPool, costLimit, baseBond}) {
                         let percent = ownPercent;
                         if (support) {
                             if (support.type === 'trait') {
-                                percent += matchesBondCETrait(support.trait, traits, svt.className)
+                                percent += matchesBondCETrait(support.trait, traits, svt.className, svt.id)
                                     ? getTraitCEBonusRate(support.trait) * 100 : 0;
                             } else if (support.type === 'universal') {
                                 percent += getUniversalCEBonusValue(support, true) * 100;
@@ -479,6 +479,58 @@ test('按形态匹配特性：只选有该特性的形态', () => {
     const member = result.topResults[0].team.find(m => m && !m.isSupport);
     assert.equal(member.formKey, 'asc3');
     assert.equal(member.formMatters, true, '形态影响收益时应标记为需要显示');
+});
+
+test('所罗门（2801200）：通过额外生效名单吃到「迦勒底之人」的混沌且七骑士 +20%', () => {
+    const solomon = makeServant({
+        id: 2801200,
+        name: '所罗门',
+        className: 'pretender',
+        traits: ['alignmentChaotic', 'alignmentEvil', 'classPretender']
+    });
+    const cePool = [{type: 'trait', trait: 'chaoticAndSevenKnights', cost: 12}];
+    // 优化器端到端：所罗门能拿到 +20%，分数与暴力对照一致
+    const config = {servants: [solomon], cePool, supportCEPool: [], costLimit: 56, baseBond: 1000};
+    const result = runOptimize(config);
+    assert.ok(result.topResults.length > 0);
+    const member = result.topResults[0].team.find(m => m && !m.isSupport);
+    assert.ok(member, '所罗门应被选入队伍');
+    assert.ok(member.ce && member.ce.trait === 'chaoticAndSevenKnights', '所罗门应佩戴该礼装');
+    assert.ok(Math.abs(result.topResults[0].totalScore - bruteForce(config)) < 1e-6,
+        `worker=${result.topResults[0].totalScore} brute=${bruteForce(config)}`);
+    // 不带礼装时分数应更低
+    const plain = runOptimize({...config, cePool: []});
+    assert.ok(result.topResults[0].totalScore > plain.topResults[0].totalScore);
+    // 其他混沌 Pretender 不佩戴/不享受该礼装
+    const other = makeServant({
+        id: 2800100,
+        name: '其他Pretender',
+        className: 'pretender',
+        traits: ['alignmentChaotic', 'alignmentEvil', 'classPretender']
+    });
+    const otherResult = runOptimize({...config, servants: [other]});
+    const otherMember = otherResult.topResults[0].team.find(m => m && !m.isSupport);
+    assert.equal(otherMember && otherMember.ce ? otherMember.ce.trait : null, null, '其他混沌 Pretender 不应佩戴该礼装');
+});
+
+test('所罗门（2801200）：组队结算对「迦勒底之人」生效 +20%，普通混沌 Pretender 不吃', () => {
+    const previousWindow = globalThis.window;
+    globalThis.window = {currentEvents: [], currentTeamMode: 'normal'};
+    try {
+        const solomon = makeServant({id: 2801200, name: '所罗门', className: 'pretender', traits: ['alignmentChaotic', 'classPretender']});
+        const other = makeServant({id: 2800100, name: '其他', className: 'pretender', traits: ['alignmentChaotic', 'classPretender']});
+        const ce = {type: 'trait', trait: 'chaoticAndSevenKnights', cost: 12};
+        const team = new Array(6).fill(null);
+        team[0] = {servant: solomon, formKey: 'asc0', ce, extraCE: null, isSupport: false};
+        team[1] = {servant: other, formKey: 'asc0', ce: null, extraCE: null, isSupport: false};
+        const result = calculateTeamBondGain(team, {baseBond: 1000, activeEventIds: []}, []);
+        // 所罗门吃 +20%： (1000 + 200) × 1.2 = 1440；其他 Pretender 无加成：1000 × 1.2 = 1200
+        assert.equal(result.details[0].points, 1440);
+        assert.equal(result.details[1].points, 1200);
+    } finally {
+        if (previousWindow === undefined) delete globalThis.window;
+        else globalThis.window = previousWindow;
+    }
 });
 
 test('形态不影响结果时 formMatters 为 false', () => {

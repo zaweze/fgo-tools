@@ -18,6 +18,20 @@ test('混沌且七骑士：必须同时满足混沌与七骑士', () => {
     assert.equal(matchesBondCETrait('chaoticAndSevenKnights', [], 'saber'), false);
 });
 
+test('混沌且七骑士：所罗门按 overwriteTvals 的编号条件组额外生效，其他混沌 Pretender 不生效', () => {
+    const solomonTraits = ['alignmentChaotic', 'alignmentEvil', 'classPretender'];
+    // 所罗门（2801200）没有 standardClassServant，但在「迦勒底之人」的额外生效名单里
+    assert.equal(matchesBondCETrait('chaoticAndSevenKnights', solomonTraits, 'pretender', 2801200), true);
+    // Worker 侧编号可能是字符串
+    assert.equal(matchesBondCETrait('chaoticAndSevenKnights', solomonTraits, 'pretender', '2801200'), true);
+    // 不传编号时保持原有判定
+    assert.equal(matchesBondCETrait('chaoticAndSevenKnights', solomonTraits, 'pretender'), false);
+    // 其他混沌 Pretender 没有七骑士特性，也没有编号豁免
+    assert.equal(matchesBondCETrait('chaoticAndSevenKnights', solomonTraits, 'pretender', 2800100), false);
+    // 豁免只针对「混沌且七骑士」，不影响其他特性礼装
+    assert.equal(matchesBondCETrait('lawfulAndGood', solomonTraits, 'pretender', 2801200), false);
+});
+
 test('混沌且七骑士：已登记礼装表，加成 20%、Cost 12', () => {
     const config = BOND_CE_TRAIT_MAP.chaoticAndSevenKnights;
     assert.equal(config.name, '混沌且七骑士');

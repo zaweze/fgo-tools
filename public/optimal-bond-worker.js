@@ -376,7 +376,7 @@ function applyEntryMasks(entries, traitIndex, rates) {
         let maxRate = 0;
         const traitIdxList = [];
         for (const [trait, index] of traitIndex) {
-            if (matchesBondCETrait(trait, entry.form.t, entry.svt.className)) {
+            if (matchesBondCETrait(trait, entry.form.t, entry.svt.className, entry.svt.id)) {
                 mask |= (1 << index);
                 maxRate += rates[index];
                 traitIdxList.push(index);

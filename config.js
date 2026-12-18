@@ -1,6 +1,6 @@
 module.exports = {
     // 静态资源版本号
-    assetVersion: '121',
+    assetVersion: '122',
 
     // 服务器配置
     server: {

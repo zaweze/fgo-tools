@@ -18,6 +18,12 @@ const EXTRA_TRAIT_NAMES = {
     assassinClass: '杀阶',
     berserkerClass: '狂阶'
 };
+// 礼装生效对象的额外从者：原始数据 script.overwriteTvals 里可再加一组「从者编号」条件组。
+// 迦勒底之人（No.2509）的「混沌且七骑士」效果第二组为从者 2801200（所罗门，被动「单独显现 E」）。
+// Worker 内没有 window / 礼装目录，判定所需的白名单必须留在本模块里。
+const EXTRA_SERVANT_ID_SETS = {
+    chaoticAndSevenKnights: new Set([2801200])
+};
 
 export function canonicalTraitKey(trait) {
     return TRAIT_KEY_ALIASES[trait] || trait;
@@ -51,9 +57,10 @@ function resolveCEType(ce) {
  * @param {string} trait - 礼装要求的特性值（BOND_CE_TRAIT_MAP 的键）
  * @param {Array<string>} traits - 从者的全部特性名（含灵衣/再临附加的特性）
  * @param {string} className - 从者职阶，术阶/骑阶两张卡按职阶匹配
+ * @param {string|number} [servantId] - 从者编号，用于判定 overwriteTvals 里按编号列出的额外生效对象
  * @returns {boolean}
  */
-export function matchesBondCETrait(trait, traits, className) {
+export function matchesBondCETrait(trait, traits, className, servantId) {
     const servantTraits = traits || [];
     trait = canonicalTraitKey(trait);
 
@@ -74,9 +81,18 @@ export function matchesBondCETrait(trait, traits, className) {
             return servantTraits.includes('alignmentLawful') && servantTraits.includes('genderFemale');
         case 'starOrEvil':
             return servantTraits.includes('attributeStar') || servantTraits.includes('alignmentEvil');
-        case 'chaoticAndSevenKnights':
+        case 'chaoticAndSevenKnights': {
+            if (servantId !== undefined && servantId !== null) {
+                const id = Number(servantId);
+                if (EXTRA_SERVANT_ID_SETS.chaoticAndSevenKnights.has(id)) return true;
+                // 页面侧可再参考礼装目录里 overwriteTvals 解析出的额外生效从者编号（Worker 侧没有目录，只靠上面的白名单）
+                const catalogType = findCatalogTraitType('chaoticAndSevenKnights');
+                if (catalogType && Array.isArray(catalogType.servantIds)
+                    && catalogType.servantIds.some(extraId => Number(extraId) === id)) return true;
+            }
             // 七骑士指七大标准职阶；数据里的 standardClassServant 与七骑士职阶完全一一对应
             return servantTraits.includes('alignmentChaotic') && servantTraits.includes('standardClassServant');
+        }
         // 其余特性（兽科、活在当下的人类、持有灵衣、FSN 从者）都是数据里的真实特性名，直接查集合
         default:
             if (trait === 'alignmentNeutral') return servantTraits.includes('alignmentNeutral');

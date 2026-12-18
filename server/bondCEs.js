@@ -50,20 +50,36 @@ function toAppTraitKey(traits, matchMode) {
 }
 
 function collectTraits(func, detail) {
-    let traits = (func.functvals || []).map(item => normalizeTraitName(item.name)).filter(Boolean);
-    // 部分礼装把特性写在 script.overwriteTvals 而不是 functvals（如检查报告/献给幸福的新娘/迦勒底之人）
-    if (traits.length === 0 && func.script && Array.isArray(func.script.overwriteTvals)) {
+    const traits = [];
+    const servantIds = [];
+    const addGroup = (group) => {
+        for (const item of group || []) {
+            const name = normalizeTraitName(item && item.name);
+            if (!name) continue;
+            if (name === 'unknown') {
+                // overwriteTvals 里以 unknown 出现的项是「额外生效的从者编号」
+                // （如迦勒底之人的第二组：所罗门 2801200）
+                const id = Number(item && item.id);
+                if (Number.isFinite(id) && id > 0 && !servantIds.includes(id)) servantIds.push(id);
+                continue;
+            }
+            if (!traits.includes(name)) traits.push(name);
+        }
+    };
+    // 部分礼装把特性写在 script.overwriteTvals 而不是 functvals（如检查报告/献给幸福的新娘/迦勒底之人）。
+    // 多组之间是「或」关系，必须全部保留，不能只取第一组。
+    const functvals = Array.isArray(func.functvals) ? func.functvals : [];
+    if (functvals.length > 0) {
+        addGroup(functvals.map(item => ({ id: item && item.id, name: item && item.name })));
+    }
+    if (traits.length === 0 && servantIds.length === 0 && func.script && Array.isArray(func.script.overwriteTvals)) {
         for (const group of func.script.overwriteTvals) {
             if (!Array.isArray(group) || group.length === 0) continue;
-            const names = group.map(item => normalizeTraitName(item.name)).filter(name => name && name !== 'unknown');
-            if (names.length > 0) {
-                traits = names;
-                break;
-            }
+            addGroup(group);
         }
     }
     const matchMode = traits.length <= 1 ? 'single' : (String(detail).includes('或') ? 'or' : 'and');
-    return {traits, matchMode};
+    return {traits, matchMode, servantIds};
 }
 
 function extractBondEffect(ce) {
@@ -78,7 +94,7 @@ function extractBondEffect(ce) {
             const percent = (Number(sval.RateCount) || 0) / 10;
             const direct = Number(sval.AddCount) || 0;
             const score = percent + direct;
-            const {traits, matchMode} = collectTraits(func, detail);
+            const {traits, matchMode, servantIds} = collectTraits(func, detail);
             if (!best || score > best.score) {
                 best = {
                     score,
@@ -86,7 +102,8 @@ function extractBondEffect(ce) {
                     value: direct > 0 ? direct : percent,
                     traits,
                     matchMode,
-                    traitKey: toAppTraitKey(traits, matchMode)
+                    traitKey: toAppTraitKey(traits, matchMode),
+                    ...(servantIds.length > 0 ? {servantIds} : {})
                 };
             }
             // 午茶这类「自己/助战不同数值」：从最大解放说明里补助战档位
@@ -133,7 +150,8 @@ function extractBondCEs(equipList, server) {
             ...(effect.supportRate ? {supportRate: effect.supportRate} : {}),
             traits: effect.traits || [],
             traitKey: effect.traitKey || '',
-            matchMode: effect.matchMode || 'single'
+            matchMode: effect.matchMode || 'single',
+            ...(effect.servantIds && effect.servantIds.length > 0 ? {servantIds: effect.servantIds} : {})
         });
     }
     return result;
@@ -149,7 +167,8 @@ function buildTypes(ces) {
             ce.kind,
             ce.rate,
             ce.direct,
-            ce.cost
+            ce.cost,
+            (ce.servantIds || []).join(',')
         ].join('|');
         if (!map.has(key)) {
             map.set(key, {
@@ -161,6 +180,7 @@ function buildTypes(ces) {
                 traits: [...ce.traits],
                 traitKey: ce.traitKey || '',
                 matchMode: ce.matchMode || 'single',
+                ...(ce.servantIds && ce.servantIds.length > 0 ? {servantIds: [...ce.servantIds]} : {}),
                 // 英灵肖像/FSN 这类是「多选一兑换」，同效果只能带一张；通用礼装按不同卡计数
                 maxCount: (ce.traits.length > 0 || ce.direct > 0) ? 1 : undefined,
                 ids: [],
@@ -179,7 +199,7 @@ function buildTypes(ces) {
     }
     // 多选一兑换（肖像/FSN 等特性或固定值）只能带 1 张；通用礼装按不同卡计数
     for (const type of map.values()) {
-        type.maxCount = (type.traits.length > 0 || type.direct > 0) ? 1 : type.ids.length;
+        type.maxCount = (type.traits.length > 0 || type.direct > 0 || (type.servantIds && type.servantIds.length > 0)) ? 1 : type.ids.length;
     }
     return [...map.values()].sort((a, b) =>
         (a.server || '').localeCompare(b.server || '')

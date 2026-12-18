@@ -1042,6 +1042,7 @@ router.get('/bond-ces', async (req, res) => {
                         direct: sameCapsule.direct,
                         cost: sameCapsule.cost
                     } : {}),
+                    ...(sameCapsule && sameCapsule.servantIds ? {servantIds: sameCapsule.servantIds} : {}),
                     names: (type.ids || []).map((id, index) => (
                         server === 'JP' && cnNames.has(String(id))
                             ? cnNames.get(String(id))

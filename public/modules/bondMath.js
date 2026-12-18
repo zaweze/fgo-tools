@@ -929,7 +929,7 @@ function pickBestFormForCraftEssences(servant, traitCEList, mode) {
     for (const form of forms) {
         let score = 0;
         for (const ce of traitCEList) {
-            if (matchesBondCETrait(ce.trait, form.t, servant.className)) {
+            if (matchesBondCETrait(ce.trait, form.t, servant.className, servant.id)) {
                 score += getTraitCEBonusRate(ce.trait);
             }
         }
@@ -1047,7 +1047,7 @@ export function calculateTeamBondGain(team, userOptions = null, partyProviders =
             const member = team[i];
             if (!member || !member.servant || member.isSupport) continue;
             const form = formByIndex.get(i);
-            if (!matchesBondCETrait(ceInfo.trait, form.t, member.servant.className)) continue;
+            if (!matchesBondCETrait(ceInfo.trait, form.t, member.servant.className, member.servant.id)) continue;
 
             const list = servantCEBonusMap.get(member.servant.id) || [];
             list.push({trait: ceInfo.trait, bonus: bonusRate, ceIndex: ceInfo.position, isUniversal: false});

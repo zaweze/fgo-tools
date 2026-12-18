@@ -543,7 +543,7 @@ export function filterServantsByCriteria(servants, filters) {
         // 牵绊礼装特性筛选：命中判定一律走共享规则模块，与优化器、随机组队共用同一份实现
         if (filters.bondCe && filters.bondCe.size > 0) {
             for (const trait of filters.bondCe) {
-                if (!matchesBondCETrait(trait, allServantTraits, servant.className)) {
+                if (!matchesBondCETrait(trait, allServantTraits, servant.className, servant.id)) {
                     return false;
                 }
             }
