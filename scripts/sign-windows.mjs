@@ -5,7 +5,8 @@
 //   WINDOWS_CERT_PFX_BASE64       .pfx 的 base64 内容（适合 CI Secret）
 //   WINDOWS_CERT_THUMBPRINT       当前用户证书存储中的证书指纹
 //   WINDOWS_CERT_PASSWORD         .pfx 密码
-//   WINDOWS_TIMESTAMP_URL         时间戳服务（默认 http://timestamp.digicert.com；设为空字符串关闭时间戳）
+//   WINDOWS_TIMESTAMP_URL         时间戳服务（默认 http://timestamp.digicert.com；设为 none/off 关闭时间戳）
+//   WINDOWS_DISABLE_TIMESTAMP=1   关闭时间戳签名（本地测试可用）
 //   WINDOWS_REQUIRE_TIMESTAMP=1   时间戳失败时直接报错，不退回无时间戳签名
 //   SIGNTOOL_PATH                 指定 signtool.exe 路径
 import fs from 'node:fs';
@@ -20,9 +21,11 @@ export function getSigningConfig(env = process.env) {
     const pfxPath = env.WINDOWS_CERT_PFX || '';
     const pfxBase64 = env.WINDOWS_CERT_PFX_BASE64 || '';
     const thumbprint = env.WINDOWS_CERT_THUMBPRINT || '';
-    const timestampUrl = env.WINDOWS_TIMESTAMP_URL !== undefined
-        ? env.WINDOWS_TIMESTAMP_URL
-        : DEFAULT_TIMESTAMP_URL;
+    // 注意：GitHub Actions 中未配置的 vars/WINDOWS_TIMESTAMP_URL 会传入空字符串，
+    // 空值必须按默认时间戳处理，不能误当作关闭时间戳。
+    const rawTimestamp = String(env.WINDOWS_TIMESTAMP_URL || '').trim();
+    const disableTimestamp = env.WINDOWS_DISABLE_TIMESTAMP === '1' || ['none', 'off'].includes(rawTimestamp.toLowerCase());
+    const timestampUrl = disableTimestamp ? '' : (rawTimestamp || DEFAULT_TIMESTAMP_URL);
     return {
         enabled: !!(pfxPath || pfxBase64 || thumbprint),
         pfxPath,

@@ -10,6 +10,10 @@ test('未配置证书时签名功能保持关闭', () => {
     const config = getSigningConfig({});
     assert.equal(config.enabled, false);
     assert.equal(config.timestampUrl, 'http://timestamp.digicert.com');
+    // CI 中未配置的 vars 会传空字符串，应保持默认时间戳而不是关闭
+    assert.equal(getSigningConfig({WINDOWS_TIMESTAMP_URL: ''}).timestampUrl, 'http://timestamp.digicert.com');
+    assert.equal(getSigningConfig({WINDOWS_TIMESTAMP_URL: 'none'}).timestampUrl, '');
+    assert.equal(getSigningConfig({WINDOWS_DISABLE_TIMESTAMP: '1'}).timestampUrl, '');
     assert.equal(getSigningConfig({WINDOWS_CERT_PFX: 'a.pfx'}).enabled, true);
     assert.equal(getSigningConfig({WINDOWS_CERT_PFX_BASE64: 'AAAA'}).enabled, true);
     assert.equal(getSigningConfig({WINDOWS_CERT_THUMBPRINT: 'ABC'}).enabled, true);

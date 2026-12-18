@@ -36,7 +36,8 @@ Node 26 的 `--build-sea` 会在原 `node.exe` 的 Authenticode 证书表位置�
 | `WINDOWS_CERT_PFX_BASE64` | `.pfx` 内容的 base64（适合 GitHub Actions Secret） |
 | `WINDOWS_CERT_THUMBPRINT` | 当前用户证书存储中的证书指纹（`CurrentUser\My`） |
 | `WINDOWS_CERT_PASSWORD` | `.pfx` 密码 |
-| `WINDOWS_TIMESTAMP_URL` | 时间戳服务，默认 `http://timestamp.digicert.com`；设为空字符串关闭时间戳 |
+| `WINDOWS_TIMESTAMP_URL` | 时间戳服务，默认 `http://timestamp.digicert.com`（空值也使用默认）；设为 `none`/`off` 关闭时间戳 |
+| `WINDOWS_DISABLE_TIMESTAMP` | 设为 `1` 关闭时间戳签名（本地测试可用） |
 | `WINDOWS_REQUIRE_TIMESTAMP` | 设为 `1` 时时间戳失败直接报错，不退回无时间戳签名 |
 | `WINDOWS_SIGN_DESCRIPTION` | 签名描述，默认 `FGO 羁绊计算器` |
 | `SIGNTOOL_PATH` | 手动指定 `signtool.exe` 路径；未指定时依次搜索 PATH 与 `Windows Kits\10\bin` |
