@@ -203,10 +203,14 @@ async function startServer() {
 }
 
 if (require.main === module) {
-    startServer().catch((err) => {
-        console.error('服务器启动失败:', err);
-        process.exitCode = 1;
-    });
+    if (process.argv.includes('--version') || process.argv.includes('-v')) {
+        console.log(`fgo-tools v${buildInfo.version} (${buildInfo.commit}${buildInfo.dirty ? '-dirty' : ''})`);
+    } else {
+        startServer().catch((err) => {
+            console.error('服务器启动失败:', err);
+            process.exitCode = 1;
+        });
+    }
 }
 
 module.exports = {app, createApp, startServer, buildInfo};

@@ -45,5 +45,5 @@
 |---|---|
 | `npm run build-info` | 生成 `public/build-info.json` |
 | `npm run build:portable` | 构建 Windows x64 便携包到 `dist/` |
-| `npm run build:sea` | 构建 Node SEA 单 exe 到 `dist/` |
+| `npm run build:sea` | 构建 Node SEA 单 exe 到 `dist/`（写入文件版本资源/图标；配置证书时自动签名，见 [windows-build.md](windows-build.md)） |
 | `npm test` | 运行全部测试 |

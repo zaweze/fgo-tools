@@ -85,9 +85,12 @@ npm run build:portable   # Node 便携包：fgo-tools-vX.Y.Z-win-x64-portable(.z
 - **数据与图片不打进可执行文件**：`public/images` 与 `data/` 首次启动时联网下载。可执行文件旁的 `public/` 目录包含页面脚本、样式与启动页。
 - **便携包**：解压后双击 `fgo-tools.cmd`。包含 `node.exe` + 后端单文件 bundle，首次启动同样自动下载数据。
 - **SEA 单 exe**：解压后双击 `fgo-tools.exe`（需与 `public/` 保持同级目录）。
+- **文件版本资源与图标**：`fgo-tools.exe` 带 `FGO Bond Calculator` 产品版本资源与多尺寸图标（`assets/fgo-tools.ico`），可用 `fgo-tools.exe --version` 打印版本与 commit。
+- **代码签名**：配置 `WINDOWS_CERT_PFX` / `WINDOWS_CERT_PFX_BASE64` / `WINDOWS_CERT_THUMBPRINT` 等环境变量后 `npm run build:sea` 会自动用 `signtool` 签名（含时间戳），未配置则生成未签名 exe；详见 [docs/windows-build.md](docs/windows-build.md)。
 - **数据目录**：程序目录可写时使用程序目录（便携）；不可写时（如安装在 Program Files）自动回退到 `%LOCALAPPDATA%\fgo-tools`；也可用 `FGO_DATA_DIR` 指定。
 - **单实例与端口冲突**：打包版默认单实例，重复启动会直接打开已有实例页面；端口被其他程序占用时会给出提示。
 - 应用版本、构建信息、资源缓存键与数据版本规则见 [docs/versioning.md](docs/versioning.md)。
+- Windows 文件版本资源、图标与代码签名说明见 [docs/windows-build.md](docs/windows-build.md)。
 
 版本展示：页面左上角显示 `vX.Y.Z (commit)` 与数据更新时间，也可通过 `GET /api/version` 查询。
 

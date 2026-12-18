@@ -185,7 +185,7 @@
    - [x] esbuild 后端 bundle 脚本；处理 node 内置模块 externals。
    - [x] SEA 配置与构建脚本；`disableExperimentalSEAWarning`。
    - [ ] 打包后运行全部功能验收（已 smoke 验证版本/数据接口/静态资源/图片；抓包、ADB、PowerShell 选择器需真实设备复核）。
-   - [ ] 签名/图标/文件版本（视需要）。
+   - [x] 签名/图标/文件版本：`rcedit` 写入版本资源与多尺寸图标；`signtool` 签名（PFX/base64/指纹 + 时间戳回退），本地自签验证通过，正式分发需配置 CA 证书（见 `docs/windows-build.md`）。
 5. **CI**
    - [x] `.github/workflows/release.yml`；本地可复现构建。
 6. **测试补充**

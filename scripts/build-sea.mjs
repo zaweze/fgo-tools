@@ -6,6 +6,8 @@ import {execFileSync} from 'node:child_process';
 import {writeBuildInfo} from './build-info.mjs';
 import {bundleServer, repoRoot} from './build-server.mjs';
 import {resetDir, copyPublicAssets, copyFileIfExists, zipDirectory, parseFlags} from './lib/buildUtils.mjs';
+import {applyWindowsResources} from './win-resources.mjs';
+import {signWindowsFile} from './sign-windows.mjs';
 
 async function main() {
     const flags = parseFlags();
@@ -32,7 +34,27 @@ async function main() {
     execFileSync(process.execPath, ['--build-sea', seaConfigPath], {stdio: 'inherit'});
 
     resetDir(stagingDir);
-    fs.copyFileSync(seaOutput, path.join(stagingDir, 'fgo-tools.exe'));
+    const stagedExe = path.join(stagingDir, 'fgo-tools.exe');
+    fs.copyFileSync(seaOutput, stagedExe);
+
+    if (process.platform === 'win32') {
+        await applyWindowsResources(stagedExe, info);
+        console.log(`已写入文件版本资源与图标（v${info.version} / ${info.commit}）`);
+        if (flags.noSign) {
+            console.log('按 --no-sign 跳过代码签名');
+        } else {
+            const signResult = await signWindowsFile(stagedExe, {description: `FGO 羁绊计算器 v${info.version}`});
+            if (signResult.signed) {
+                const ts = signResult.timestamped ? `时间戳 ${signResult.timestampUrl}` : '未加时间戳';
+                console.log(`代码签名完成：${signResult.verify.subject}（状态 ${signResult.verify.status}，${ts}）`);
+            } else {
+                console.log('未配置代码签名证书（WINDOWS_CERT_PFX / WINDOWS_CERT_PFX_BASE64 / WINDOWS_CERT_THUMBPRINT），跳过签名');
+            }
+        }
+    } else {
+        console.warn('非 Windows 平台：跳过 exe 资源写入与代码签名');
+    }
+
     copyPublicAssets(path.join(repoRoot, 'public'), path.join(stagingDir, 'public'));
     copyFileIfExists(path.join(repoRoot, 'package.json'), path.join(stagingDir, 'package.json'));
     copyFileIfExists(path.join(repoRoot, 'LICENSE'), path.join(stagingDir, 'LICENSE'));

@@ -51,6 +51,7 @@ export function copyFileIfExists(source, dest) {
 
 export function parseFlags(argv = process.argv.slice(2)) {
     return {
-        noZip: argv.includes('--no-zip')
+        noZip: argv.includes('--no-zip'),
+        noSign: argv.includes('--no-sign')
     };
 }

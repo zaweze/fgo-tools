@@ -21,7 +21,8 @@
   },
   "devDependencies": {
     "esbuild": "^0.25.10",
-    "nodemon": "^2.0.22"
+    "nodemon": "^2.0.22",
+    "rcedit": "^5.0.2"
   },
   "engines": {
     "node": ">=18"
