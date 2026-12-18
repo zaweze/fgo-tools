@@ -99,7 +99,7 @@ function parseJsonStreamItems(filePath, jsonPath, onItem) {
 }
 
 // 本地关卡名称缓存文件
-const questCachePath = path.join(__dirname, '../../data/quest_name_cache.json');
+const questCachePath = path.join(config.paths.dataDir, 'quest_name_cache.json');
 let questNameCache = {};
 
 // 载入缓存
@@ -183,7 +183,7 @@ function fetchQuestNameFromApi(qid, server = 'CN') {
 // --- 内存缓存机制 ---
 let dataVersion = 0; // 新增：内存标记数据版本，每次修改标记时自增，确保 ETag 绝对发生变化，避开 304 缓存未更新问题
 
-const MARKED_FRIENDSHIP_PATH = path.join(__dirname, '../../data/marked_friendship.json');
+const MARKED_FRIENDSHIP_PATH = path.join(config.paths.dataDir, 'marked_friendship.json');
 
 function resolveGameServer(value) {
     return String(value || '').trim().toUpperCase() === 'JP' ? 'JP' : 'CN';
@@ -193,8 +193,8 @@ function resolveGameServer(value) {
 // 每个服务器首次请求时才加载，避免启动时同时解析两套大文件。
 const niceServerData = {
     CN: {
-        servantsPath: path.join(__dirname, '../../data/nice_servants_full.json'),
-        eventsPath: path.join(__dirname, '../../data/nice_events_full.json'),
+        servantsPath: path.join(config.paths.dataDir, 'nice_servants_full.json'),
+        eventsPath: path.join(config.paths.dataDir, 'nice_events_full.json'),
         servantsMap: new Map(),
         eventsMap: new Map(),
         servantsMtime: 0,
@@ -204,8 +204,8 @@ const niceServerData = {
         eventPartyBonusIndex: new Map()
     },
     JP: {
-        servantsPath: path.join(__dirname, '../../data/nice_servants_jp_full.json'),
-        eventsPath: path.join(__dirname, '../../data/nice_events_jp_full.json'),
+        servantsPath: path.join(config.paths.dataDir, 'nice_servants_jp_full.json'),
+        eventsPath: path.join(config.paths.dataDir, 'nice_events_jp_full.json'),
         servantsMap: new Map(),
         eventsMap: new Map(),
         servantsMtime: 0,
@@ -392,9 +392,9 @@ async function getFileMtime(filePath) {
 const crypto = require('crypto');
 
 async function getCurrentServantsMtimeSum() {
-    const consolidatedPath = path.join(__dirname, '../../data/consolidated_servants.json');
-    const topPath = path.join(__dirname, '../../data/toplogin.json');
-    const markedPath = path.join(__dirname, '../../data/marked_friendship.json');
+    const consolidatedPath = path.join(config.paths.dataDir, 'consolidated_servants.json');
+    const topPath = path.join(config.paths.dataDir, 'toplogin.json');
+    const markedPath = path.join(config.paths.dataDir, 'marked_friendship.json');
     
     const [consolidatedMtime, topMtime, markedMtime] = await Promise.all([
         getFileMtime(consolidatedPath),
@@ -405,9 +405,9 @@ async function getCurrentServantsMtimeSum() {
     return consolidatedMtime + topMtime + markedMtime;
 }
 
-const JP_CONSOLIDATED_PATH = path.join(__dirname, '../../data/consolidated_servants_jp.json');
-const CN_BASIC_SERVANT_PATH = path.join(__dirname, '../../data/basic_servant.json');
-const TOPLOGIN_PATH = path.join(__dirname, '../../data/toplogin.json');
+const JP_CONSOLIDATED_PATH = path.join(config.paths.dataDir, 'consolidated_servants_jp.json');
+const CN_BASIC_SERVANT_PATH = path.join(config.paths.dataDir, 'basic_servant.json');
+const TOPLOGIN_PATH = path.join(config.paths.dataDir, 'toplogin.json');
 let jpServantsCache = {
     data: null,
     mtimeSum: 0
@@ -566,7 +566,7 @@ router.get('/servants', async (req, res) => {
         console.log('API: 🔄 重新读取并构建从者数据缓存...');
 
         // 1. 读取预先合并好的基础从者数据 (包含基础数据, 额外特性, bondGrowth)
-        const consolidatedDataPath = path.join(__dirname, '../../data/consolidated_servants.json');
+        const consolidatedDataPath = path.join(config.paths.dataDir, 'consolidated_servants.json');
         let consolidatedServants = [];
         try {
             const parsed = await readConsolidatedServantsFile(consolidatedDataPath, 'CN');
@@ -579,7 +579,7 @@ router.get('/servants', async (req, res) => {
         // 2. 从 toplogin 数据中提取 userSvtCollection (用户从者数据) 与 userSvtGrand (冠位从者设定数据)
         const userSvtCollectionMap = new Map();
         const grandSvtSet = new Set();
-        const toploginDataPath = path.join(__dirname, '../../data/toplogin.json');
+        const toploginDataPath = path.join(config.paths.dataDir, 'toplogin.json');
         
         // 检查 toplogin.json 是否存在
         const hasToplogin = await getFileMtime(toploginDataPath) > 0;
@@ -681,7 +681,7 @@ router.get('/user', async (req, res) => {
     let claimed = false;
     try {
         allowRevalidation(res);
-        const toploginDataPath = path.join(__dirname, '../../data/toplogin.json');
+        const toploginDataPath = path.join(config.paths.dataDir, 'toplogin.json');
         const currentMtime = await getFileMtime(toploginDataPath);
         
         // 如果缓存有效，直接返回内存数据
@@ -871,7 +871,7 @@ router.get('/current-events', async (req, res) => {
     try {
         allowRevalidation(res);
         const server = resolveGameServer(req.query.server);
-        const eventDataPath = path.join(__dirname, `../../data/basic_event${server === 'JP' ? '_jp' : ''}.json`);
+        const eventDataPath = path.join(config.paths.dataDir, `basic_event${server === 'JP' ? '_jp' : ''}.json`);
         
         // 检查文件是否存在
         try {
@@ -1153,7 +1153,7 @@ router.post('/user/import', express.json({limit: '50mb'}), async (req, res) => {
         if (!parsed || typeof parsed !== 'object') {
             return res.status(400).json({error: '用户数据格式不正确'});
         }
-        const topPath = path.join(__dirname, '../../data/toplogin.json');
+        const topPath = path.join(config.paths.dataDir, 'toplogin.json');
         const incomingTime = extractTopLoginTime(jsonText);
         let localTime = null;
         try {

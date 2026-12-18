@@ -3,8 +3,9 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const appPaths = require('./appPaths');
 
-const DEFAULT_CONFIG_PATH = path.join(__dirname, '..', 'config.local.json');
+const DEFAULT_CONFIG_PATH = appPaths.configLocalPath;
 const FIELDS = ['topLoginDir', 'adbPath'];
 const DEFAULTS = Object.freeze({
     topLoginDir: '',

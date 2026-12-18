@@ -1,11 +1,14 @@
+const appPaths = require('./server/appPaths');
+
 module.exports = {
     // 服务器配置
     server: {
         port: process.env.PORT || 3001,
         // 日志展示用的主机名（对外展示，不代表实际绑定地址）
         host: process.env.HOST || 'localhost',
-        // 实际监听地址：默认监听所有网卡，便于局域网内访问；只想本机访问时设置 BIND_HOST=127.0.0.1
-        bindHost: process.env.BIND_HOST || '0.0.0.0',
+        // 实际监听地址：开发环境默认监听所有网卡便于局域网访问；
+        // 打包版（SEA / 便携包）默认只监听本机，避免无鉴权服务暴露到局域网；需要局域网访问时设置 BIND_HOST=0.0.0.0
+        bindHost: process.env.BIND_HOST || (appPaths.isPackaged ? '127.0.0.1' : '0.0.0.0'),
         // 启动完成后是否自动用默认浏览器打开页面：
         // OPEN_BROWSER=0 关闭；=1 强制开启；不设置时 npm run dev（nodemon 反复重启）不打开
         openBrowser: (() => {
@@ -14,7 +17,9 @@ module.exports = {
             return process.env.npm_lifecycle_event !== 'dev';
         })(),
         // 跳过启动时的数据下载/更新（离线演示、测试或已有本地数据时可用）
-        skipDataUpdate: process.env.SKIP_DATA_UPDATE === '1'
+        skipDataUpdate: process.env.SKIP_DATA_UPDATE === '1',
+        // 单实例：打包版默认启用；开发环境可设置 SINGLE_INSTANCE=1 启用
+        singleInstance: appPaths.isPackaged || process.env.SINGLE_INSTANCE === '1'
     },
 
     // API 数据源配置
@@ -62,13 +67,17 @@ module.exports = {
         maxSockets: 16
     },
 
-    // 文件路径配置 - 修正路径，确保数据目录在项目根目录下
+    // 文件路径配置：统一由 server/appPaths.js 解析成绝对路径
     paths: {
-        dataDir: '../data',
-        servantDetailsDir: '../data/servant_details',
-        publicDir: '../public',
-        imagesDir: '../public/images/servants',
-        cesImagesDir: '../public/images/ces'
+        appRoot: appPaths.appRoot,
+        storageRoot: appPaths.storageRoot,
+        dataDir: appPaths.dataDir,
+        servantDetailsDir: appPaths.servantDetailsDir,
+        publicDir: appPaths.publicDir,
+        imagesRoot: appPaths.imagesRoot,
+        imagesDir: appPaths.imagesDir,
+        cesImagesDir: appPaths.cesImagesDir,
+        configLocalPath: appPaths.configLocalPath
     },
     capture: {
         proxyPort: Number(process.env.CAPTURE_PROXY_PORT) || 8899

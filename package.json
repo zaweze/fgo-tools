@@ -7,7 +7,9 @@
     "start": "node server/server.js",
     "dev": "nodemon server/server.js",
     "test": "node --test \"test/**/*.test.mjs\"",
-    "build-info": "node scripts/build-info.mjs"
+    "build-info": "node scripts/build-info.mjs",
+    "build:server": "node scripts/build-server.mjs",
+    "build:portable": "node scripts/build-portable.mjs"
   },
   "dependencies": {
     "compression": "^1.8.1",

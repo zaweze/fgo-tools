@@ -164,3 +164,4 @@ vite.config.ts.timestamp-*
 /public/build-info.json
 /.npm-cache/
 /.build-tools/
+/fgo-tools.lock

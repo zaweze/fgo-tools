@@ -5,7 +5,7 @@ const path = require('path');
 const config = require('../config');
 const {BOND_CE_SCHEMA_VERSION, isBondCECatalogCurrent} = require('./dataSchema');
 
-const dataDir = path.join(__dirname, config.paths.dataDir);
+const dataDir = config.paths.dataDir;
 const CATALOG_PATH = path.join(dataDir, 'bond_ces.json');
 
 const CLASS_TRAIT_MAP = {

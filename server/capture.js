@@ -11,7 +11,7 @@ const localConfig = require('./localConfig');
 
 const captureConfig = config.capture || {};
 const PROXY_PORT = Number(captureConfig.proxyPort) || 8899;
-const DATA_DIR = path.join(__dirname, '../data');
+const DATA_DIR = config.paths.dataDir;
 const CAPTURE_DIR = path.join(DATA_DIR, 'capture');
 const CA_DIR = path.join(CAPTURE_DIR, 'ca');
 const CA_CERT_PATH = path.join(CA_DIR, 'certs', 'ca.pem');

@@ -12,7 +12,7 @@ const {extractTopLoginTime, formatTopLoginTime} = require('./toploginTime');
 const {buildBondCECatalog, loadBondCECatalog, ensureBondCECatalog} = require('./bondCEs');
 const {buildConsolidatedDocument} = require('./dataSchema');
 
-const dataDirPath = path.join(__dirname, config.paths.dataDir);
+const dataDirPath = config.paths.dataDir;
 // 数据文件的服务端缓存标识（last-modified 等），用于条件请求，避免每次启动都全量重下
 const cacheMetaPath = path.join(dataDirPath, 'download_cache.json');
 
@@ -735,7 +735,7 @@ async function updateExtraTraitsFile(extraTraits) {
 
 // 创建图片存储目录
 async function createImageDir() {
-    const imageDir = path.join(__dirname, config.paths.imagesDir);
+    const imageDir = config.paths.imagesDir;
     try {
         await fsp.access(imageDir);
     } catch {
@@ -865,7 +865,7 @@ async function downloadAllBondCEImages() {
         }
         const list = [...unique.values()];
         if (list.length === 0) return;
-        const imageDir = path.join(__dirname, config.paths.cesImagesDir);
+        const imageDir = config.paths.cesImagesDir;
         await fsp.mkdir(imageDir, {recursive: true});
         console.log(`开始检查/下载 ${list.length} 张礼装横条图...`);
         const limit = config.dataUpdate.concurrencyLimit || 15;
@@ -972,8 +972,8 @@ async function downloadAllData(onComplete, onBasicDataComplete) {
         await downloadAllBondCEImages();
 
         // 异步清理旧零碎数据目录 (如果有的话)
-        const oldDetailsDir = path.join(__dirname, config.paths.servantDetailsDir);
-        const oldEventDetailsDir = path.join(__dirname, '../data/event_details');
+        const oldDetailsDir = config.paths.servantDetailsDir;
+        const oldEventDetailsDir = path.join(dataDirPath, 'event_details');
         
         const cleanupDir = async (dirPath) => {
             try {
@@ -1160,7 +1160,7 @@ async function copyLatestToploginData() {
         }
 
         // 目标路径
-        const targetPath = path.join(__dirname, config.paths.dataDir, 'toplogin.json');
+        const targetPath = path.join(dataDirPath, 'toplogin.json');
 
         const usedTime = latestFile.timestamp ? `文件名时间戳：${latestFile.timestamp}` : `最后修改时间：${latestFile.mtime}`;
         console.log(`找到最新的toplogin 文件：${latestFile.name}, ${usedTime}`);

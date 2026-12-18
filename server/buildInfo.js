@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const {execFileSync} = require('child_process');
+const appPaths = require('./appPaths');
 
 const BUILD_INFO_FILE = 'build-info.json';
 const FRONTEND_EXTENSIONS = new Set(['.js', '.mjs', '.css', '.html', '.ico']);
@@ -86,7 +87,7 @@ function readGitInfo(appRoot) {
  * @param {Date|string} [options.now]
  */
 function computeBuildInfo(options = {}) {
-    const appRoot = path.resolve(options.appRoot || path.resolve(__dirname, '..'));
+    const appRoot = path.resolve(options.appRoot || appPaths.appRoot);
     const publicDir = options.publicDir || path.join(appRoot, 'public');
     let version = options.version;
     if (!version) {
