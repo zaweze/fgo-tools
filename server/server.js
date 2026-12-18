@@ -134,7 +134,8 @@ async function startServer() {
     try {
         server = await listen(app, PORT, bindHost);
     } catch (err) {
-        if (err && err.code === 'EADDRINUSE') {
+        // Windows 上已有实例监听 0.0.0.0 时，再绑定 127.0.0.1 返回的是 EACCES 而不是 EADDRINUSE
+        if (err && (err.code === 'EADDRINUSE' || err.code === 'EACCES')) {
             const existing = await probeAppVersion(PORT);
             if (existing) {
                 console.log(`端口 ${PORT} 上已有本应用在运行（v${existing.version}），直接打开页面。`);
@@ -142,7 +143,7 @@ async function startServer() {
                 if (lock && lock.release) lock.release();
                 return null;
             }
-            console.error(`端口 ${PORT} 已被其他程序占用。请关闭占用进程，或设置环境变量 PORT 使用其他端口。`);
+            console.error(`无法监听 ${bindHost}:${PORT}：端口已被其他程序占用或权限不足。请关闭占用进程，或设置环境变量 PORT 使用其他端口。`);
             if (lock && lock.release) lock.release();
             process.exitCode = 1;
             return null;

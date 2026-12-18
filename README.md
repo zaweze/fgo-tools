@@ -55,9 +55,13 @@ npm test
 | 变量 | 说明 |
 |---|---|
 | `PORT` | 服务端口，默认 `3001` |
-| `BIND_HOST` | 监听地址，默认 `0.0.0.0`；只允许本机访问可设为 `127.0.0.1` |
+| `BIND_HOST` | 监听地址，开发环境默认 `0.0.0.0`，打包版默认 `127.0.0.1`；需要局域网访问时显式设为 `0.0.0.0` |
 | `OPEN_BROWSER` | 启动后是否自动打开浏览器；`0` 关闭、`1` 强制开启，`npm run dev`（nodemon）默认不打开 |
 | `CAPTURE_PROXY_PORT` | 抓包代理端口，默认 `8899` |
+| `SKIP_DATA_UPDATE` | 设为 `1` 时跳过启动时的数据下载与后台更新，直接使用本地已有数据 |
+| `FGO_DATA_DIR` | 自定义可写数据根目录（存放 `data/`、`public/images/`、`config.local.json`） |
+| `APP_ROOT` | 打包/便携运行时程序根目录（含 `public/`）；开发环境无需设置 |
+| `SINGLE_INSTANCE` | 开发环境设为 `1` 可启用单实例锁；打包版默认启用 |
 
 > 服务默认监听所有网卡，供局域网访问；没有鉴权，写接口（标记升满、导入/抓包）请只在可信网络内暴露。
 
@@ -67,6 +71,25 @@ npm test
 - **ADB 路径**（可选）：点击「选择文件」通过系统窗口选择抓包使用的 `adb.exe`，用于检测设备与安装证书。
 
 配置保存在项目根目录的 `config.local.json`；默认为空，不要求必须配置，相关功能缺少配置时会提示。路径选择窗口会打开在运行本服务的电脑上。
+
+## 📦 可执行版本
+
+无需安装 Node 的版本通过构建脚本生成到 `dist/`：
+
+```bash
+npm install
+npm run build:sea        # Node SEA 单 exe：fgo-tools-vX.Y.Z-win-x64(.zip)
+npm run build:portable   # Node 便携包：fgo-tools-vX.Y.Z-win-x64-portable(.zip)
+```
+
+- **数据与图片不打进可执行文件**：`public/images` 与 `data/` 首次启动时联网下载。可执行文件旁的 `public/` 目录包含页面脚本、样式与启动页。
+- **便携包**：解压后双击 `fgo-tools.cmd`。包含 `node.exe` + 后端单文件 bundle，首次启动同样自动下载数据。
+- **SEA 单 exe**：解压后双击 `fgo-tools.exe`（需与 `public/` 保持同级目录）。
+- **数据目录**：程序目录可写时使用程序目录（便携）；不可写时（如安装在 Program Files）自动回退到 `%LOCALAPPDATA%\fgo-tools`；也可用 `FGO_DATA_DIR` 指定。
+- **单实例与端口冲突**：打包版默认单实例，重复启动会直接打开已有实例页面；端口被其他程序占用时会给出提示。
+- 应用版本、构建信息、资源缓存键与数据版本规则见 [docs/versioning.md](docs/versioning.md)。
+
+版本展示：页面左上角显示 `vX.Y.Z (commit)` 与数据更新时间，也可通过 `GET /api/version` 查询。
 
 ## 🔧 实现细节
 

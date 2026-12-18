@@ -35,7 +35,8 @@ const maxWorkersArg = Number(argValue('workers', 0)) || 0;
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = path.join(repoRoot, 'data');
-const consolidated = JSON.parse(fs.readFileSync(path.join(dataDir, 'consolidated_servants.json'), 'utf8'));
+const consolidatedRaw = JSON.parse(fs.readFileSync(path.join(dataDir, 'consolidated_servants.json'), 'utf8'));
+const consolidated = Array.isArray(consolidatedRaw) ? consolidatedRaw : consolidatedRaw.servants;
 const topLogin = JSON.parse(fs.readFileSync(path.join(dataDir, 'toplogin.json'), 'utf8'));
 const catalog = JSON.parse(fs.readFileSync(path.join(dataDir, 'bond_ces.json'), 'utf8'));
 const replaced = topLogin.cache.replaced;
