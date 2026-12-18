@@ -5,12 +5,14 @@ const {downloadAllData, startFullDataUpdater} = require('./downloadServantData')
 const {openInBrowser} = require('./openBrowser');
 const config = require('../config');
 const fs = require('fs').promises;
+const fsSync = require('fs');
 const buildInfo = require('./buildInfo').getBuildInfo();
 const {renderHtml} = require('./htmlRenderer');
 const {createVersionedModuleMiddleware} = require('./servedModules');
 const {getDataRevision} = require('./dataRevision');
 const {acquireInstanceLock} = require('./instanceLock');
 const {probeAppVersion} = require('./portCheck');
+const {ensureAppDirs} = require('./appPaths');
 
 // 数据更新状态跟踪
 let isDataUpdating = true; // 初始状态为正在更新
@@ -23,6 +25,12 @@ function setNoStore(res) {
 
 function setMustRevalidate(res) {
     res.setHeader('Cache-Control', 'no-cache');
+}
+
+// 从者合并数据与礼装目录都就绪后，主页面才算可用（首次启动它们由后台全量更新生成）
+function isDataReady() {
+    return fsSync.existsSync(path.join(config.paths.dataDir, 'consolidated_servants.json'))
+        && fsSync.existsSync(path.join(config.paths.dataDir, 'bond_ces.json'));
 }
 
 // 动态注入版本号并发送 HTML
@@ -51,6 +59,7 @@ function createApp() {
         setNoStore(res);
         res.json({
             isUpdating: isDataUpdating,
+            dataReady: isDataReady(),
             appVersion: buildInfo.version,
             ...getDataRevision()
         });
@@ -62,7 +71,7 @@ function createApp() {
     // 主页路由 - 根据数据更新状态决定是否显示加载页面
     // 同时接管 /index.html：否则静态中间件会原样返回未替换 {{v}} 的文件
     app.get(['/', '/index.html'], async (req, res) => {
-        if (isDataUpdating) {
+        if (isDataUpdating || !isDataReady()) {
             // 如果数据正在更新，显示加载页面
             await sendHtmlWithVersion(res, 'loading.html');
         } else {
@@ -112,6 +121,9 @@ function openLocalPage(port) {
 }
 
 async function startServer() {
+    // 干净机器上 data/images 目录不存在，先创建再下载
+    ensureAppDirs(config.paths);
+
     let lock = null;
     if (config.server.singleInstance) {
         const lockPath = path.join(config.paths.storageRoot, 'fgo-tools.lock');
@@ -178,6 +190,11 @@ async function startServer() {
 
         // 全量从者/活动数据不在启动流程里下载，交给后台定时器按周期检查并更新
         startFullDataUpdater();
+        // 下载失败时 onBasicDataComplete 不会被调用，这里兜底释放加载页，避免永远停在加载中
+        if (isDataUpdating) {
+            isDataUpdating = false;
+            console.warn('基础数据未能全部就绪，服务器仍可访问；请检查网络后重启或等待后台更新');
+        }
     }
 
     // 启动流程结束、数据已就绪，再打开页面，避免落在数据加载页

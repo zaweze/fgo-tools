@@ -17,6 +17,7 @@ export function writeBuildInfo(options = {}) {
     const info = buildInfoModule.computeBuildInfo({
         appRoot: root,
         publicDir: pub,
+        buildTime: new Date().toISOString(),
         ...(options.now ? {now: options.now} : {})
     });
     const outputPath = options.outputPath || path.join(pub, buildInfoModule.BUILD_INFO_FILE);

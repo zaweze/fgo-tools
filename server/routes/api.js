@@ -683,6 +683,11 @@ router.get('/user', async (req, res) => {
         allowRevalidation(res);
         const toploginDataPath = path.join(config.paths.dataDir, 'toplogin.json');
         const currentMtime = await getFileMtime(toploginDataPath);
+        if (!currentMtime) {
+            // 干净机器首次启动时 topLogin 尚未导入/抓包；返回 null 表示没有账号数据（不要创建流读不存在的文件，
+            // 那样会触发未处理的 error 事件导致进程退出）
+            return res.json(null);
+        }
         
         // 如果缓存有效，直接返回内存数据
         if (userCache.data && userCache.mtime === currentMtime && currentMtime > 0) {
@@ -724,6 +729,7 @@ router.get('/user', async (req, res) => {
         await new Promise((resolve, reject) => {
             parser.on('end', resolve);
             parser.on('error', reject);
+            stream.on('error', reject);
             stream.pipe(parser);
         });
 

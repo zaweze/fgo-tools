@@ -84,10 +84,19 @@ function createAppPaths(options = {}) {
     };
 }
 
+// 首次运行/干净机器上 data、images 目录可能不存在，启动时一次性创建
+function ensureAppDirs(paths) {
+    const dirs = [paths.storageRoot, paths.dataDir, paths.imagesDir, paths.cesImagesDir];
+    for (const dir of dirs) {
+        fs.mkdirSync(dir, {recursive: true});
+    }
+}
+
 module.exports = {
     createAppPaths,
     isSeaRuntime,
     probeWritable,
     defaultFallbackRoot,
+    ensureAppDirs,
     ...createAppPaths()
 };

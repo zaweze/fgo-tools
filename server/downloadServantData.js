@@ -787,31 +787,33 @@ async function downloadAllServantImages(servants, fullServants) {
                         successCount++;
                     }
 
-                    // 下载窄幅立绘（第 1 阶段）
-                    const narrowFigureFilename = `nf_${servant.id}.png`;
-                    const narrowFigureFilepath = path.join(imageDir, narrowFigureFilename);
+                    // 窄幅立绘与形态立绘的链接都在全量从者数据里；首次启动全量数据尚未下载时跳过，
+                    // 由后台全量数据更新完成后带上 fullServants 再补下，避免产生大量假失败
+                    if (servantDetail) {
+                        // 下载窄幅立绘（第 1 阶段）
+                        const narrowFigureFilename = `nf_${servant.id}.png`;
+                        const narrowFigureFilepath = path.join(imageDir, narrowFigureFilename);
 
-                    try {
-                        await fsp.access(narrowFigureFilepath);
-                        narrowFigureSuccessCount++;
-                    } catch {
-                        const narrowFigureUrl = servantDetail?.extraAssets?.narrowFigure?.ascension?.["1"];
+                        try {
+                            await fsp.access(narrowFigureFilepath);
+                            narrowFigureSuccessCount++;
+                        } catch {
+                            const narrowFigureUrl = servantDetail?.extraAssets?.narrowFigure?.ascension?.["1"];
 
-                        if (narrowFigureUrl) {
-                            try {
-                                await downloadImage(narrowFigureUrl, narrowFigureFilepath);
-                                narrowFigureSuccessCount++;
-                            } catch (narrowFigErr) {
-                                console.warn(`下载 ${servant.name} 窄幅立绘失败：${narrowFigErr.message}`);
+                            if (narrowFigureUrl) {
+                                try {
+                                    await downloadImage(narrowFigureUrl, narrowFigureFilepath);
+                                    narrowFigureSuccessCount++;
+                                } catch (narrowFigErr) {
+                                    console.warn(`下载 ${servant.name} 窄幅立绘失败：${narrowFigErr.message}`);
+                                    narrowFigureFailCount++;
+                                }
+                            } else {
                                 narrowFigureFailCount++;
                             }
-                        } else {
-                            narrowFigureFailCount++;
                         }
-                    }
 
-                    // 形态立绘（再临 2-4 / 各灵衣），供组队面板显示所选形态
-                    if (servantDetail) {
+                        // 形态立绘（再临 2-4 / 各灵衣），供组队面板显示所选形态
                         const forms = buildServantForms(servant, servantDetail);
                         for (const form of forms) {
                             if (!form.img) continue;
@@ -941,6 +943,7 @@ async function rebuildDerivedData(basicServants, fullServants) {
  */
 async function downloadAllData(onComplete, onBasicDataComplete) {
     const startedAt = Date.now();
+    fs.mkdirSync(dataDirPath, {recursive: true});
     console.log(`开始更新基础数据...（请求编码: ${ACCEPT_ENCODING || 'identity'}）`);
     try {
         // 两个基础文件互不依赖，并发下载；命中 304 时几乎零流量
@@ -1224,6 +1227,7 @@ async function updateFullDataOnce() {
         return;
     }
     isFullDataUpdating = true;
+    fs.mkdirSync(dataDirPath, {recursive: true});
     const startedAt = Date.now();
 
     try {

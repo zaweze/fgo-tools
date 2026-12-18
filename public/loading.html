@@ -100,17 +100,26 @@
     })();
 
     // 检查数据更新状态
+    let loadingPolls = 0;
     async function checkDataStatus() {
         try {
             const response = await fetch('/api/data-status');
             const data = await response.json();
+            loadingPolls++;
 
-            if (!data.isUpdating) {
-                // 数据更新完成，跳转到主页面
+            if (!data.isUpdating && data.dataReady !== false) {
+                // 数据更新完成且从者/礼装数据已就绪，跳转到主页面
                 window.location.href = '/';
             } else {
-                // 仍在更新中，继续检查
-                document.getElementById('loading-info').textContent = '数据更新中...';
+                // 仍在更新或等待后台全量数据（从者/活动/礼装）生成
+                const info = document.getElementById('loading-info');
+                if (!data.isUpdating && data.dataReady === false) {
+                    info.textContent = loadingPolls > 120
+                        ? '数据尚未就绪：首次启动需要联网下载从者/活动/礼装数据与图片，请检查网络后重启应用...'
+                        : '正在准备从者/礼装数据（首次启动需要联网下载）...';
+                } else {
+                    info.textContent = '数据更新中...';
+                }
                 setTimeout(checkDataStatus, 1000); // 每秒检查一次
             }
         } catch (error) {

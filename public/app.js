@@ -144,7 +144,7 @@ function initApp() {
     // 加载从者数据和用户数据
     Promise.all([
         fetch(`/api/servants${serverQuery(currentGameServer)}`).then(response => response.json()),
-        fetch('/api/user').then(response => response.json()).catch(err => {
+        fetch('/api/user').then(response => (response.ok ? response.json() : null)).catch(err => {
             console.warn('加载用户数据失败:', err.message);
             return null; // 返回 null 表示用户数据加载失败
         })

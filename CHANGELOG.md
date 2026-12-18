@@ -19,4 +19,12 @@
 - `config.js` 的计算路径统一由 `server/appPaths.js` 解析，支持打包后的可写数据目录。
 - 打包版默认只监听 `127.0.0.1`。
 
+### Fixed
+
+- 修复干净机器首次启动时 `data/` 目录不存在导致数据下载全部失败的问题；启动与后台更新都会自建目录。
+- 修复尚未导入账号数据时访问 `/api/user` 因读取不存在的 `toplogin.json` 导致服务进程崩溃的问题，改为返回 `null`。
+- 首次启动全量数据未就绪时跳过窄幅/形态立绘下载，由后台全量数据更新完成后补下，避免大量假失败。
+- 首页加载页等待从者合并数据与礼装目录就绪后再跳转，避免首次启动直接进入报错页面。
+- 修复发布 zip 使用 PowerShell `Compress-Archive` 时静默遗漏超过 100MB 的 SEA exe 的问题，改用 Windows 自带 `tar.exe` 打包。
+
 [1.1.0]: https://github.com/zaweze/fgo-tools/releases/tag/v1.1.0

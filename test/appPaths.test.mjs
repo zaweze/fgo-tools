@@ -4,7 +4,9 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 
 const require = createRequire(import.meta.url);
-const {createAppPaths, defaultFallbackRoot} = require('../server/appPaths.js');
+const {createAppPaths, defaultFallbackRoot, ensureAppDirs} = require('../server/appPaths.js');
+const fs = await import('node:fs');
+const os = await import('node:os');
 
 test('开发环境：APP_ROOT 为仓库根目录，数据与图片都在仓库内', () => {
     const repo = path.resolve('F:/DEV/repo');
@@ -91,4 +93,23 @@ test('各平台默认回退目录位于用户目录下', () => {
         defaultFallbackRoot({HOME: '/home/u', XDG_DATA_HOME: '/data/u'}, 'linux'),
         path.join('/data/u', 'fgo-tools')
     );
+});
+
+test('ensureAppDirs 为干净机器创建数据与图片目录', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fgo-appdirs-'));
+    const paths = createAppPaths({
+        env: {APP_ROOT: root},
+        platform: 'win32',
+        isSea: false,
+        isWritable: () => true
+    });
+    try {
+        assert.equal(fs.existsSync(paths.dataDir), false);
+        ensureAppDirs(paths);
+        for (const dir of [paths.storageRoot, paths.dataDir, paths.imagesDir, paths.cesImagesDir]) {
+            assert.equal(fs.existsSync(dir), true, dir);
+        }
+    } finally {
+        fs.rmSync(root, {recursive: true, force: true});
+    }
 });

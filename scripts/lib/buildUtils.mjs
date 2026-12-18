@@ -19,6 +19,16 @@ export function zipDirectory(sourceDir, zipPath) {
     fs.mkdirSync(path.dirname(zipPath), {recursive: true});
     fs.rmSync(zipPath, {force: true});
     if (process.platform === 'win32') {
+        // Windows 自带 bsdtar（tar.exe）更可靠：PowerShell Compress-Archive 会静默跳过超过 100MB 的单个文件
+        // （SEA 单 exe 约 102MB，导致 zip 里缺少 exe）。
+        try {
+            execFileSync('tar.exe', ['-a', '-cf', zipPath, '-C', path.dirname(sourceDir), path.basename(sourceDir)], {
+                stdio: ['ignore', 'inherit', 'inherit']
+            });
+            if (fs.existsSync(zipPath) && fs.statSync(zipPath).size > 0) return;
+        } catch (err) {
+            fs.rmSync(zipPath, {force: true});
+        }
         const quote = (value) => `'${String(value).replace(/'/g, "''")}'`;
         const command = `Compress-Archive -Path ${quote(sourceDir)} -DestinationPath ${quote(zipPath)} -Force`;
         execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {

@@ -112,7 +112,8 @@ function computeBuildInfo(options = {}) {
         || 'unknown';
     const dirty = gitInfo ? !!gitInfo.dirty : !!(fileInfo && fileInfo.dirty);
     const now = options.now instanceof Date ? options.now : (options.now ? new Date(options.now) : new Date());
-    const buildTime = (fileInfo && typeof fileInfo.buildTime === 'string' && fileInfo.buildTime)
+    const buildTime = (typeof options.buildTime === 'string' && options.buildTime)
+        || (fileInfo && typeof fileInfo.buildTime === 'string' && fileInfo.buildTime)
         || now.toISOString();
     const hash = computeAssetHash(publicDir);
     return {

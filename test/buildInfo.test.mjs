@@ -88,3 +88,19 @@ test('renderHtml 注入资源版本、应用版本、commit 与构建时间', ()
     const escaped = renderHtml(`'{{commit}}'`, {commit: "x';alert(1);//"});
     assert.equal(escaped, "'xalert1'");
 });
+
+test('build-info 生成时显式 buildTime 优先于旧 build-info.json', () => {
+    const dir = makeTempPublic({
+        'app.js': 'console.log(1);\n',
+        'build-info.json': JSON.stringify({buildTime: '2026-01-02T03:04:05.000Z'})
+    });
+    const info = buildInfo.computeBuildInfo({
+        appRoot: dir,
+        publicDir: dir,
+        version: '2.3.4',
+        gitInfo: null,
+        buildTime: '2026-06-07T08:09:10.000Z'
+    });
+    assert.equal(info.buildTime, '2026-06-07T08:09:10.000Z');
+    fs.rmSync(dir, {recursive: true, force: true});
+});
