@@ -7,6 +7,22 @@ export function resetDir(dir) {
     fs.mkdirSync(dir, {recursive: true});
 }
 
+/**
+ * 准备打包暂存目录；如果目标目录（例如 dist 下的目录）正被运行中的程序占用，
+ * 退回到 build 下的临时目录构建，zip 内容与文件名保持不变。
+ */
+export function prepareStagingDir(stagingDir, fallbackBase) {
+    try {
+        resetDir(stagingDir);
+        return stagingDir;
+    } catch (err) {
+        if (!err || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) throw err;
+        const fallback = path.join(fallbackBase, path.basename(stagingDir));
+        resetDir(fallback);
+        console.warn(`暂存目录正被占用（${path.basename(stagingDir)}），改为在 ${fallback} 构建并更新 zip`);
+        return fallback;
+    }
+}
 export function copyPublicAssets(publicDir, destPublicDir) {
     const imagesDir = path.resolve(publicDir, 'images');
     fs.cpSync(publicDir, destPublicDir, {

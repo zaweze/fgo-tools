@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {writeBuildInfo} from './build-info.mjs';
 import {bundleServer, repoRoot} from './build-server.mjs';
-import {resetDir, copyPublicAssets, copyFileIfExists, zipDirectory, parseFlags} from './lib/buildUtils.mjs';
+import {prepareStagingDir, copyPublicAssets, copyFileIfExists, zipDirectory, parseFlags} from './lib/buildUtils.mjs';
 import {applyWindowsResources} from './win-resources.mjs';
 import {signWindowsFile} from './sign-windows.mjs';
 
@@ -14,7 +14,6 @@ async function main() {
     const info = writeBuildInfo();
     const version = info.version;
     const folderName = `fgo-tools-v${version}-win-x64`;
-    const stagingDir = path.join(repoRoot, 'dist', folderName);
     const zipPath = path.join(repoRoot, 'dist', `${folderName}.zip`);
 
     const bundlePath = await bundleServer();
@@ -33,7 +32,7 @@ async function main() {
     console.log('正在构建 Node SEA 可执行文件（node --build-sea）...');
     execFileSync(process.execPath, ['--build-sea', seaConfigPath], {stdio: 'inherit'});
 
-    resetDir(stagingDir);
+    const stagingDir = prepareStagingDir(path.join(repoRoot, 'dist', folderName), path.join(repoRoot, 'build', 'sea-staging'));
     const stagedExe = path.join(stagingDir, 'fgo-tools.exe');
     fs.copyFileSync(seaOutput, stagedExe);
 

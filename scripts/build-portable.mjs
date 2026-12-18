@@ -4,7 +4,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {writeBuildInfo} from './build-info.mjs';
 import {bundleServer, repoRoot} from './build-server.mjs';
-import {resetDir, copyPublicAssets, copyFileIfExists, zipDirectory, parseFlags} from './lib/buildUtils.mjs';
+import {prepareStagingDir, copyPublicAssets, copyFileIfExists, zipDirectory, parseFlags} from './lib/buildUtils.mjs';
 
 const LAUNCHER = `@echo off
 setlocal
@@ -18,11 +18,10 @@ async function main() {
     const info = writeBuildInfo();
     const version = info.version;
     const folderName = `fgo-tools-v${version}-win-x64-portable`;
-    const stagingDir = path.join(repoRoot, 'dist', folderName);
     const zipPath = path.join(repoRoot, 'dist', `${folderName}.zip`);
 
     const bundlePath = await bundleServer();
-    resetDir(stagingDir);
+    const stagingDir = prepareStagingDir(path.join(repoRoot, 'dist', folderName), path.join(repoRoot, 'build', 'portable-staging'));
     copyPublicAssets(path.join(repoRoot, 'public'), path.join(stagingDir, 'public'));
     fs.copyFileSync(bundlePath, path.join(stagingDir, 'server.cjs'));
     fs.copyFileSync(process.execPath, path.join(stagingDir, 'node.exe'));
