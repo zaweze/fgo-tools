@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawnSync} from 'node:child_process';
 
 export function resetDir(dir) {
     fs.rmSync(dir, {recursive: true, force: true});
@@ -9,7 +9,7 @@ export function resetDir(dir) {
 
 /**
  * 准备打包暂存目录；如果目标目录（例如 dist 下的目录）正被运行中的程序占用，
- * 退回到 build 下的临时目录构建，zip 内容与文件名保持不变。
+ * 退回到 build 下的临时目录构建，压缩包内容与文件名保持不变。
  */
 export function prepareStagingDir(stagingDir, fallbackBase) {
     try {
@@ -19,7 +19,7 @@ export function prepareStagingDir(stagingDir, fallbackBase) {
         if (!err || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) throw err;
         const fallback = path.join(fallbackBase, path.basename(stagingDir));
         resetDir(fallback);
-        console.warn(`暂存目录正被占用（${path.basename(stagingDir)}），改为在 ${fallback} 构建并更新 zip`);
+        console.warn(`暂存目录正被占用（${path.basename(stagingDir)}），改为在 ${fallback} 构建并更新压缩包`);
         return fallback;
     }
 }
@@ -29,6 +29,57 @@ export function copyPublicAssets(publicDir, destPublicDir) {
         recursive: true,
         filter: (source) => path.resolve(source) !== imagesDir
     });
+}
+
+export function find7z(env = process.env) {
+    const candidates = [];
+    if (env.SEVEN_ZIP) candidates.push(env.SEVEN_ZIP);
+    if (process.platform === 'win32') {
+        const where = spawnSync('where', ['7z.exe'], {encoding: 'utf8', windowsHide: true});
+        if (where.status === 0) {
+            for (const line of String(where.stdout || '').split(/\r?\n/)) {
+                if (line.trim()) candidates.push(line.trim());
+            }
+        }
+        for (const root of [env.ProgramFiles, env['ProgramFiles(x86)']]) {
+            if (!root) continue;
+            for (const name of ['7z.exe', '7zz.exe']) candidates.push(path.join(root, '7-Zip', name));
+        }
+    } else {
+        candidates.push('7z', '7zz');
+    }
+    for (const candidate of candidates) {
+        if (!candidate) continue;
+        try {
+            if (path.isAbsolute(candidate) || candidate.includes(path.sep)) {
+                if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+            } else {
+                const probe = spawnSync(candidate, ['--help'], {encoding: 'utf8', windowsHide: true});
+                if (!probe.error) return candidate;
+            }
+        } catch (err) {
+            // 继续找下一个候选路径
+        }
+    }
+    return '';
+}
+
+export function archiveDirectory7z(sourceDir, archivePath, options = {}) {
+    const sevenZip = options.sevenZip || options.env?.SEVEN_ZIP || find7z(options.env || process.env);
+    if (!sevenZip) {
+        throw new Error('未找到 7-Zip（7z.exe）。请安装 7-Zip，或用环境变量 SEVEN_ZIP 指定 7z.exe 路径');
+    }
+    fs.mkdirSync(path.dirname(archivePath), {recursive: true});
+    fs.rmSync(archivePath, {force: true});
+    const level = String(options.level || '5');
+    execFileSync(sevenZip, ['a', '-t7z', `-mx=${level}`, archivePath, path.basename(sourceDir)], {
+        cwd: path.dirname(sourceDir),
+        stdio: ['ignore', 'inherit', 'inherit']
+    });
+    if (!fs.existsSync(archivePath) || fs.statSync(archivePath).size === 0) {
+        throw new Error(`7-Zip 未生成有效压缩包：${archivePath}`);
+    }
+    return archivePath;
 }
 
 export function zipDirectory(sourceDir, zipPath) {
@@ -67,7 +118,6 @@ export function copyFileIfExists(source, dest) {
 
 export function parseFlags(argv = process.argv.slice(2)) {
     return {
-        noZip: argv.includes('--no-zip'),
-        noSign: argv.includes('--no-sign')
+        withZip: argv.includes('--with-zip')
     };
 }

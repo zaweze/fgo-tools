@@ -4,7 +4,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {writeBuildInfo} from './build-info.mjs';
 import {bundleServer, repoRoot} from './build-server.mjs';
-import {prepareStagingDir, copyPublicAssets, copyFileIfExists, zipDirectory, parseFlags} from './lib/buildUtils.mjs';
+import {prepareStagingDir, copyPublicAssets, copyFileIfExists, archiveDirectory7z, zipDirectory, parseFlags} from './lib/buildUtils.mjs';
 
 const LAUNCHER = `@echo off
 setlocal
@@ -18,6 +18,7 @@ async function main() {
     const info = writeBuildInfo();
     const version = info.version;
     const folderName = `fgo-tools-v${version}-win-x64-portable`;
+    const sevenzPath = path.join(repoRoot, 'dist', `${folderName}.7z`);
     const zipPath = path.join(repoRoot, 'dist', `${folderName}.zip`);
 
     const bundlePath = await bundleServer();
@@ -30,8 +31,13 @@ async function main() {
     copyFileIfExists(path.join(repoRoot, 'LICENSE'), path.join(stagingDir, 'LICENSE'));
     copyFileIfExists(path.join(repoRoot, 'README.md'), path.join(stagingDir, 'README.md'));
 
-    if (!flags.noZip) zipDirectory(stagingDir, zipPath);
-    console.log(`便携包已生成：${path.relative(repoRoot, stagingDir)}${flags.noZip ? '' : ` + ${path.relative(repoRoot, zipPath)}`}`);
+    archiveDirectory7z(stagingDir, sevenzPath);
+    const archives = [path.relative(repoRoot, sevenzPath)];
+    if (flags.withZip) {
+        zipDirectory(stagingDir, zipPath);
+        archives.push(path.relative(repoRoot, zipPath));
+    }
+    console.log(`便携包已生成：${path.relative(repoRoot, stagingDir)} + ${archives.join(' + ')}`);
     console.log(`  版本 v${version}（${info.commit}${info.dirty ? '-dirty' : ''}），资源版本 ${info.assetVersion}`);
     console.log('  启动方式：解压后双击 fgo-tools.cmd（首次启动会自动下载数据与图片）');
 }

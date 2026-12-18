@@ -5,15 +5,15 @@ import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {writeBuildInfo} from './build-info.mjs';
 import {bundleServer, repoRoot} from './build-server.mjs';
-import {prepareStagingDir, copyPublicAssets, copyFileIfExists, zipDirectory, parseFlags} from './lib/buildUtils.mjs';
+import {prepareStagingDir, copyPublicAssets, copyFileIfExists, archiveDirectory7z, zipDirectory, parseFlags} from './lib/buildUtils.mjs';
 import {applyWindowsResources} from './win-resources.mjs';
-import {signWindowsFile} from './sign-windows.mjs';
 
 async function main() {
     const flags = parseFlags();
     const info = writeBuildInfo();
     const version = info.version;
     const folderName = `fgo-tools-v${version}-win-x64`;
+    const sevenzPath = path.join(repoRoot, 'dist', `${folderName}.7z`);
     const zipPath = path.join(repoRoot, 'dist', `${folderName}.zip`);
 
     const bundlePath = await bundleServer();
@@ -39,19 +39,8 @@ async function main() {
     if (process.platform === 'win32') {
         await applyWindowsResources(stagedExe, info);
         console.log(`已写入文件版本资源与图标（v${info.version} / ${info.commit}）`);
-        if (flags.noSign) {
-            console.log('按 --no-sign 跳过代码签名');
-        } else {
-            const signResult = await signWindowsFile(stagedExe, {description: `FGO 羁绊计算器 v${info.version}`});
-            if (signResult.signed) {
-                const ts = signResult.timestamped ? `时间戳 ${signResult.timestampUrl}` : '未加时间戳';
-                console.log(`代码签名完成：${signResult.verify.subject}（状态 ${signResult.verify.status}，${ts}）`);
-            } else {
-                console.log('未配置代码签名证书（WINDOWS_CERT_PFX / WINDOWS_CERT_PFX_BASE64 / WINDOWS_CERT_THUMBPRINT），跳过签名');
-            }
-        }
     } else {
-        console.warn('非 Windows 平台：跳过 exe 资源写入与代码签名');
+        console.warn('非 Windows 平台：跳过 exe 资源写入');
     }
 
     copyPublicAssets(path.join(repoRoot, 'public'), path.join(stagingDir, 'public'));
@@ -59,8 +48,13 @@ async function main() {
     copyFileIfExists(path.join(repoRoot, 'LICENSE'), path.join(stagingDir, 'LICENSE'));
     copyFileIfExists(path.join(repoRoot, 'README.md'), path.join(stagingDir, 'README.md'));
 
-    if (!flags.noZip) zipDirectory(stagingDir, zipPath);
-    console.log(`SEA 单 exe 已生成：${path.relative(repoRoot, path.join(stagingDir, 'fgo-tools.exe'))}${flags.noZip ? '' : ` + ${path.relative(repoRoot, zipPath)}`}`);
+    archiveDirectory7z(stagingDir, sevenzPath);
+    const archives = [path.relative(repoRoot, sevenzPath)];
+    if (flags.withZip) {
+        zipDirectory(stagingDir, zipPath);
+        archives.push(path.relative(repoRoot, zipPath));
+    }
+    console.log(`SEA 单 exe 已生成：${path.relative(repoRoot, path.join(stagingDir, 'fgo-tools.exe'))} + ${archives.join(' + ')}`);
     console.log(`  版本 v${version}（${info.commit}${info.dirty ? '-dirty' : ''}），资源版本 ${info.assetVersion}`);
     console.log('  启动方式：保持 fgo-tools.exe 与 public 目录同级，双击 fgo-tools.exe');
 }

@@ -40,50 +40,30 @@ export function buildResourceOptions(buildInfo, options = {}) {
 }
 
 /**
- * 清除 PE 中已有的 Authenticode 签名目录（证书表）。
- *
- * Node 26 的 `--build-sea` 会在原 node.exe 的证书表位置插入新的 .rsrc 节，
- * 但 PE 可选头里的 Security Directory 仍指向旧偏移/旧大小，导致 signtool 报
- * 0x800700C1（bad exe format）无法签名；rcedit 之后该目录也可能残留。
- * 这里把 Security Directory 清零，并在文件末尾恰好是旧证书表时裁掉旧签名数据。
+ * rcedit 写 ICO 图标组时，会把每个条目的 dwBytesInRes 按 16 位截断；
+ * 若某个尺寸的 PNG 超过 65535 字节，Windows 放大图标视图可能无法加载新图标。
+ * 构建前校验并在超限时明确报错。
  */
-export function stripEmbeddedSignature(exePath) {
-    const buffer = fs.readFileSync(exePath);
-    if (buffer.length < 64 || buffer.readUInt16LE(0) !== 0x5A4D) return false;
-    const peOffset = buffer.readUInt32LE(0x3C);
-    if (peOffset + 24 > buffer.length || buffer.toString('ascii', peOffset, peOffset + 4) !== 'PE\0\0') return false;
-    const fileHeader = peOffset + 4;
-    const numberOfSections = buffer.readUInt16LE(fileHeader + 2);
-    const sizeOfOptionalHeader = buffer.readUInt16LE(fileHeader + 16);
-    const optional = fileHeader + 20;
-    const magic = buffer.readUInt16LE(optional);
-    const dataDirectory = optional + (magic === 0x20B ? 112 : 96);
-    const securityDirOffset = dataDirectory + 4 * 8;
-    if (securityDirOffset + 8 > buffer.length) return false;
-    const certOffset = buffer.readUInt32LE(securityDirOffset);
-    const certSize = buffer.readUInt32LE(securityDirOffset + 4);
-    if (certOffset === 0 && certSize === 0) return false;
-
-    const sectionTable = optional + sizeOfOptionalHeader;
-    let lastSectionEnd = 0;
-    for (let i = 0; i < numberOfSections; i++) {
-        const entry = sectionTable + i * 40;
-        if (entry + 40 > buffer.length) break;
-        const rawSize = buffer.readUInt32LE(entry + 16);
-        const rawPtr = buffer.readUInt32LE(entry + 20);
-        if (rawSize > 0) lastSectionEnd = Math.max(lastSectionEnd, rawPtr + rawSize);
+export function validateIconEntrySizes(iconPath) {
+    const buffer = fs.readFileSync(iconPath);
+    if (buffer.length < 6 || buffer.readUInt16LE(0) !== 0 || buffer.readUInt16LE(2) !== 1) {
+        throw new Error(`无效的 ICO 图标文件：${iconPath}`);
     }
-
-    buffer.writeUInt32LE(0, securityDirOffset);
-    buffer.writeUInt32LE(0, securityDirOffset + 4);
-
-    let output = buffer;
-    // 旧签名正好作为尾部 overlay 残留（build-sea 的输出就是这样）时一并裁掉
-    if (certSize > 0 && lastSectionEnd > 0 && buffer.length - lastSectionEnd === certSize) {
-        output = buffer.subarray(0, lastSectionEnd);
+    const count = buffer.readUInt16LE(4);
+    const tooLarge = [];
+    for (let i = 0; i < count; i++) {
+        const entry = 6 + i * 16;
+        const width = buffer[entry] === 0 ? 256 : buffer[entry];
+        const bytes = buffer.readUInt32LE(entry + 8);
+        if (bytes > 65535) tooLarge.push(`${width}px（${bytes} 字节）`);
     }
-    fs.writeFileSync(exePath, output);
-    return true;
+    if (tooLarge.length > 0) {
+        throw new Error(
+            `图标 ${iconPath} 的条目超过 65535 字节：${tooLarge.join('、')}。` +
+            'rcedit 会把图标组中的大小字段截断为 16 位，导致 Windows 大图标视图显示旧图标；' +
+            '请压缩对应尺寸的 PNG 或移除该尺寸后重试'
+        );
+    }
 }
 
 export async function applyWindowsResources(exePath, buildInfo, options = {}) {
@@ -94,8 +74,6 @@ export async function applyWindowsResources(exePath, buildInfo, options = {}) {
     if (!fs.existsSync(exePath)) {
         throw new Error(`找不到要写入资源的可执行文件：${exePath}`);
     }
-    // 先清理 build-sea 遗留的旧证书表指向/残留签名，rcedit 之后再做一次兜底
-    stripEmbeddedSignature(exePath);
     let rcedit;
     try {
         ({rcedit} = await import('rcedit'));
@@ -106,7 +84,7 @@ export async function applyWindowsResources(exePath, buildInfo, options = {}) {
     if (!fs.existsSync(resourceOptions.icon)) {
         throw new Error(`图标文件不存在：${resourceOptions.icon}`);
     }
+    validateIconEntrySizes(resourceOptions.icon);
     await rcedit(exePath, resourceOptions);
-    stripEmbeddedSignature(exePath);
     return true;
 }

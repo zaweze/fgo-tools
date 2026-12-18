@@ -78,19 +78,20 @@ npm test
 
 ```bash
 npm install
-npm run build:sea        # Node SEA 单 exe：fgo-tools-vX.Y.Z-win-x64(.zip)
-npm run build:portable   # Node 便携包：fgo-tools-vX.Y.Z-win-x64-portable(.zip)
+npm run build:sea        # Node SEA 单 exe：默认产出 .7z（fgo-tools-vX.Y.Z-win-x64.7z）
+npm run build:portable   # Node 便携包：默认产出 .7z（fgo-tools-vX.Y.Z-win-x64-portable.7z）
 ```
 
+- **默认压缩格式为 7z**：需要安装 7-Zip（可用 `SEVEN_ZIP` 环境变量指定 `7z.exe` 路径）。需要同时生成 zip 时加 `--with-zip`，例如 `npm run build:sea -- --with-zip`。
 - **数据与图片不打进可执行文件**：`public/images` 与 `data/` 首次启动时联网下载。可执行文件旁的 `public/` 目录包含页面脚本、样式与启动页。
 - **便携包**：解压后双击 `fgo-tools.cmd`。包含 `node.exe` + 后端单文件 bundle，首次启动同样自动下载数据。
 - **SEA 单 exe**：解压后双击 `fgo-tools.exe`（需与 `public/` 保持同级目录）。
 - **文件版本资源与图标**：`fgo-tools.exe` 带 `FGO Bond Calculator` 产品版本资源与多尺寸图标（`assets/fgo-tools.ico`），可用 `fgo-tools.exe --version` 打印版本与 commit。
-- **代码签名**：配置 `WINDOWS_CERT_PFX` / `WINDOWS_CERT_PFX_BASE64` / `WINDOWS_CERT_THUMBPRINT` 等环境变量后 `npm run build:sea` 会自动用 `signtool` 签名（含时间戳），未配置则生成未签名 exe；详见 [docs/windows-build.md](docs/windows-build.md)。
+- **未做代码签名**：产物是未签名 exe，Windows 可能提示“未知发布者 / 打开文件安全警告”（尤其从下载的压缩包解压出的 exe）；请从可信来源下载并核对 SHA256。
 - **数据目录**：程序目录可写时使用程序目录（便携）；不可写时（如安装在 Program Files）自动回退到 `%LOCALAPPDATA%\fgo-tools`；也可用 `FGO_DATA_DIR` 指定。
 - **单实例与端口冲突**：打包版默认单实例，重复启动会直接打开已有实例页面；端口被其他程序占用时会给出提示。
 - 应用版本、构建信息、资源缓存键与数据版本规则见 [docs/versioning.md](docs/versioning.md)。
-- Windows 文件版本资源、图标与代码签名说明见 [docs/windows-build.md](docs/windows-build.md)。
+- 打包、验证与发布步骤见 [docs/build-and-release.md](docs/build-and-release.md)。
 
 版本展示：页面左上角显示 `vX.Y.Z (commit)` 与数据更新时间，也可通过 `GET /api/version` 查询。
 
@@ -155,6 +156,8 @@ npm run build:portable   # Node 便携包：fgo-tools-vX.Y.Z-win-x64-portable(.z
 ├── docs/
 │   ├── calculator-design.md       # 计算器设计文档
 │   ├── optimizer-performance.md
+│   ├── versioning.md              # 版本与发布约定
+│   ├── build-and-release.md       # 打包与发布步骤说明
 │   └── TODO.md
 ├── config.js                      # 进程级配置
 ├── config.local.json              # 本机配置（首次使用页面弹窗生成）
@@ -175,6 +178,8 @@ npm run build:portable   # Node 便携包：fgo-tools-vX.Y.Z-win-x64-portable(.z
 - [计算器设计文档](docs/calculator-design.md)：数据模型、评分规范、求解器与接口。
 - [优化器性能记录](docs/optimizer-performance.md)：优化项、当前基线与评估结论。
 - [TODO.md](docs/TODO.md)：后续计划、已知近似与假设。
+- [版本与发布约定](docs/versioning.md)：SemVer、四种版本标记、数据 schema 与标签约定。
+- [打包与发布步骤说明](docs/build-and-release.md)：本地打包、7z 产物、验证清单与 GitHub Release 流程。
 
 ## 📌 数据来源与参考
 

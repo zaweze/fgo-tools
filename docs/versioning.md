@@ -34,16 +34,18 @@
 
 ## Git 标签与发布
 
+本地打包、验证与 CI 发布的具体操作步骤见 [build-and-release.md](build-and-release.md)。
+
 1. 更新版本号与 `CHANGELOG.md`，提交。
 2. `git tag vX.Y.Z` 并推送标签（需要发布时）。
-3. `.github/workflows/release.yml` 校验 tag 与 `package.json` 一致，运行测试，生成 `build-info`，打包便携包与 SEA 单 exe，创建 GitHub Release。
-4. 产物命名：`fgo-tools-vX.Y.Z-win-x64.zip`（SEA 单 exe）、`fgo-tools-vX.Y.Z-win-x64-portable.zip`（Node 便携包）。
+3. `.github/workflows/release.yml` 校验 tag 与 `package.json` 一致，运行测试，生成 `build-info`，打包便携包与 SEA 单 exe（默认 7z），创建 GitHub Release。
+4. 产物命名：`fgo-tools-vX.Y.Z-win-x64.7z`（SEA 单 exe）、`fgo-tools-vX.Y.Z-win-x64-portable.7z`（Node 便携包）；加 `--with-zip` 可同时生成同名 `.zip`。
 
 ## 本地构建命令
 
 | 命令 | 作用 |
 |---|---|
 | `npm run build-info` | 生成 `public/build-info.json` |
-| `npm run build:portable` | 构建 Windows x64 便携包到 `dist/` |
-| `npm run build:sea` | 构建 Node SEA 单 exe 到 `dist/`（写入文件版本资源/图标；配置证书时自动签名，见 [windows-build.md](windows-build.md)） |
+| `npm run build:portable` | 构建 Windows x64 便携包到 `dist/`，默认输出 `.7z`（`--with-zip` 附带 `.zip`） |
+| `npm run build:sea` | 构建 Node SEA 单 exe 到 `dist/`，写入文件版本资源/图标，默认输出 `.7z`（`--with-zip` 附带 `.zip`） |
 | `npm test` | 运行全部测试 |

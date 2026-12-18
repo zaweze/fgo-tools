@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-const {semverToQuad, buildResourceOptions, stripEmbeddedSignature} = await import('../scripts/win-resources.mjs');
+const {semverToQuad, buildResourceOptions, validateIconEntrySizes} = await import('../scripts/win-resources.mjs');
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 test('semverToQuad 把 SemVer 转为 Windows 四段数字版本', () => {
@@ -58,41 +58,24 @@ test('应用图标与 favicon 是包含多尺寸的合法 ICO', () => {
     assert.ok(appSizes.includes(256), '应用图标缺少 256x256');
 });
 
-function makeSyntheticPe({certOffset, certSize, trailing}) {
-    const buffer = Buffer.alloc(trailing);
-    buffer.write('MZ', 0, 'ascii');
-    const peOffset = 0x80;
-    buffer.writeUInt32LE(peOffset, 0x3C);
-    buffer.write('PE\0\0', peOffset, 'ascii');
-    const fileHeader = peOffset + 4;
-    buffer.writeUInt16LE(1, fileHeader + 2); // NumberOfSections
-    buffer.writeUInt16LE(0xF0, fileHeader + 16); // SizeOfOptionalHeader
-    const optional = fileHeader + 20;
-    buffer.writeUInt16LE(0x20B, optional); // PE32+
-    const dataDirectory = optional + 112;
-    const securityDir = dataDirectory + 4 * 8;
-    buffer.writeUInt32LE(certOffset, securityDir);
-    buffer.writeUInt32LE(certSize, securityDir + 4);
-    const section = optional + 0xF0;
-    buffer.writeUInt32LE(0x100, section + 16); // SizeOfRawData
-    buffer.writeUInt32LE(0x200, section + 20); // PointerToRawData
-    return {buffer, securityDir, lastSectionEnd: 0x300};
-}
-
-test('stripEmbeddedSignature 清除 Security Directory 并裁掉尾部旧证书表', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fgo-pe-'));
+test('图标条目大小不超过 rcedit 的 65535 字节上限', () => {
+    assert.doesNotThrow(() => validateIconEntrySizes(path.join(repoRoot, 'assets/fgo-tools.ico')));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fgo-ico-'));
     try {
-        const file = path.join(dir, 'sea.exe');
-        const {buffer, securityDir} = makeSyntheticPe({certOffset: 0x200, certSize: 0x40, trailing: 0x340});
-        fs.writeFileSync(file, buffer);
-        assert.equal(stripEmbeddedSignature(file), true);
-        const cleaned = fs.readFileSync(file);
-        assert.equal(cleaned.readUInt32LE(securityDir), 0);
-        assert.equal(cleaned.readUInt32LE(securityDir + 4), 0);
-        assert.equal(cleaned.length, 0x300, '尾部旧证书表应被裁掉');
-
-        // 没有证书目录时不做修改
-        assert.equal(stripEmbeddedSignature(file), false);
+        const tooLarge = path.join(dir, 'big.ico');
+        // 一个最小 ICO：头部 + 1 个条目，声明 256px 条目 65536 字节
+        const header = Buffer.alloc(6 + 16 + 1);
+        header.writeUInt16LE(0, 0);
+        header.writeUInt16LE(1, 2);
+        header.writeUInt16LE(1, 4);
+        header.writeUInt8(0, 6);
+        header.writeUInt8(0, 7);
+        header.writeUInt16LE(1, 10);
+        header.writeUInt16LE(32, 12);
+        header.writeUInt32LE(65536, 14);
+        header.writeUInt32LE(22, 18);
+        fs.writeFileSync(tooLarge, header);
+        assert.throws(() => validateIconEntrySizes(tooLarge), /65535/);
     } finally {
         fs.rmSync(dir, {recursive: true, force: true});
     }

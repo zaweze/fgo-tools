@@ -56,34 +56,14 @@ jobs:
       - name: 生成 build-info
         run: npm run build-info
 
-      - name: 提示：代码签名证书状态
-        shell: pwsh
-        env:
-          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
-          WINDOWS_CERT_THUMBPRINT: ${{ secrets.WINDOWS_CERT_THUMBPRINT }}
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64) -and [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_THUMBPRINT)) {
-            Write-Host "::warning::未配置 Windows 代码签名证书（secrets.WINDOWS_CERT_PFX_BASE64 / secrets.WINDOWS_CERT_PASSWORD 或 WINDOWS_CERT_THUMBPRINT），本次产物将是未签名 exe"
-          } else {
-            Write-Host "检测到签名证书配置，构建时将自动签名"
-          }
-
-      - name: 构建 SEA 单 exe（含文件版本资源与签名）
-        env:
-          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
-          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
-          WINDOWS_CERT_THUMBPRINT: ${{ secrets.WINDOWS_CERT_THUMBPRINT }}
-          WINDOWS_TIMESTAMP_URL: ${{ vars.WINDOWS_TIMESTAMP_URL }}
+      - name: 构建 SEA 单 exe（含文件版本资源与图标）
         run: npm run build:sea
 
       - name: 构建便携包
         run: npm run build:portable
 
-      - name: 校验文件版本资源与签名
+      - name: 校验文件版本资源
         shell: pwsh
-        env:
-          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
-          WINDOWS_CERT_THUMBPRINT: ${{ secrets.WINDOWS_CERT_THUMBPRINT }}
         run: |
           $version = node -p "require('./package.json').version"
           $exe = "dist/fgo-tools-v$version-win-x64/fgo-tools.exe"
@@ -95,15 +75,6 @@ jobs:
           $cliVersion = (& $exe --version | Out-String).Trim()
           Write-Host "命令行版本：$cliVersion"
           if (-not $cliVersion.StartsWith("fgo-tools v$version")) { throw "--version 输出不正确：$cliVersion" }
-          $sig = Get-AuthenticodeSignature -LiteralPath $exe
-          $signingConfigured = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64) -or -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_THUMBPRINT)
-          if ($signingConfigured) {
-            if (-not $sig.SignerCertificate) { throw "已配置签名证书，但 exe 未签名" }
-            Write-Host "签名状态：$($sig.Status) / $($sig.SignerCertificate.Subject)"
-            if ($sig.Status -notin @('Valid', 'UnknownError')) { throw "签名校验失败：$($sig.Status)" }
-          } else {
-            Write-Host "未配置签名证书：产物未签名"
-          }
 
       - name: SEA 冒烟测试
         shell: pwsh
@@ -135,5 +106,5 @@ jobs:
           tag_name: ${{ env.TAG }}
           generate_release_notes: true
           files: |
-            dist/fgo-tools-v*-win-x64.zip
-            dist/fgo-tools-v*-win-x64-portable.zip
+            dist/fgo-tools-v*-win-x64.7z
+            dist/fgo-tools-v*-win-x64-portable.7z
