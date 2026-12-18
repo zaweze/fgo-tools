@@ -5,6 +5,10 @@ const {downloadAllData, startFullDataUpdater} = require('./downloadServantData')
 const {openInBrowser} = require('./openBrowser');
 const config = require('../config');
 const fs = require('fs').promises;
+const buildInfo = require('./buildInfo').getBuildInfo();
+const {renderHtml} = require('./htmlRenderer');
+const {createVersionedModuleMiddleware} = require('./servedModules');
+const {getDataRevision} = require('./dataRevision');
 
 const app = express();
 app.use(compression());
@@ -27,7 +31,11 @@ function setMustRevalidate(res) {
 // API路由 - 提供数据更新状态
 app.get('/api/data-status', (req, res) => {
     setNoStore(res);
-    res.json({isUpdating: isDataUpdating});
+    res.json({
+        isUpdating: isDataUpdating,
+        appVersion: buildInfo.version,
+        ...getDataRevision()
+    });
 });
 
 // 动态注入版本号并发送 HTML
@@ -35,8 +43,8 @@ async function sendHtmlWithVersion(res, fileName) {
     try {
         const filePath = path.join(__dirname, config.paths.publicDir, fileName);
         let content = await fs.readFile(filePath, 'utf8');
-        // 替换 {{v}} 占位符
-        content = content.replace(/\{\{v\}\}/g, config.assetVersion);
+        // 替换 {{v}} / {{appVersion}} / {{commit}} / {{buildTime}} 占位符
+        content = renderHtml(content, buildInfo);
         // HTML 必须每次重验证，否则资源版本号更新后用户仍会拿到旧页面
         setMustRevalidate(res);
         res.send(content);
@@ -62,6 +70,11 @@ app.get(['/', '/index.html'], async (req, res) => {
 });
 
 // 设置静态文件目录（但排除index.html，它由路由处理）
+// 前端 JS 模块：按资源版本重写相对 import 的 ?v= 参数，保证入口与子模块缓存键一致
+app.use(createVersionedModuleMiddleware({
+    publicDir: path.join(__dirname, config.paths.publicDir),
+    assetVersion: buildInfo.assetVersion
+}));
 app.use(express.static(path.join(__dirname, config.paths.publicDir), {
     // 设置index选项为false，禁用自动提供index.html作为默认文件
     index: false,
@@ -78,6 +91,7 @@ app.use('/images', express.static(path.join(__dirname, config.paths.imagesDir), 
 const bindHost = config.server.bindHost || '0.0.0.0';
 
 app.listen(PORT, bindHost, async () => {
+    console.log(`FGO 从者列表 v${buildInfo.version} (${buildInfo.commit}${buildInfo.dirty ? '-dirty' : ''})，资源版本 ${buildInfo.assetVersion}`);
     console.log(`服务器正在监听 ${bindHost}:${PORT}（本机访问 http://localhost:${PORT}）`);
 
     // 服务器启动后，开始下载数据
@@ -94,10 +108,15 @@ app.listen(PORT, bindHost, async () => {
         console.log('所有下载任务完成！');
     };
 
-    await downloadAllData(onComplete, onBasicDataComplete);
+    if (config.server.skipDataUpdate) {
+        console.log('SKIP_DATA_UPDATE=1：跳过启动数据下载与后台更新');
+        isDataUpdating = false;
+    } else {
+        await downloadAllData(onComplete, onBasicDataComplete);
 
-    // 全量从者/活动数据不在启动流程里下载，交给后台定时器按周期检查并更新
-    startFullDataUpdater();
+        // 全量从者/活动数据不在启动流程里下载，交给后台定时器按周期检查并更新
+        startFullDataUpdater();
+    }
 
     // 启动流程结束、数据已就绪，再打开页面，避免落在数据加载页
     if (config.server.openBrowser) {

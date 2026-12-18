@@ -1,7 +1,4 @@
 module.exports = {
-    // 静态资源版本号
-    assetVersion: '123',
-
     // 服务器配置
     server: {
         port: process.env.PORT || 3001,
@@ -15,7 +12,9 @@ module.exports = {
             if (process.env.OPEN_BROWSER === '0') return false;
             if (process.env.OPEN_BROWSER === '1') return true;
             return process.env.npm_lifecycle_event !== 'dev';
-        })()
+        })(),
+        // 跳过启动时的数据下载/更新（离线演示、测试或已有本地数据时可用）
+        skipDataUpdate: process.env.SKIP_DATA_UPDATE === '1'
     },
 
     // API 数据源配置

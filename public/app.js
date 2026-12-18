@@ -2483,5 +2483,53 @@ function initUserDataTools() {
     });
 }
 
+function renderAppVersion(info, dataStatus) {
+    const versionEl = document.getElementById('app-version');
+    const dataEl = document.getElementById('app-data-time');
+    const badge = document.getElementById('app-version-badge');
+    if (versionEl) {
+        const commit = info && info.commit && info.commit !== 'unknown'
+            ? ` (${info.commit}${info.dirty ? '-dirty' : ''})`
+            : '';
+        versionEl.textContent = `v${(info && info.version) || window.__APP_VERSION__ || '?'}${commit}`;
+    }
+    const dataTime = dataStatus && dataStatus.dataUpdatedAt;
+    if (dataEl) {
+        dataEl.textContent = dataTime
+            ? `数据更新于 ${new Date(dataTime).toLocaleString('zh-CN', {hour12: false})}`
+            : '';
+    }
+    if (badge) {
+        badge.title = [
+            info && info.buildTime ? `构建时间：${new Date(info.buildTime).toLocaleString('zh-CN', {hour12: false})}` : '',
+            window.__ASSET_VERSION__ ? `资源版本：${window.__ASSET_VERSION__}` : ''
+        ].filter(Boolean).join('\n');
+    }
+}
+
+async function initAppVersion() {
+    let info = {
+        version: window.__APP_VERSION__,
+        commit: window.__BUILD_COMMIT__,
+        buildTime: window.__BUILD_TIME__,
+        dirty: false
+    };
+    let status = null;
+    try {
+        const response = await fetch('/api/version', {cache: 'no-store'});
+        if (response.ok) info = await response.json();
+    } catch (err) {
+        // 使用 index.html 注入的版本信息兜底
+    }
+    try {
+        const response = await fetch('/api/data-status', {cache: 'no-store'});
+        if (response.ok) status = await response.json();
+    } catch (err) {
+        // 数据时间不可用时只显示版本
+    }
+    renderAppVersion(info, status);
+}
+
+initAppVersion();
 initUserDataTools();
 initLocalConfig();

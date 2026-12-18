@@ -3,6 +3,7 @@ const fs = require('fs');
 const fsp = require('fs').promises;
 const path = require('path');
 const config = require('../config');
+const {BOND_CE_SCHEMA_VERSION, isBondCECatalogCurrent} = require('./dataSchema');
 
 const dataDir = path.join(__dirname, config.paths.dataDir);
 const CATALOG_PATH = path.join(dataDir, 'bond_ces.json');
@@ -213,8 +214,8 @@ function buildTypes(ces) {
         || b.direct - a.direct);
 }
 
-function readEquipFile(fileName) {
-    const filePath = path.join(dataDir, fileName);
+function readEquipFile(fileName, dir = dataDir) {
+    const filePath = path.join(dir, fileName);
     if (!fs.existsSync(filePath)) return null;
     try {
         return JSON.parse(fs.readFileSync(filePath, 'utf8'));
@@ -224,9 +225,11 @@ function readEquipFile(fileName) {
     }
 }
 
-async function buildBondCECatalog() {
-    const cn = readEquipFile('nice_equip_full.json');
-    const jp = readEquipFile('nice_equip_jp_full.json');
+async function buildBondCECatalog(options = {}) {
+    const dir = options.dataDir || dataDir;
+    const catalogPath = options.catalogPath || CATALOG_PATH;
+    const cn = readEquipFile('nice_equip_full.json', dir);
+    const jp = readEquipFile('nice_equip_jp_full.json', dir);
     if (!cn && !jp) {
         console.log('概念礼装原始数据不存在，跳过 bond_ces.json 构建');
         return null;
@@ -236,6 +239,7 @@ async function buildBondCECatalog() {
         ...(jp ? extractBondCEs(jp, 'JP') : [])
     ];
     const catalog = {
+        schemaVersion: BOND_CE_SCHEMA_VERSION,
         generatedAt: new Date().toISOString(),
         sources: {
             CN: cn ? 'nice_equip_full.json' : null,
@@ -249,24 +253,45 @@ async function buildBondCECatalog() {
         types: buildTypes(ces),
         ces
     };
-    const tmp = `${CATALOG_PATH}.tmp`;
+    const tmp = `${catalogPath}.tmp`;
     await fsp.writeFile(tmp, JSON.stringify(catalog, null, 2), 'utf8');
-    await fsp.rename(tmp, CATALOG_PATH);
+    await fsp.rename(tmp, catalogPath);
     console.log(`羁绊加成礼装目录已更新：${catalog.counts.ce} 张（CN ${catalog.counts.cn} / JP ${catalog.counts.jp}），${catalog.types.length} 种效果`);
     return catalog;
 }
 
-function loadBondCECatalog() {
+function loadBondCECatalog(catalogPath = CATALOG_PATH) {
     try {
-        return JSON.parse(fs.readFileSync(CATALOG_PATH, 'utf8'));
+        return JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
     } catch (err) {
         return null;
     }
 }
 
+function isBondCECatalogOutdated(catalog) {
+    return !isBondCECatalogCurrent(catalog);
+}
+
+// 读取目录；缺失或 schema 过旧时从原始礼装数据自动重建（原始数据也没有时返回旧目录/ null）
+async function ensureBondCECatalog(options = {}) {
+    const catalogPath = options.catalogPath || CATALOG_PATH;
+    const catalog = loadBondCECatalog(catalogPath);
+    if (!isBondCECatalogOutdated(catalog)) return catalog;
+    if (catalog) {
+        console.warn('羁绊加成礼装目录缺少当前 schemaVersion，尝试从原始礼装数据重建...');
+    }
+    const rebuilt = await buildBondCECatalog({
+        dataDir: options.dataDir || dataDir,
+        catalogPath
+    });
+    return rebuilt || catalog || null;
+}
+
 module.exports = {
     buildBondCECatalog,
     loadBondCECatalog,
+    ensureBondCECatalog,
+    isBondCECatalogOutdated,
     extractBondCEs,
     CATALOG_PATH
 };

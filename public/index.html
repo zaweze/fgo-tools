@@ -10,6 +10,10 @@
 <body>
 <div class="codex-header">
     <h1>FGO从者列表</h1>
+    <div class="app-version-badge" id="app-version-badge" title="应用构建信息">
+        <span id="app-version">版本信息加载中…</span>
+        <span id="app-data-time"></span>
+    </div>
     <div class="server-switch codex-server-switch" id="codex-server-switch" role="group" aria-label="服务器切换">
         <button type="button" class="server-tab active" data-server="CN" title="切换到国服数据">CN</button>
         <button type="button" class="server-tab" data-server="JP" title="切换到日服数据">JP</button>
@@ -720,7 +724,12 @@
     </div>
 </div>
 
-<script>window.__ASSET_VERSION__ = '{{v}}';</script>
+<script>
+    window.__ASSET_VERSION__ = '{{v}}';
+    window.__APP_VERSION__ = '{{appVersion}}';
+    window.__BUILD_COMMIT__ = '{{commit}}';
+    window.__BUILD_TIME__ = '{{buildTime}}';
+</script>
 <script type="module" src="/app.js?v={{v}}"></script>
 <script type="module" src="/teamBondPlanner.js?v={{v}}"></script>
 </body>

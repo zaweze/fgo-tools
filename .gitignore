@@ -161,3 +161,6 @@ dist
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 /data/capture/
+/public/build-info.json
+/.npm-cache/
+/.build-tools/

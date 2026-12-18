@@ -9,7 +9,8 @@ const {StringDecoder} = require('string_decoder');
 const config = require('../config');
 const localConfig = require('./localConfig');
 const {extractTopLoginTime, formatTopLoginTime} = require('./toploginTime');
-const {buildBondCECatalog, loadBondCECatalog} = require('./bondCEs');
+const {buildBondCECatalog, loadBondCECatalog, ensureBondCECatalog} = require('./bondCEs');
+const {buildConsolidatedDocument} = require('./dataSchema');
 
 const dataDirPath = path.join(__dirname, config.paths.dataDir);
 // 数据文件的服务端缓存标识（last-modified 等），用于条件请求，避免每次启动都全量重下
@@ -954,6 +955,9 @@ async function downloadAllData(onComplete, onBasicDataComplete) {
         const fullServants = loadFullServantData();
         const servantData = loadBasicServantData();
         
+        // 礼装目录缺失或 schema 过旧时按需重建（原始数据不存在时跳过，稍后后台更新会补齐）
+        await ensureBondCECatalog();
+
         // 基础数据下载完成
         if (onBasicDataComplete) onBasicDataComplete();
 
@@ -1034,7 +1038,9 @@ async function generateConsolidatedData(basicServants, extraTraits, fullServants
             consolidatedData.push(mergedServant);
         }
 
-        await writeFileAtomic(outputPath, JSON.stringify(consolidatedData, null, 2));
+        // 新格式带上 schemaVersion/generatedAt，读取端据此判断数据是否需要重建
+        const document = buildConsolidatedDocument(consolidatedData, {label});
+        await writeFileAtomic(outputPath, JSON.stringify(document, null, 2));
         console.log(`✅ ${outputName} 生成完毕，共包含 ${consolidatedData.length} 个从者数据（${formCount} 个形态）。`);
     } catch (err) {
         console.error('生成合并后的从者数据时出错:', err.message);

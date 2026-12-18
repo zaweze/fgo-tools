@@ -1,12 +1,13 @@
 {
   "name": "fgo-friendship-calc",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "FGO从者数据展示应用",
   "main": "server/server.js",
   "scripts": {
     "start": "node server/server.js",
     "dev": "nodemon server/server.js",
-    "test": "node --test \"test/**/*.test.mjs\""
+    "test": "node --test \"test/**/*.test.mjs\"",
+    "build-info": "node scripts/build-info.mjs"
   },
   "dependencies": {
     "compression": "^1.8.1",
@@ -16,6 +17,7 @@
     "node-forge": "^1.4.4"
   },
   "devDependencies": {
+    "esbuild": "^0.25.10",
     "nodemon": "^2.0.22"
   },
   "engines": {

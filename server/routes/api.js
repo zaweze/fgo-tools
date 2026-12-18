@@ -8,12 +8,29 @@ const zlib = require('zlib');
 const config = require('../../config');
 const capture = require('../capture');
 const {extractTopLoginTime, formatTopLoginTime} = require('../toploginTime');
-const {loadBondCECatalog} = require('../bondCEs');
+const {ensureBondCECatalog} = require('../bondCEs');
+const {parseConsolidatedServants, isConsolidatedServantsCurrent} = require('../dataSchema');
+const buildInfo = require('../buildInfo');
 const localConfig = require('../localConfig');
 const {copyLatestToploginData} = require('../downloadServantData');
 const pathPicker = require('../pathPicker');
 
 const router = express.Router();
+
+// 应用版本 / 构建信息 / 资源缓存键
+router.get('/version', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(buildInfo.getBuildInfo());
+});
+
+async function readConsolidatedServantsFile(filePath, label) {
+    const text = await fsp.readFile(filePath, 'utf8');
+    const parsed = parseConsolidatedServants(text);
+    if (parsed.legacy || !isConsolidatedServantsCurrent(parsed)) {
+        console.warn(`API: ${label} consolidated_servants 数据 schema 过旧（${parsed.legacy ? '旧数组格式' : `schemaVersion=${parsed.schemaVersion}`}），将在数据重建时自动升级`);
+    }
+    return parsed;
+}
 
 // 本地配置：保存在 config.local.json 中，配置项默认为空
 router.get('/local-config', (req, res) => {
@@ -462,11 +479,12 @@ async function handleJpServants(req, res) {
         }
 
         console.log('API: 🔄 重新读取并构建 JP 从者数据缓存...');
-        const [jpData, basicCnData, overlay] = await Promise.all([
-            fsp.readFile(JP_CONSOLIDATED_PATH, 'utf8').then(JSON.parse),
+        const [jpParsed, basicCnData, overlay] = await Promise.all([
+            readConsolidatedServantsFile(JP_CONSOLIDATED_PATH, 'JP'),
             fsp.readFile(CN_BASIC_SERVANT_PATH, 'utf8').then(JSON.parse).catch(() => []),
             readUserServantOverlay()
         ]);
+        const jpData = jpParsed.servants;
         const cnNameMap = new Map((basicCnData || []).map(servant => [String(servant.id), servant.name]));
         const markedData = await readMarkedData();
         const finalServantsData = (jpData || []).map(servant => {
@@ -551,8 +569,8 @@ router.get('/servants', async (req, res) => {
         const consolidatedDataPath = path.join(__dirname, '../../data/consolidated_servants.json');
         let consolidatedServants = [];
         try {
-            const data = await fsp.readFile(consolidatedDataPath, 'utf8');
-            consolidatedServants = JSON.parse(data);
+            const parsed = await readConsolidatedServantsFile(consolidatedDataPath, 'CN');
+            consolidatedServants = parsed.servants;
         } catch (err) {
             console.error('无法读取 consolidated_servants.json:', err.message);
             return res.status(500).json({error: '从者基础数据未准备好，请检查服务器启动状态'});
@@ -1004,7 +1022,7 @@ router.get('/event-detail/:id', async (req, res) => {
 // API 路由 - 羁绊加成礼装目录（由 nice_equip 数据提取）
 router.get('/bond-ces', async (req, res) => {
     try {
-        const catalog = loadBondCECatalog();
+        const catalog = await ensureBondCECatalog();
         if (!catalog) {
             return res.status(404).json({error: '羁绊加成礼装目录尚未生成，请先更新全量概念礼装数据'});
         }

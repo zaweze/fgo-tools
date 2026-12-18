@@ -63,6 +63,12 @@
             font-size: 14px;
             color: #666;
         }
+
+        .loading-version {
+            margin-top: 16px;
+            font-size: 12px;
+            color: #999;
+        }
     </style>
 </head>
 <body>
@@ -71,9 +77,28 @@
     <div class="loading-text">正在加载最新数据...</div>
     <div class="loading-subtext">请稍候，数据更新完成后将自动跳转</div>
     <div class="loading-info" id="loading-info">检查更新状态</div>
+    <div class="loading-version" id="loading-version"></div>
 </div>
 
 <script>
+    window.__ASSET_VERSION__ = '{{v}}';
+    window.__APP_VERSION__ = '{{appVersion}}';
+
+    // 版本与数据时间
+    (function initLoadingVersion() {
+        const versionEl = document.getElementById('loading-version');
+        const show = (appVersion, dataTime) => {
+            if (!versionEl) return;
+            const parts = [`v${appVersion || window.__APP_VERSION__ || '?'}`];
+            if (dataTime) parts.push(`数据更新于 ${new Date(dataTime).toLocaleString('zh-CN', {hour12: false})}`);
+            versionEl.textContent = parts.join(' · ');
+        };
+        show(window.__APP_VERSION__, null);
+        fetch('/api/data-status').then(r => r.json()).then(data => {
+            show(data.appVersion || window.__APP_VERSION__, data.dataUpdatedAt);
+        }).catch(() => {});
+    })();
+
     // 检查数据更新状态
     async function checkDataStatus() {
         try {
