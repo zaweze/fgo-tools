@@ -5,8 +5,8 @@
 
 const MARK_ENDPOINT = '/api/mark-friendship';
 
-async function send(method, body) {
-    const response = await fetch(MARK_ENDPOINT, {
+async function send(method, body, endpoint = MARK_ENDPOINT) {
+    const response = await fetch(endpoint, {
         method,
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify(body)
@@ -28,6 +28,14 @@ async function send(method, body) {
  */
 export function markServantBond(svtId, friendshipRank, friendship) {
     return send('POST', {svtId: String(svtId), friendshipRank, friendship});
+}
+
+export function openBondLevel(server, svtId, rank) {
+    return send('POST', {server, svtId, rank}, '/api/open-bond-level');
+}
+
+export function saveTeamBond(server, updates) {
+    return send('POST', {server, updates}, '/api/team-friendship');
 }
 
 /**

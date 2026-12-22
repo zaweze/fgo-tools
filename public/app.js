@@ -1,7 +1,8 @@
 import { BOND_CE_TRAIT_MAP, traitNameMap } from './modules/constants.js';
-import { filterServantsByCriteria, servantComparator, getAllServantTraits, getTraitDisplayName, getTraitTooltipHTML, getValidCostumes, getBondOpenCap, isBondPendingOpen, getBondMarkTarget } from './modules/utils.js';
+import { filterServantsByCriteria, servantComparator, getAllServantTraits, getTraitDisplayName, getTraitTooltipHTML, getValidCostumes, getBondMarkTarget } from './modules/utils.js';
+import { bondDisplay } from './modules/bondDisplay.js';
 import { cacheBondCETraits, getTraitCEChoices } from './modules/bondMath.js';
-import { markServantBond, unmarkServantBond, confirmThenRun } from './modules/friendshipApi.js';
+import { markServantBond, unmarkServantBond, confirmThenRun, openBondLevel } from './modules/friendshipApi.js';
 
 // 全局变量
 export let allServants = [];
@@ -243,6 +244,18 @@ function initApp() {
         servantListContainer._isEventBound = true;
         servantListContainer.addEventListener('click', async (e) => {
             const target = e.target;
+
+            if (target.classList.contains('open-bond-btn')) {
+                target.disabled = true;
+                try {
+                    await openBondLevel(currentGameServer, target.dataset.svtId, Number(target.dataset.rank));
+                    await refreshServantsData();
+                } catch (err) {
+                    target.disabled = false;
+                    alert(err.message);
+                }
+                return;
+            }
 
             // 1. 响应“标记升满”点击交互（两段式确认协议见 modules/friendshipApi.js）
             if (target.classList.contains('mark-upgrade-btn')) {
@@ -806,6 +819,7 @@ async function refreshServantsData(keepPage = true) {
                 cacheBondCETraits(allServants);
             }
             applyFilters(keepPage);
+            window.refreshPlannerBonds?.();
         }
     } catch (err) {
         console.error('重载从者池数据出错:', err);
@@ -1502,245 +1516,23 @@ function showPage(page) {
             costumeList = '-';
         }
 
-        // 获取从者的牵绊值、牵绊等级和升级至下一级所需牵绊
-        const friendship = servant.friendship || 0;
-        const friendshipRank = servant.friendshipRank || 0;
-        const status = servant.status || '0'; // 获取从者状态
-
-        // 检查从者是否已拥有（status为2表示拥有）
-        const isOwned = status === '2';
-
-        // 计算升级至下一级所需牵绊值
-        const bondGrowth = servant.bondGrowth || [];
-        let nextFriendship = '-';
-
-        // 初始化diamonds变量
-        let diamonds = '';
-
-        // 当前已开放的牵绊等级上限，以及是否处于“待开放”状态
-        const bondOpenCap = getBondOpenCap(servant);
-        const isPendingOpen = isBondPendingOpen(servant);
-
+        const isOwned = servant.status === '2';
+        const bond = isOwned ? bondDisplay(servant) : null;
+        let bondAction = '-';
         if (isOwned) {
-            // 从者已拥有，显示正常的牵绊信息
-
-            if (isPendingOpen) {
-                // 牵绊等级已达到但未开放下一级成长，显示为 "当前等级/当前等级" 格式
-                const denominator = friendshipRank; // 斜线后的数字
-                diamonds = '';
-                if (denominator <= 10) {
-                    // 对于y<=10的，菱形总数为y，分成两行显示，每行最多5个，左对齐
-                    const firstRowDiamonds = Math.min(denominator, 5);
-                    const secondRowDiamonds = Math.max(0, denominator - 5);
-
-                    diamonds = '<div class="friendship-rank-10-container">';
-
-                    // 第一行
-                    diamonds += '<div class="diamond-rank-row">';
-                    for (let i = 0; i < firstRowDiamonds; i++) {
-                        if (i < friendshipRank) {
-                            const levelClass = i < 10 ? `level-${i + 1}` : '';
-                            diamonds += `<span class="diamond-rank filled ${levelClass}"></span>`;
-                        } else {
-                            diamonds += '<span class="diamond-rank"></span>';
-                        }
-                    }
-                    diamonds += '</div>';
-
-                    // 第二行
-                    if (secondRowDiamonds > 0) {
-                        diamonds += '<div class="diamond-rank-row">';
-                        for (let i = 0; i < secondRowDiamonds; i++) {
-                            const diamondIndex = 5 + i; // 第二行的索引从5开始
-                            if (diamondIndex < friendshipRank) {
-                                const levelClass = diamondIndex < 10 ? `level-${diamondIndex + 1}` : '';
-                                diamonds += `<span class="diamond-rank filled ${levelClass}"></span>`;
-                            } else {
-                                diamonds += '<span class="diamond-rank"></span>';
-                            }
-                        }
-                        diamonds += '</div>';
-                    }
-
-                    diamonds += '</div>';
-                } else {
-                    // 对于y大于10的，用一个大菱形表示10级，后面再跟y-10个小菱形，放在一行
-                    diamonds = '<div class="diamond-rank-container">';
-                    diamonds += '<div class="diamond-rank-row">';
-
-                    // 大菱形代表前10级，如果当前等级>=10则上色，否则不上色
-                    if (friendshipRank >= 10) {
-                        diamonds += '<span class="diamond-rank large filled level-10"></span>';
-                    } else {
-                        const levelClass = friendshipRank > 0 ? `level-${friendshipRank}` : '';
-                        diamonds += `<span class="diamond-rank large filled ${levelClass}"></span>`;
-                    }
-
-                    // 小菱形代表10级之后的等级，如果当前等级>=10+i则上色，否则不上色
-                    for (let i = 0; i < denominator - 10; i++) {
-                        if (friendshipRank >= 10 + i) {
-                            const levelClass = `level-${(i % 10) + 1}`; // 循环使用1-10的等级
-                            diamonds += `<span class="diamond-rank filled ${levelClass}"></span>`;
-                        } else {
-                            diamonds += '<span class="diamond-rank"></span>';
-                        }
-                    }
-
-                    diamonds += '</div></div>';
-                }
-            } else {
-                // 牵绊等级未达到需要开放的等级或已开放，使用文字显示
-                let rankText = '';
-                let denominator = 0; // 斜线后的数字
-
-                if (bondGrowth.length > 0 && friendshipRank >= bondGrowth.length) {
-                    // 如果牵绊等级已达到最高等级，则显示为"数字/数字"格式并附加MAX标识
-                    denominator = bondGrowth.length;
-                    rankText = `<span class="current-rank">${friendshipRank}</span>/${denominator} <span class="max-indicator">MAX</span>`;
-                } else if (bondGrowth.length > 0 && friendshipRank < bondGrowth.length) {
-                    // 根据当前等级决定显示格式：10级以下显示"当前/10"，10级以上显示"当前/下一级"，且不超出已开放上限
-                    if (friendshipRank < 10) {
-                        denominator = Math.min(bondOpenCap, 10);
-                    } else {
-                        denominator = Math.min(bondOpenCap, friendshipRank + 1);
-                    }
-                    rankText = `<span class="current-rank">${friendshipRank}</span>/${denominator}`;
-                } else {
-                    // 其他情况显示当前等级数字
-                    rankText = friendshipRank;
-                    denominator = 0;
-                }
-
-                // 计算进度百分比
-                let progressPercent = 0;
-                let isOneAwayFromNext = false;
-                if (bondGrowth.length > 0 && friendshipRank < bondGrowth.length && !isPendingOpen) {
-                    // 下一等级需要的总牵绊值
-                    const nextLevelTotal = bondGrowth[friendshipRank] || 0;
-
-                    // 升级至下一级还需要的牵绊值
-                    const remainingFriendship = Math.max(0, nextLevelTotal - friendship);
-
-                    // 计算进度百分比
-                    // 分母是下一级的累加值减去当前等级的累加值
-                    const currentLevelTotal = friendshipRank > 0 ? bondGrowth[friendshipRank - 1] || 0 : 0;
-                    const levelRange = nextLevelTotal - currentLevelTotal;
-                    // 分子是当前牵绊值减去当前等级的累加值
-                    const currentProgress = friendship - currentLevelTotal;
-
-                    if (remainingFriendship > 0 && levelRange > 0) {
-                        // 计算当前进度百分比，确保不超过100%
-                        progressPercent = Math.min(100, Math.max(0, parseFloat((currentProgress / levelRange * 100).toFixed(2))));
-
-                        // 只显示数值，不显示进度条
-                        nextFriendship = `${remainingFriendship}`;
-                    } else {
-                        nextFriendship = `${remainingFriendship}`;
-                    }
-
-                    // 检查是否还有下一级可以提升（即friendshipRank < bondGrowth.length）
-                    isOneAwayFromNext = (friendshipRank < bondGrowth.length);
-                } else {
-                    nextFriendship = `-`;
-                }
-
-                // 生成菱形显示
-                diamonds = '';
-                if (denominator > 0) {
-                    let hasPartiallyFilled = false;
-
-                    if (denominator <= 10) {
-                        // 对于y<=10的，菱形总数为y，分成两行显示，每行最多5个，左对齐
-                        const firstRowDiamonds = Math.min(denominator, 5);
-                        const secondRowDiamonds = Math.max(0, denominator - 5);
-
-                        diamonds = '<div class="friendship-rank-10-container">';
-
-                        // 第一行
-                        diamonds += '<div class="diamond-rank-row">';
-                        for (let i = 0; i < firstRowDiamonds; i++) {
-                            if (i < friendshipRank) {
-                                const levelClass = i < 10 ? `level-${i + 1}` : '';
-                                diamonds += `<span class="diamond-rank filled ${levelClass}"></span>`;
-                            } else {
-                                // 检查是否需要部分填充这个菱形
-                                if (isOneAwayFromNext && !hasPartiallyFilled) {
-                                    // 部分填充第一个未填充的菱形，使用对应等级的颜色和实际进度百分比
-                                    const levelClass = (i < 10) ? `level-${i + 1}` : '';
-                                    diamonds += `<span class="diamond-rank partially-filled ${levelClass}" style="background: linear-gradient(225deg, #666666 0%, #666666 calc(${100 - progressPercent}%), transparent calc(${100 - progressPercent}%), transparent 100%), radial-gradient(circle, #FFFFFF, var(--level-color, #666666));"></span>`;
-                                    hasPartiallyFilled = true;
-                                } else {
-                                    diamonds += '<span class="diamond-rank"></span>';
-                                }
-                            }
-                        }
-                        diamonds += '</div>';
-
-                        // 第二行
-                        if (secondRowDiamonds > 0) {
-                            diamonds += '<div class="diamond-rank-row">';
-                            for (let i = 0; i < secondRowDiamonds; i++) {
-                                const diamondIndex = 5 + i; // 第二行的索引从5开始
-                                if (diamondIndex < friendshipRank) {
-                                    const levelClass = diamondIndex < 10 ? `level-${diamondIndex + 1}` : '';
-                                    diamonds += `<span class="diamond-rank filled ${levelClass}"></span>`;
-                                } else {
-                                    // 检查是否需要部分填充这个菱形
-                                    if (isOneAwayFromNext && !hasPartiallyFilled) {
-                                        // 部分填充第一个未填充的菱形，使用对应等级的颜色和实际进度百分比
-                                        const levelClass = (diamondIndex < 10) ? `level-${diamondIndex + 1}` : '';
-                                        diamonds += `<span class="diamond-rank partially-filled ${levelClass}" style="background: linear-gradient(225deg, #666666 0%, #666666 calc(${100 - progressPercent}%), transparent calc(${100 - progressPercent}%), transparent 100%), radial-gradient(circle, #FFFFFF, var(--level-color, #666666));"></span>`;
-                                        hasPartiallyFilled = true;
-                                    } else {
-                                        diamonds += '<span class="diamond-rank"></span>';
-                                    }
-                                }
-                            }
-                            diamonds += '</div>';
-                        }
-
-                        diamonds += '</div>';
-                    } else {
-                        // 对于y大于10的，用一个大菱形表示10级，后面再跟y-10个小菱形，放在一行
-                        diamonds = '<div class="diamond-rank-container">';
-                        diamonds += '<div class="diamond-rank-row">';
-
-                        // 大菱形代表前10级，如果当前等级>=10则上色，否则不上色
-                        if (friendshipRank >= 10) {
-                            // 前10级使用特定颜色
-                            diamonds += '<span class="diamond-rank large filled level-10"></span>';
-                        } else {
-                            const levelClass = friendshipRank > 0 ? `level-${friendshipRank}` : '';
-                            diamonds += `<span class="diamond-rank large filled ${levelClass}"></span>`;
-                        }
-
-                        // 小菱形代表10级后的等级，逐个判断是否需要上色
-                        for (let i = 0; i < denominator - 10; i++) {
-                            const diamondIndex = 10 + i; // 小菱形的索引从10开始
-                            if (diamondIndex < friendshipRank) {
-                                // 根据等级数设置不同的颜色
-                                const levelClass = `level-${(i % 10) + 1}`; // 循环使用1-10的等级
-                                diamonds += `<span class="diamond-rank filled ${levelClass}"></span>`;
-                            } else {
-                                // 检查是否需要部分填充这个菱形
-                                if (isOneAwayFromNext && !hasPartiallyFilled) {
-                                    // 部分填充第一个未填充的菱形，使用对应等级的颜色和实际进度百分比
-                                    const levelClass = `level-${(i % 10) + 1}`; // 循环使用1-10的等级
-                                    diamonds += `<span class="diamond-rank partially-filled ${levelClass}" style="background: linear-gradient(225deg, #666666 0%, #666666 calc(${100 - progressPercent}%), transparent calc(${100 - progressPercent}%), transparent 100%), radial-gradient(circle, #FFFFFF, var(--level-color, #666666));"></span>`;
-                                    hasPartiallyFilled = true;
-                                } else {
-                                    diamonds += '<span class="diamond-rank"></span>';
-                                }
-                            }
-                        }
-                        diamonds += '</div>';
-                        diamonds += '</div>';
-                    }
+            const rank = Number(servant.friendshipRank);
+            const target = getBondMarkTarget(servant);
+            if (rank >= 10 && rank < 15 && !target && servant.bondGrowth?.length > rank) {
+                bondAction = `<button class="open-bond-btn" data-svt-id="${servant.id}" data-rank="${rank}">羁绊突破</button>`;
+            } else if (target) {
+                bondAction = String(bond.remaining);
+                if (!servant.isMarkedUpgrade) {
+                    bondAction += ` <button class="mark-upgrade-btn" data-svt-id="${servant.id}" data-next-rank="${target.targetRank}" data-next-exp="${target.targetExp}">标记升满</button>`;
                 }
             }
-        } else {
-            // 从者未拥有，牵绊相关显示都不适用
-            nextFriendship = '-';
+            if (servant.isMarkedUpgrade) {
+                bondAction += ` <button class="cancel-mark-btn" data-svt-id="${servant.id}">撤销</button>`;
+            }
         }
 
         if (servant.isGrandSvt) {
@@ -1760,27 +1552,9 @@ function showPage(page) {
                 return stars;
             })()}</td>
                     <td><div class="costume-list">${costumeList}</div></td>
-                    <td>${isOwned ? `${(() => {
-                let denominator;
-                if (bondGrowth.length > 0 && friendshipRank >= bondGrowth.length) {
-                    denominator = bondGrowth.length;
-                } else if (isPendingOpen) {
-                    denominator = friendshipRank;
-                } else if (bondGrowth.length > 0 && friendshipRank < 10) {
-                    denominator = Math.min(bondOpenCap, 10);
-                } else if (bondGrowth.length > 0) {
-                    denominator = Math.min(bondOpenCap, friendshipRank + 1);
-                } else {
-                    denominator = friendshipRank;
-                }
-                return `<span class="current-rank">${friendshipRank}</span>/${denominator}`;
-            })()}<br>${((bondGrowth.length > 0 && friendshipRank >= bondGrowth.length) ? '<span class="max-indicator">MAX</span>' : (isPendingOpen ? '<span class="pending-indicator">待开放</span>' : ''))}${servant.isMarkedUpgrade ? '<br><span class="marked-badge">已标记</span>' : ''}` : '-'}</td>
-                    <td>${isOwned ? diamonds : '-'}</td>
-                    <td style="white-space: nowrap;">${isOwned ? (servant.isMarkedUpgrade ? `<span style="color: #fa8c16; font-weight: bold;">已标记</span> <button class="cancel-mark-btn" data-svt-id="${servant.id}">撤销</button>` : `${nextFriendship}${(() => {
-                const markTarget = getBondMarkTarget(servant);
-                if (!markTarget) return '';
-                return ` <button class="mark-upgrade-btn" data-svt-id="${servant.id}" data-next-rank="${markTarget.targetRank}" data-next-exp="${markTarget.targetExp}">标记升满</button>`;
-            })()}`) : '-'}</td>
+                    <td>${isOwned ? `${bond.level}<br>${bond.status}${servant.isMarkedUpgrade ? '<br><span class="marked-badge">已标记</span>' : ''}` : '-'}</td>
+                    <td>${isOwned ? bond.diamonds : '-'}</td>
+                    <td style="white-space: nowrap;">${bondAction}</td>
                 `;
 
         // 创建图像元素并设置错误处理

@@ -450,6 +450,11 @@ async function readUserServantOverlay() {
 
 // 日服从者：使用 JP 独立 consolidated 数据，名称优先映射到国服译名；
 // 国服账号的持有/牵绊/冠位仅对同 id 从者复用，日服独占从者没有账号数据，按未拥有处理。
+function isAheadOfGame(mark, rank, points) {
+    return mark && (Number(mark.friendshipRank) > rank ||
+        (Number(mark.friendshipRank) === rank && Number(mark.friendship) > points));
+}
+
 async function handleJpServants(req, res) {
     let claimed = false;
     try {
@@ -494,7 +499,7 @@ async function handleJpServants(req, res) {
             let friendship = Number(user?.friendship || 0);
             let isMarkedUpgrade = false;
             const markedInfo = markedData[id];
-            if (markedInfo && Number(markedInfo.friendshipRank) > friendshipRank) {
+            if (isAheadOfGame(markedInfo, friendshipRank, friendship)) {
                 friendshipRank = Number(markedInfo.friendshipRank);
                 friendship = Number(markedInfo.friendship || 0);
                 isMarkedUpgrade = true;
@@ -504,7 +509,7 @@ async function handleJpServants(req, res) {
                 name: cnNameMap.get(id) || servant.name,
                 friendship,
                 friendshipRank,
-                friendshipExceedCount: Number(user?.friendshipExceedCount || 0),
+                friendshipExceedCount: Math.max(Number(user?.friendshipExceedCount || 0), markedInfo?.friendshipExceedCount || 0),
                 // 同 id 从者沿用国服账号的持有状态；日服独占从者没有账号数据，按未拥有处理
                 status: String(user?.status || '0'),
                 isGrandSvt: overlay.grandSet.has(id),
@@ -616,14 +621,12 @@ router.get('/servants', async (req, res) => {
 
             const markedInfo = markedData[servant.id.toString()];
             if (markedInfo) {
-                // 如果标记等级高于原始游戏等级，则采用标记数据
-                if (markedInfo.friendshipRank > friendshipRank) {
+                if (isAheadOfGame(markedInfo, friendshipRank, friendship)) {
                     friendshipRank = markedInfo.friendshipRank;
                     friendship = markedInfo.friendship;
                     isMarkedUpgrade = true;
-                } else {
-                    // 等级未被标记值超过：标记已失效（游戏数据已追平或更高），记下待清理
-                    delete markedData[servant.id.toString()];
+                } else if (!(markedInfo.friendshipExceedCount > Number(userSvtCollection?.friendshipExceedCount || 0))) {
+                    // 游戏数据已追平本地进度和开放上限。
                     staleMarkedIds.push(servant.id.toString());
                 }
             }
@@ -632,7 +635,7 @@ router.get('/servants', async (req, res) => {
                 ...servant,
                 friendship: friendship,
                 friendshipRank: friendshipRank,
-                friendshipExceedCount: Number(userSvtCollection?.friendshipExceedCount || 0),
+                friendshipExceedCount: Math.max(Number(userSvtCollection?.friendshipExceedCount || 0), markedInfo?.friendshipExceedCount || 0),
                 status: String(userSvtCollection?.status || '0'),
                 isGrandSvt: grandSvtSet.has(servant.id.toString()),
                 isMarkedUpgrade: isMarkedUpgrade
@@ -648,7 +651,9 @@ router.get('/servants', async (req, res) => {
                     const latestMarkedData = await readMarkedData();
                     let removed = false;
                     for (const id of staleMarkedIds) {
-                        if (Object.prototype.hasOwnProperty.call(latestMarkedData, id)) {
+                        if (latestMarkedData[id]?.friendship === markedData[id].friendship &&
+                            latestMarkedData[id]?.friendshipRank === markedData[id].friendshipRank &&
+                            latestMarkedData[id]?.friendshipExceedCount === markedData[id].friendshipExceedCount) {
                             delete latestMarkedData[id];
                             removed = true;
                         }
@@ -811,9 +816,92 @@ async function readMarkedData() {
     }
 }
 
-function writeMarkedData(markedData) {
-    return fsp.writeFile(MARKED_FRIENDSHIP_PATH, JSON.stringify(markedData, null, 4), 'utf8');
+async function writeMarkedData(markedData) {
+    const tmp = `${MARKED_FRIENDSHIP_PATH}.tmp`;
+    await fsp.writeFile(tmp, JSON.stringify(markedData, null, 4), 'utf8');
+    await fsp.rename(tmp, MARKED_FRIENDSHIP_PATH);
 }
+
+function membershipMismatch(growth, rank, points) {
+    return rank < 0 || rank > growth.length || (rank > 0 && points < growth[rank - 1]) ||
+        (rank < growth.length && points >= growth[rank]);
+}
+
+async function currentBondData(server) {
+    const jp = server === 'JP';
+    const cache = jp ? jpServantsCache : servantsCache;
+    const stamp = await (jp ? getJpServantsMtimeSum() : getCurrentServantsMtimeSum());
+    return stamp === cache.mtimeSum ? cache.data : null;
+}
+
+// 玛修的突破次数从剧情开放的 5 绊起算，其余从者从 10 绊起算。
+function openRank(svt) {
+    return (String(svt.id) === '800100' ? 5 : 10) + svt.friendshipExceedCount;
+}
+
+router.post('/open-bond-level', async (req, res) => {
+    const {server, svtId, rank} = req.body || {};
+    if (!SVT_ID_PATTERN.test(String(svtId)) || !Number.isInteger(rank) || rank < 10 || rank >= 15) {
+        return res.status(400).json({error: '仅支持已满的 10～14 绊从者'});
+    }
+    try {
+        await withMarkWriteLock(async () => {
+            const data = await currentBondData(server);
+            const svt = data?.find(s => String(s.id) === String(svtId));
+            if (!svt || svt.status !== '2' || svt.friendshipRank !== rank || openRank(svt) !== rank || !svt.bondGrowth?.[rank]) {
+                return res.status(409).json({error: '当前无法突破，请刷新图鉴确认羁绊上限'});
+            }
+            const marks = await readMarkedData();
+            marks[svtId] = {...marks[svtId], friendshipExceedCount: svt.friendshipExceedCount + 1};
+            await writeMarkedData(marks);
+            servantsCache.data = jpServantsCache.data = null;
+            dataVersion++;
+            res.json({success: true});
+        });
+    } catch (error) {
+        console.error('保存羁绊突破失败', error);
+        res.status(500).json({error: '无法保存羁绊突破'});
+    }
+});
+
+// 整队统一提交；旧页面或重复提交不得覆盖其他窗口刚刚记录的进度。
+router.post('/team-friendship', async (req, res) => {
+    const {server, updates} = req.body || {};
+    if (!Array.isArray(updates) || !updates.length || updates.length > 6 ||
+        new Set(updates.map(row => String(row?.svtId))).size !== updates.length) {
+        return res.status(400).json({error: '队伍数据无效或从者重复'});
+    }
+    try {
+        await withMarkWriteLock(async () => {
+            const data = await currentBondData(server);
+            if (!data) {
+                return res.status(409).json({error: '本地数据已更新，请刷新页面后重新计算'});
+            }
+            const marks = await readMarkedData();
+            for (const row of updates) {
+                const svt = data.find(s => String(s.id) === String(row?.svtId));
+                if (!svt || svt.status !== '2' || svt.friendship !== row.before || svt.friendshipRank !== row.beforeRank) {
+                    return res.status(409).json({error: '从者进度已变化，请刷新页面后重新计算'});
+                }
+                const {friendship, friendshipRank} = row;
+                const growth = svt.bondGrowth;
+                if (!Number.isInteger(friendship) || friendship <= svt.friendship || !growth?.length ||
+                    friendship > growth[Math.min(openRank(svt), growth.length) - 1] ||
+                    !Number.isInteger(friendshipRank) || membershipMismatch(growth, friendshipRank, friendship)) {
+                    return res.status(400).json({error: '羁绊点数与等级不符'});
+                }
+                marks[svt.id] = {...marks[svt.id], friendship, friendshipRank};
+            }
+            await writeMarkedData(marks);
+            servantsCache.data = jpServantsCache.data = null;
+            dataVersion++;
+            res.json({success: true});
+        });
+    } catch (error) {
+        console.error('保存队伍羁绊失败', error);
+        res.status(500).json({error: '无法保存队伍羁绊'});
+    }
+});
 
 // API 路由 - 写入从者标记升级数据
 router.post('/mark-friendship', async (req, res) => {
@@ -826,6 +914,7 @@ router.post('/mark-friendship', async (req, res) => {
         await withMarkWriteLock(async () => {
             const markedData = await readMarkedData();
             markedData[payload.svtId] = {
+                ...markedData[payload.svtId],
                 friendshipRank: payload.friendshipRank,
                 friendship: payload.friendship
             };

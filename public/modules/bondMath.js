@@ -142,6 +142,26 @@ export function isNpcOnlyServant(servant) {
     return Array.isArray(flags) ? flags.includes('onlyUseForNpc') : String(flags).includes('onlyUseForNpc');
 }
 
+export function pillarBondFilter() {
+    if (document.getElementById('exclude-bond-ten')?.checked) return 'excludeTen';
+    return document.getElementById('include-capped-bond')?.checked ? 'includeCapped' : '';
+}
+
+export function excludedByPillarBond(servant, options) {
+    const rank = Number(servant.friendshipRank);
+    return (options?.excludeBondNine && rank === 9)
+        || (options?.pillarBondFilter === 'excludeTen' && rank >= 10)
+        || (options?.pillarBondFilter === 'includeCapped' && rank >= 15);
+}
+
+// 只预估梦火开放后的收益，不改动实际开放等级和本地结算上限。
+export function canPlanBond(servant, options, mode) {
+    if (isServantUpgradable(servant)) return true;
+    const rank = Number(servant.friendshipRank);
+    return mode === 'pillar' && options?.pillarBondFilter === 'includeCapped'
+        && rank >= 10 && rank < 15 && servant.bondGrowth?.length > rank;
+}
+
 /**
  * 根据用户选项筛选从者池
  * @param {Array} allServants - 所有从者数据
@@ -150,10 +170,11 @@ export function isNpcOnlyServant(servant) {
  */
 export function filterServantsByUserOptions(allServants, userOptions, mode = 'normal') {
     // 剧情 NPC 图鉴单位一律不参与组队规划：它们的 Cost 为 0，若不剔除会被优化器当成「零成本战力」选进队伍
-    let poolWithoutNpc = allServants.filter(servant => !isNpcOnlyServant(servant));
-    if (mode === 'pillar') {
-        poolWithoutNpc = poolWithoutNpc.filter(servant => isServantAllowedInMode(servant, mode));
-    }
+    const strict = mode === 'pillar' && (userOptions?.excludeBondNine || userOptions?.pillarBondFilter);
+    const poolWithoutNpc = allServants.filter(servant => !isNpcOnlyServant(servant)
+        && isServantAllowedInMode(servant, mode)
+        && (!strict || !excludedByPillarBond(servant, userOptions)));
+    const canEarn = servant => canPlanBond(servant, userOptions, mode);
     let filteredServants = poolWithoutNpc;
 
     const servantFilter = userOptions && userOptions.servantFilter;
@@ -162,13 +183,13 @@ export function filterServantsByUserOptions(allServants, userOptions, mode = 'no
             // 四项范围依次收窄：全部 → 已拥有 → 已拥有且(可升级或15绊+) → 已拥有且可升级
             let owned = filteredServants.filter(servant => servant.status === '2');
             if (servantFilter === 'ownedUpgradable') {
-                owned = owned.filter(isServantUpgradable);
+                owned = owned.filter(canEarn);
             } else if (servantFilter === 'ownedUpgradableOr15') {
-                owned = owned.filter(servant => isServantUpgradable(servant)
+                owned = owned.filter(servant => canEarn(servant)
                     || Number(servant.friendshipRank) >= 15);
             }
             filteredServants = owned;
-            if (filteredServants.length === 0) {
+            if (!strict && filteredServants.length === 0) {
                 console.warn('⚠️ 筛选后从者池为空，将使用柱子战/当前模式允许的所有从者');
                 filteredServants = poolWithoutNpc;
             }
@@ -182,9 +203,9 @@ export function filterServantsByUserOptions(allServants, userOptions, mode = 'no
             filteredServants = filteredServants.filter(servant => servant.status === '2');
         }
         if (userOptions.servantUpgradable) {
-            filteredServants = filteredServants.filter(isServantUpgradable);
+            filteredServants = filteredServants.filter(canEarn);
         }
-        if (filteredServants.length === 0) {
+        if (!strict && filteredServants.length === 0) {
             console.warn('⚠️ 筛选后从者池为空，将使用所有从者');
             filteredServants = poolWithoutNpc;
         }
@@ -644,6 +665,8 @@ export function readUserOptions() {
         baseBond: Math.max(1, parseInt(document.getElementById('base-bond')?.value, 10) || DEFAULT_BASE_BOND),
         // 从者筛选（四选一，范围依次收窄）：all → owned → ownedUpgradableOr15 → ownedUpgradable
         servantFilter,
+        excludeBondNine: !!document.getElementById('exclude-bond-nine')?.checked,
+        pillarBondFilter: pillarBondFilter(),
         // 兼容旧调用方的布尔字段（实际筛选以 servantFilter 为准）
         servantOwned: servantFilter !== 'all',
         servantUpgradable: servantFilter === 'ownedUpgradable' || servantFilter === 'ownedUpgradableOr15',
@@ -1139,7 +1162,7 @@ export function calculateTeamBondGain(team, userOptions = null, partyProviders =
         const frontRowBonus = isFrontRow ? 1.2 : 1.0;
         const finalMultiplier = frontRowBonus + supportBonusForTeam;
 
-        const isUpgradable = isServantUpgradable(servant);
+        const isUpgradable = canPlanBond(servant, opts, mode);
         // 15 绊被动：15 绊可升级者自己也享受自己的 +25%（游戏实测口径）。
         // 16 绊上限开放后 15 绊从者可继续升级（isUpgradable=true），自身也参与收益计算。
         const radiationCountForSelf = bond15Count;

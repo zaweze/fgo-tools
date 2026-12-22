@@ -877,6 +877,11 @@ h1 {
 }
 
 /* 为部分填充的菱形定义颜色变量 */
+.diamond-rank.partially-filled {
+    background: linear-gradient(225deg, #666 var(--bond-empty), transparent var(--bond-empty)),
+        radial-gradient(circle, #fff, var(--level-color, #666));
+}
+
 .diamond-rank.partially-filled.level-1 {
     --level-color: #3284C5;
 }
@@ -2023,7 +2028,9 @@ h1 {
     align-items: center; /* 居中对齐 */
 }
 
-.team-slots {
+.team-slots,
+.team-bond-forecasts:not([hidden]),
+.team-bonds {
     display: grid;
     grid-template-columns: repeat(6, 148px); /* 固定每列 148px */
     gap: 10px; /* 增加间隙到 10px */
@@ -2453,13 +2460,17 @@ h1 {
 
 /* 响应式设计 */
 @media (max-width: 1200px) {
-    .team-slots {
+    .team-slots,
+    .team-bond-forecasts:not([hidden]),
+    .team-bonds {
         grid-template-columns: repeat(3, 1fr);
     }
 }
 
 @media (max-width: 768px) {
-    .team-slots {
+    .team-slots,
+    .team-bond-forecasts:not([hidden]),
+    .team-bonds {
         grid-template-columns: repeat(2, 1fr);
     }
 
@@ -2659,6 +2670,7 @@ h1 {
 }
 
 /* 标记升级与撤销按钮 */
+.open-bond-btn,
 .mark-upgrade-btn {
     padding: 2px 6px;
     font-size: 11px;
@@ -2672,6 +2684,7 @@ h1 {
     vertical-align: middle;
 }
 
+.open-bond-btn:hover,
 .mark-upgrade-btn:hover {
     background-color: #d6e4ff;
     border-color: #85a5ff;
@@ -2835,6 +2848,62 @@ h1 {
 /* ==========================================================================
    前五最优方案切换按钮
    ========================================================================== */
+#pillar-bond-filter { flex-wrap: wrap; gap: 6px 16px; }
+.team-bond-forecasts > div {
+    box-sizing: border-box;
+    width: 152px;
+    line-height: 32px;
+    text-align: center;
+    white-space: nowrap;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    border-radius: 7px;
+    background: #edf5ff;
+    color: #145497;
+}
+.team-bond-forecasts > div:empty { background: #f8f9fa; }
+
+.team-bond-cell {
+    box-sizing: border-box;
+    width: 152px;
+    min-height: 108px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 7px 4px;
+    border: 1px solid #dee2e6;
+    border-radius: 8px;
+    background: #f8f9fa;
+    color: #495057;
+    font-size: 12px;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+}
+.team-bond-icons {
+    display: flex;
+    height: 48px;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+}
+.team-bond-icons .diamond-rank-container { margin-left: 0; }
+.team-bond-icons .diamond-rank-container .diamond-rank:not(.large) { margin-inline: 2px; }
+.team-bond-next { color: #1463ad; }
+#bond-runs-dialog {
+    border: 0;
+    border-radius: 12px;
+    max-width: min(90vw, 440px);
+    color: #24364b;
+    margin: auto;
+    padding: 22px;
+}
+#bond-runs-dialog::backdrop { background: rgb(15 23 42 / 45%); }
+#bond-runs-form { display: grid; gap: 14px; }
+#bond-runs { width: 9em; padding: 5px; }
+#bond-runs-preview { white-space: pre-line; line-height: 1.8; font-size: 14px; }
+#bond-runs-form .top-result-buttons { justify-content: flex-end; margin: 0; }
+
 .top-result-buttons {
     display: flex;
     gap: 8px;
