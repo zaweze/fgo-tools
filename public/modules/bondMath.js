@@ -671,6 +671,7 @@ export function readUserOptions() {
         servantOwned: servantFilter !== 'all',
         servantUpgradable: servantFilter === 'ownedUpgradable' || servantFilter === 'ownedUpgradableOr15',
         disableFriendSupport: document.getElementById('disable-friend-support')?.checked ?? false,
+        useTeaPot: document.getElementById('use-tea-pot')?.checked ?? false,
         // 活动加成选项 (收集所有当前被勾选的活动 ID)
         // 形态契约：字符串数组。同一个对象既要原样发给优化器，又要喂给结算函数，
         // 不能再是集合，否则调用方必须先在原地把它换掉才能发出去
@@ -990,6 +991,8 @@ export function calculateTeamBondGain(team, userOptions = null, partyProviders =
 
     const opts = userOptions || readUserOptions();
     const mode = resolveTeamMode(opts);
+    // 占星茶壶只在最终点数上统一 ×2，不参与任何中间取整与加成步骤
+    const pointMultiplier = opts.useTeaPot ? 2 : 1;
     // 终章柱子战：玛修算作第二部主线，己方编成里真有玛修时「占星的旅途」给全队 +20%
     const mashMainStoryPercent = mode === 'pillar' && team.some(m => m && !m.isSupport && m.servant
         && String(m.servant.id) === MASH_SERVANT_ID) ? MASH_PILLAR_MAIN_STORY_PERCENT : 0;
@@ -1194,7 +1197,8 @@ export function calculateTeamBondGain(team, userOptions = null, partyProviders =
                 percent: percentPoints,
                 direct: directTotal,
                 radiationCount: radiationCountForSelf,
-                rowMultiplier: finalMultiplier
+                rowMultiplier: finalMultiplier,
+                pointMultiplier
             })
             : 0;
 
@@ -1202,6 +1206,7 @@ export function calculateTeamBondGain(team, userOptions = null, partyProviders =
         let finalBondGain = (1 + totalCeBonus + svtBond15Bonus + partyPercentPoints / 100 + eventBonusPercent / 100
             + mashMainStoryPercent / 100) * finalMultiplier;
         if (!earnsBond) finalBondGain = 0;
+        else finalBondGain *= pointMultiplier;
 
         adjustedTotalBondGain += finalBondGain;
         totalPoints += earnsBond ? points : 0;
@@ -1231,6 +1236,7 @@ export function calculateTeamBondGain(team, userOptions = null, partyProviders =
             bond15Bonus: svtBond15Bonus,
             eventBonus: eventBonusPercent / 100,
             mainStoryBonus: mashMainStoryPercent / 100,
+            pointMultiplier,
             finalBondGain
         });
     }
@@ -1239,6 +1245,7 @@ export function calculateTeamBondGain(team, userOptions = null, partyProviders =
         totalBondGain: adjustedTotalBondGain,
         totalPoints,
         baseBond,
+        pointMultiplier,
         details,
         summary: {
             servantsCount: team.length,

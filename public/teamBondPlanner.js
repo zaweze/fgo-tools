@@ -666,7 +666,9 @@ function updateTeamDisplay(team) {
                 }
                 const ceBonusStr = ceBonusParts.length > 0 ? ` + ${ceBonusParts.join(' + ')}` : "";
 
-                const formulaStr = `(1 + ${basePosBonusStr}${extraPosBonusStr}) * (1${ceBonusStr})`;
+                const pointMultiplier = Number(detail.pointMultiplier) || 1;
+                const teaPotStr = pointMultiplier > 1 ? ` × ${pointMultiplier}` : '';
+                const formulaStr = `(1 + ${basePosBonusStr}${extraPosBonusStr}) * (1${ceBonusStr})${teaPotStr}`;
                 // 使用底层 bondMath 计算所得的 finalBondGain，它已将 15 级辐射加成与归零完美结合
                 const finalMultiplier = detail.finalBondGain !== undefined ? detail.finalBondGain : ((1 + detail.totalCeBonus) * detail.frontRowBonus);
                 const finalPercent = (finalMultiplier * 100).toFixed(1);
@@ -678,7 +680,10 @@ function updateTeamDisplay(team) {
                 // 放在计算式之后，先看百分比构成、再看末尾的固定加点
                 const directPoints = Number(detail.directPoints) || 0;
                 if (directPoints > 0 && detail.points > 0) {
-                    html += `<div class="bonus-fixed">固定加成：+${directPoints}点（不受位次倍率放大）</div>`;
+                    const fixedPoints = pointMultiplier > 1
+                        ? `+${directPoints}点 × ${pointMultiplier}`
+                        : `+${directPoints}点`;
+                    html += `<div class="bonus-fixed">固定加成：${fixedPoints}（不受位次倍率放大）</div>`;
                 }
                 const slotPoints = Math.round(Number(detail.points) || 0);
                 if (slotPoints > 0) {
@@ -795,9 +800,11 @@ function updateTeamStats(team, bondResult = calculateTeamBondGain(team)) {
 
     // 固定值礼装（英灵肖像）只加点数、不加百分比、也不乘位次倍率：它在倍率里天然看不出来，
     // 这里按「每名收益者 +50」汇总，单独标在倍率旁边并写进总点数说明
+    const pointMultiplier = Number(bondResult.pointMultiplier) || 1;
+    const teaPotNote = pointMultiplier > 1 ? `；已启用占星茶壶，最终羁绊点数 ×${pointMultiplier}` : '';
     const fixedTotal = (bondResult.details || []).reduce((sum, detail) => {
         if (!detail || detail.isSupport || !(detail.points > 0)) return sum;
-        return sum + (Number(detail.directPoints) || 0);
+        return sum + (Number(detail.directPoints) || 0) * pointMultiplier;
     }, 0);
     const roundedFixed = Math.round(fixedTotal);
 
@@ -807,16 +814,16 @@ function updateTeamStats(team, bondResult = calculateTeamBondGain(team)) {
             ? `${bondResult.summary.bondGainPercentage} <span class="stat-fixed">+${roundedFixed}点</span>`
             : bondResult.summary.bondGainPercentage;
         bondGainElement.title = roundedFixed > 0
-            ? `仅统计百分比礼装加成；英灵肖像等固定值礼装每名收益者 +50 点，合计 +${roundedFixed} 点（不受位次倍率放大），已计入预计羁绊点数`
-            : '';
+            ? `仅统计百分比礼装加成；英灵肖像等固定值礼装每名收益者 +50 点${pointMultiplier > 1 ? `，占星茶壶后 ×${pointMultiplier}` : ''}，合计 +${roundedFixed} 点（不受位次倍率放大），已计入预计羁绊点数${teaPotNote}`
+            : (pointMultiplier > 1 ? `已启用占星茶壶，最终羁绊点数 ×${pointMultiplier}` : '');
     }
     const pointsElement = document.getElementById('team-total-points');
     if (pointsElement) {
         const totalPoints = Math.round(bondResult.totalPoints || 0);
         pointsElement.textContent = totalPoints.toLocaleString('zh-CN');
         pointsElement.title = roundedFixed > 0
-            ? `含固定值加成 +${roundedFixed} 点（百分比部分 ${(totalPoints - roundedFixed).toLocaleString('zh-CN')} 点）`
-            : '';
+            ? `含固定值加成 +${roundedFixed} 点（百分比部分 ${(totalPoints - roundedFixed).toLocaleString('zh-CN')} 点）${teaPotNote}`
+            : (pointMultiplier > 1 ? `已启用占星茶壶，最终羁绊点数 ×${pointMultiplier}` : '');
     }
 }
 
@@ -1208,7 +1215,10 @@ function calculateOptimalBond() {
         for (const item of candidates) {
             item.workerScore = item.totalScore;
             item.team = optimizeTeamSlotPositions(item.team, userOptions);
-            item.totalScore = calculateTeamBondGain(item.team, userOptions).totalPoints;
+            const pageResult = calculateTeamBondGain(item.team, userOptions);
+            // Worker 内部分数不含统一倍率（占星茶壶），最终一致性校验按页面口径换算
+            item.workerScore *= pageResult.pointMultiplier || 1;
+            item.totalScore = pageResult.totalPoints;
         }
         const topResults = candidates
             .sort((a, b) => b.totalScore - a.totalScore)
@@ -1444,15 +1454,19 @@ function openBondRuns() {
     const cancel = document.getElementById('bond-runs-cancel');
     const team = currentTeamData;
     const server = getPersistedServerKey();
-    const {details} = calculateTeamBondGain(team, readUserOptions());
+    const {details, pointMultiplier} = calculateTeamBondGain(team, readUserOptions());
     let updates;
     input.value = '1';
     function previewRuns() {
         updates = input.validity.valid ? planBondRuns(team, details, input.valueAsNumber) : [];
         submit.disabled = updates.length === 0;
-        preview.textContent = !input.validity.valid ? '请输入正整数场次' : updates.map(row =>
+        const lines = updates.map(row =>
             `${row.name}：${row.points.toLocaleString()} × ${input.value}，实加 ${(row.friendship - row.before).toLocaleString()}（${row.beforeRank} → ${row.friendshipRank} 绊）`
-        ).join('\n') || '没有可增加羁绊的己方从者';
+        );
+        if (lines.length > 0 && pointMultiplier > 1) {
+            lines.unshift(`占星茶壶：单场羁绊点数 ×${pointMultiplier}`);
+        }
+        preview.textContent = !input.validity.valid ? '请输入正整数场次' : (lines.join('\n') || '没有可增加羁绊的己方从者');
     }
     input.oninput = previewRuns;
     cancel.onclick = () => dialog.close();
@@ -2518,6 +2532,7 @@ function savePlannerPersistedStateNow() {
         baseBondPreset: document.getElementById('base-bond-preset')?.value ?? '',
         baseBond: document.getElementById('base-bond')?.value ?? '',
         disableFriendSupport: !!document.getElementById('disable-friend-support')?.checked,
+        useTeaPot: !!document.getElementById('use-tea-pot')?.checked,
         servantFilter: document.getElementById('servant-filter-select')?.value || 'ownedUpgradable',
         excludeBondNine: document.getElementById('exclude-bond-nine').checked,
         pillarBondFilter: pillarBondFilter(),
@@ -2673,6 +2688,10 @@ window.restorePlannerPersistedState = function() {
         const disableSupport = document.getElementById('disable-friend-support');
         if (disableSupport && typeof state.disableFriendSupport === 'boolean') {
             disableSupport.checked = state.disableFriendSupport;
+        }
+        const useTeaPot = document.getElementById('use-tea-pot');
+        if (useTeaPot && typeof state.useTeaPot === 'boolean') {
+            useTeaPot.checked = state.useTeaPot;
         }
         const servantFilter = document.getElementById('servant-filter-select');
         if (servantFilter && typeof state.servantFilter === 'string'
@@ -3841,6 +3860,14 @@ function initSlotActions() {
                 document.querySelectorAll('.team-slot').forEach(slot => slot.removeAttribute('data-calc-support'));
             }
             renderSlotPlanBadges();
+        });
+    }
+    const useTeaPotChk = document.getElementById('use-tea-pot');
+    if (useTeaPotChk && useTeaPotChk.dataset.bound !== '1') {
+        useTeaPotChk.dataset.bound = '1';
+        useTeaPotChk.addEventListener('change', () => {
+            stopActiveCalc();
+            if (Array.isArray(currentTeamData)) updateTeamDisplay(currentTeamData);
         });
     }
     initSlotDrag();

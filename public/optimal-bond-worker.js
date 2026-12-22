@@ -1409,7 +1409,10 @@ function prepareOptimization(payload) {
     // 每个己方冠位从者额外多一个礼装槽（页面侧 ceSlotLimit 按同一规则同步）
     const grandOwnCount = modeCtx.ownExtraCESlots;
     // 精确计分的统一入参：页面结算函数需要与 Worker 相同的 baseBond（payload 级）与全队型活动加成
-    const exactScoreOptions = {...userOptions, baseBond, mode};
+    // 占星茶壶对所有收益者的最终点数统一 ×2，不会改变任何方案的相对排序；
+    // Worker 内部保持原来的未翻倍口径，以便所有上界、阈值与批次剪枝继续一致。
+    // 页面最终展示时会重新按真实口径结算（含茶壶）。
+    const exactScoreOptions = {...userOptions, baseBond, mode, useTeaPot: false};
     const partyProvidersForScoring = payload.partyProviders;
     const ownCESlotLimit = Number.isInteger(ceSlotLimit)
         ? Math.max(0, Math.min(ownServantSlots + grandOwnCount, ceSlotLimit))

@@ -14,10 +14,10 @@ export const RADIATION_PERCENT_PER_PROVIDER = 25;
 
 /**
  * 单个收益者的羁绊点数
- * @param {{baseBond:number, percent?:number, direct?:number, radiationCount?:number, rowMultiplier?:number}} params
+ * @param {{baseBond:number, percent?:number, direct?:number, radiationCount?:number, rowMultiplier?:number, pointMultiplier?:number}} params
  * @returns {number}
  */
-export function computeServantPoints({baseBond, percent = 0, direct = 0, radiationCount = 0, rowMultiplier = 1} = {}) {
+export function computeServantPoints({baseBond, percent = 0, direct = 0, radiationCount = 0, rowMultiplier = 1, pointMultiplier = 1} = {}) {
     const base = Math.max(0, Number(baseBond) || 0);
     const percentPoints = Number(percent) || 0;
     const directPoints = Number(direct) || 0;
@@ -31,7 +31,10 @@ export function computeServantPoints({baseBond, percent = 0, direct = 0, radiati
     const withPercent = Math.floor(withRowMultiplier * (1 + totalPercentPoints / 100) + 1e-9);
 
     // 固定值放在位次倍率之后：+50 不会被前排 1.2 / 位次 1.04 等倍率放大
-    return withPercent + Math.floor(directPoints + 1e-9);
+    const finalMultiplier = Number.isFinite(Number(pointMultiplier))
+        ? Math.max(0, Number(pointMultiplier))
+        : 1;
+    return Math.floor((withPercent + Math.floor(directPoints + 1e-9)) * finalMultiplier + 1e-9);
 }
 
 /**

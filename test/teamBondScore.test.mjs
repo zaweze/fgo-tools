@@ -44,6 +44,12 @@ test('computeServantPoints：百分比取整与缺省值', () => {
     assert.equal(computeServantPoints({baseBond: 1000, radiationCount: -3}), 1000);
 });
 
+test('computeServantPoints：最终结果统一乘倍率在固定值之后结算', () => {
+    // (999 + 199 + 50) × 2，不在任何一个中间步骤放大
+    assert.equal(computeServantPoints({baseBond: 999, percent: 20, direct: 50, pointMultiplier: 2}), 2496);
+    assert.equal(computeServantPoints({baseBond: 999, percent: 20, direct: 50, pointMultiplier: 1}), 1248);
+});
+
 test('fractionToPercentPoints：小数百分比转百分点', () => {
     assert.equal(fractionToPercentPoints(0.2), 20);
     assert.equal(fractionToPercentPoints(0), 0);
