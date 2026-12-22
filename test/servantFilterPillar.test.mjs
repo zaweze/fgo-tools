@@ -46,6 +46,46 @@ test('从者筛选四项范围依次收窄', () => {
         '四项范围应依次收窄');
 });
 
+test('终章可单独排除9绊，保留8绊和10绊，不影响其他模式', () => {
+    const servants = [8, 9, '9', 10, 11].map((rank, i) => makeBondServant(i + 1, rank));
+    const ids = (mode, excludeBondNine) => filterServantsByUserOptions(servants,
+        {servantFilter: 'owned', excludeBondNine}, mode).map(s => s.id);
+    assert.deepEqual(ids('pillar', true), [1, 4, 5]);
+    assert.deepEqual(ids('pillar', false), [1, 2, 3, 4, 5]);
+    for (const mode of ['normal', 'grand']) assert.deepEqual(ids(mode, true), [1, 2, 3, 4, 5]);
+});
+
+test('排除后无可升级从者时，不回退到9绊或未拥有从者', () => {
+    const servants = [makeBondServant(1, 9), makeBondServant(2, 8, '0')];
+    assert.deepEqual(filterServantsByUserOptions(servants,
+        {servantFilter: 'ownedUpgradable', excludeBondNine: true}, 'pillar'), []);
+});
+
+test('终章10绊筛选与排除9绊独立，包含满绊时剔除15绊', () => {
+    const pool = [8, 9, 10, 11, 12, 13, 14, 15].map(n => makeBondServant(n, n));
+    pool[3].friendshipExceedCount = 2;
+    const ids = (pillarBondFilter, excludeBondNine = false, mode = 'pillar', servantFilter = 'ownedUpgradable') =>
+        filterServantsByUserOptions(pool, {servantFilter, pillarBondFilter, excludeBondNine}, mode).map(s => s.id);
+    assert.deepEqual(ids(''), [8, 9, 11]);
+    assert.deepEqual(ids('excludeTen'), [8, 9]);
+    assert.deepEqual(ids('excludeTen', true), [8]);
+    assert.deepEqual(ids('includeCapped', true), [8, 10, 11, 12, 13, 14]);
+    assert.deepEqual(ids('includeCapped', false, 'pillar', 'all'), [8, 9, 10, 11, 12, 13, 14]);
+    for (const mode of ['normal', 'grand']) assert.deepEqual(ids('includeCapped', true, mode), [8, 9, 11]);
+});
+
+test('终章优化器给待开放从者计算预期收益，不改动真实上限', () => {
+    const servant = makeBondServant(1, 10);
+    servant.friendship = 10000;
+    const result = optimize({costLimit: 56, cePool: [], supportCEPool: [], servantPool: [servant, makeBondServant(2, 15)],
+        mode: 'pillar', grandServants: [], currentEvents: [], baseBond: 1000, partyProviders: [], constraints: {},
+        userOptions: {activeEventIds: [], servantFilter: 'ownedUpgradable', pillarBondFilter: 'includeCapped'}});
+    const best = result.topResults[0];
+    assert.ok(best.totalScore > 0);
+    assert.deepEqual(best.team.filter(m => m && !m.isSupport).map(m => m.servant.id), [1]);
+    assert.equal(servant.friendshipExceedCount, undefined);
+});
+
 test('柱子战从者与概念礼装序号限制', () => {
     assert.equal(isServantAllowedInMode({collectionNo: 459}, 'pillar'), true);
     assert.equal(isServantAllowedInMode({collectionNo: 460}, 'pillar'), false);

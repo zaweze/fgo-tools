@@ -384,6 +384,15 @@
                                     <option value="ownedUpgradableOr15">只选择已拥有的牵绊可升级从者和羁绊15级以上从者</option>
                                     <option value="ownedUpgradable" selected>只选择已拥有的牵绊可升级从者</option>
                                 </select>
+                                <div id="pillar-bond-filter" style="display: none;">
+                                    <label class="checkbox-label"><input type="checkbox" id="exclude-bond-nine">排除 9 绊从者</label>
+                                    <label class="checkbox-label"><input type="checkbox" id="exclude-bond-ten">排除 10 绊及以上从者</label>
+                                    <label class="checkbox-label"><input type="checkbox" id="include-capped-bond">纳入 10～14 绊已满从者（排除 15 绊）</label>
+                                    <span class="filter-label">
+                                        <span class="tooltip-icon" aria-hidden="true">?</span>
+                                        <span class="filter-tooltip" style="white-space: normal; max-width: 320px;">计算时按已开放下一级预估收益，不改变实际羁绊上限</span>
+                                    </span>
+                                </div>
                             </div>
                         </div>
                         <div class="constraint-line">
@@ -514,6 +523,18 @@
 
                 <!-- 前五最优方案切换按钮 -->
                 <div id="top-result-buttons" class="top-result-buttons"></div>
+                <dialog id="bond-runs-dialog">
+                    <form id="bond-runs-form">
+                        <strong>按场次增加羁绊</strong>
+                        <label>刷取场次 <input id="bond-runs" type="number" min="1" max="2147483647" step="1" required></label>
+                        <div id="bond-runs-preview" aria-live="polite"></div>
+                        <small>仅更新本地数据，排除助战和未持有从者。达到已开放上限后停止累计。</small>
+                        <div class="top-result-buttons">
+                            <button type="button" id="bond-runs-cancel">取消</button>
+                            <button class="active" type="submit">确认增加</button>
+                        </div>
+                    </form>
+                </dialog>
 
             </div>
 
@@ -630,6 +651,18 @@
                         </div>
                     </div>
                 </div>
+
+                <section class="team-bond-forecasts" aria-label="羁绊目标场次" hidden>
+                    <div></div><div></div><div></div><div></div><div></div><div></div>
+                </section>
+                <section class="team-bonds" aria-label="队伍羁绊进度">
+                    <div class="team-bond-cell"></div>
+                    <div class="team-bond-cell"></div>
+                    <div class="team-bond-cell"></div>
+                    <div class="team-bond-cell"></div>
+                    <div class="team-bond-cell"></div>
+                    <div class="team-bond-cell"></div>
+                </section>
 
                 <!-- 队伍统计信息 -->
                 <div class="team-stats">

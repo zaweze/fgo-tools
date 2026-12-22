@@ -9,7 +9,7 @@
 import { matchesBondCETrait, getCEBonusValue, getUniversalCEBonusValue, getTraitCEBonusRate, getCEDirectValue } from './modules/bondBonusRules.js';
 import { getExclusiveGroup } from './modules/servantExclusion.js';
 import { getServantForms, getPillarForcedFormKey } from './modules/servantForms.js';
-import { isServantUpgradable, calculateTeamBondGain, isServantAllowedInMode, isCEAllowedInMode } from './modules/bondMath.js';
+import { canPlanBond, excludedByPillarBond, calculateTeamBondGain, isServantAllowedInMode, isCEAllowedInMode } from './modules/bondMath.js';
 import { RADIATION_PERCENT_PER_PROVIDER } from './modules/teamBondScore.js';
 import { classKeyOf, buildAllowedClassKeys, matchGrandClassFor } from './modules/classConstraint.js';
 import { MASH_SERVANT_ID, MASH_PILLAR_MAIN_STORY_PERCENT } from './modules/constants.js';
@@ -324,12 +324,13 @@ function buildEntries(servantPool, userOptions, constraints = {}, mode = 'normal
     for (const svt of servantPool) {
         const svtId = String(svt.id);
         if (excluded.has(svtId)) continue;
+        if (mode === 'pillar' && excludedByPillarBond(svt, userOptions)) continue;
         if (allowedClassKeys && !allowedClassKeys.has(classKeyOf(svt))) continue;
         // 终章柱子战：玛修形态被系统强制固定为圣骑士（帕拉丁），忽略外部形态指定
         const forms = getServantForms(svt, mode);
         const requestedForm = getPillarForcedFormKey(svtId, mode) || formOverrides[svtId];
         const overrideForm = requestedForm && forms.some(form => form.k === requestedForm) ? requestedForm : null;
-        const upgradable = isServantUpgradable(svt) || (allowUnowned && svt.status !== '2');
+        const upgradable = canPlanBond(svt, userOptions, mode) || (allowUnowned && svt.status !== '2');
         // 达到 15 绊即获得 +25% 辐射被动（15 或未来 16 绊上限都成立）
         const is15 = Number(svt.friendshipRank) >= 15;
         const isGrand = isTruthyFlag(svt.isGrandSvt);

@@ -5,10 +5,30 @@ import { UNIVERSAL_BOND_CES, MIN_COST_LIMIT } from './modules/constants.js';
 import { SEVEN_CLASSES, ALL_CLASS_KEYS, classKeyOf, buildAllowedClassKeys, matchGrandClassFor } from './modules/classConstraint.js';
 import { getBondCECost, getBondCEBonusRate, calculateTeamCost, validateTeam, calculateTeamBondGain, buildOwnCEPool, buildSupportCEPool, filterServantsByUserOptions, readUserOptions, bondCEFilterCache, isServantUpgradable, getTeamMemberCost, isNpcOnlyServant, isServantAllowedInMode, getTraitCEChoices } from './modules/bondMath.js';
 import { getBondMarkTarget } from './modules/utils.js';
+import { bondDisplay } from './modules/bondDisplay.js';
+import { bondForecast, planBondRuns } from './modules/bondRuns.js';
+import { pillarBondFilter, excludedByPillarBond } from './modules/bondMath.js';
 import { getServantForms } from './modules/servantForms.js';
 import { getExclusiveGroup } from './modules/servantExclusion.js';
 import { getCEBonusValue, getUniversalCEBonusValue, getTraitCEBonusRate, getTraitCEName, getCEDirectValue, sortCEsByBonusValue } from './modules/bondBonusRules.js';
-import { markServantBond, unmarkServantBond, confirmThenRun } from './modules/friendshipApi.js';
+import { markServantBond, unmarkServantBond, confirmThenRun, saveTeamBond } from './modules/friendshipApi.js';
+
+function renderSlotBond(index, servant, isSupport = false) {
+    const box = document.querySelector('.team-bonds').children[index];
+    const role = slotPlans[index].role;
+    if (isSupport || role === 'support' || role === 'system') {
+        box.textContent = '助战从者无羁绊';
+        return;
+    }
+    if (role === 'disabled' || !servant || String(servant.status) !== '2') {
+        box.textContent = role === 'disabled' ? '禁用' : servant ? '未持有' : '未设置';
+        return;
+    }
+    const {diamonds, level, status, remaining, total} = bondDisplay(servant);
+    box.innerHTML = `<div class="team-bond-icons" aria-hidden="true">${diamonds}</div>
+        <div>羁绊 ${level}</div><div>累计 ${total.toLocaleString('zh-CN')}</div>
+        <div class="team-bond-next">${status || (remaining === null ? '—' : `还差 ${remaining.toLocaleString('zh-CN')}`)}</div>`;
+}
 
 // 组队面板槽位只显示礼装效果/名称，不重复显示加成倍率
 function getCETeamLabel(ce) {
@@ -328,7 +348,10 @@ function updateTeamDisplay(team) {
         });
     }
 
-    // 遍历 6 个位置
+    const userOptions = readUserOptions();
+    const bondResult = calculateTeamBondGain(team, userOptions);
+    const forecasts = document.querySelector('.team-bond-forecasts');
+    forecasts.hidden = !window.__topResults;
     for (let i = 0; i < 6; i++) {
         const slotElement = document.querySelector(`.team-slot[data-slot="${i + 1}"]`);
         if (!slotElement) continue;
@@ -336,6 +359,9 @@ function updateTeamDisplay(team) {
         const teamMember = team[i];
         const isSupport = teamMember && teamMember.isSupport;
         slotElement.dataset.calcSupport = isSupport ? '1' : '';
+        renderSlotBond(i, teamMember?.servant, isSupport);
+        const detail = bondResult.details.find(d => d.index === i + 1);
+        forecasts.children[i].textContent = bondForecast(teamMember, detail?.points);
 
         // 更新 header 标签（显示前后排）
         const labelElement = slotElement.querySelector('.slot-label');
@@ -568,10 +594,6 @@ function updateTeamDisplay(team) {
         // 更新加成区域（显示该从者吃到的所有礼装加成）
         const bonusDetails = slotElement.querySelector('.bonus-details');
         if (bonusDetails && teamMember && !teamMember.isSupport && teamMember.servant) {
-            // 计算该从者吃到的所有礼装加成
-            const userOptions = readUserOptions();
-            const bondResult = calculateTeamBondGain(team, userOptions);
-            const detail = bondResult.details.find(d => d.index === i + 1);
 
             if (detail) {
                 let html = '';
@@ -720,7 +742,7 @@ function updateTeamDisplay(team) {
 
     renderSlotPlanBadges();
     renderSlotLockMarks();
-    updateTeamStats(team);
+    updateTeamStats(team, bondResult);
 }
 
 /**
@@ -753,7 +775,7 @@ window.updateMasterLevelDisplay = updateMasterLevelDisplay;
 /**
  * 更新队伍统计信息显示
  */
-function updateTeamStats(team) {
+function updateTeamStats(team, bondResult = calculateTeamBondGain(team)) {
     if (!team || !Array.isArray(team)) return;
 
     updateMasterLevelDisplay();
@@ -770,9 +792,6 @@ function updateTeamStats(team) {
             totalCostElement.title = '';
         }
     }
-
-    const userOptions = readUserOptions();
-    const bondResult = calculateTeamBondGain(team, userOptions);
 
     // 固定值礼装（英灵肖像）只加点数、不加百分比、也不乘位次倍率：它在倍率里天然看不出来，
     // 这里按「每名收益者 +50」汇总，单独标在倍率旁边并写进总点数说明
@@ -873,6 +892,7 @@ function stopActiveCalc() {
 
 function clearTopResults() {
     window.__topResults = null;
+    document.querySelector('.team-bond-forecasts').hidden = true;
     const container = document.getElementById('top-result-buttons');
     if (container) container.innerHTML = '';
 }
@@ -989,6 +1009,10 @@ function calculateOptimalBond() {
     // 必选从者与职阶约束冲突时先给出明确提示
     for (const svtId of constraints.requiredServantIds) {
         const svt = allServants.find(s => String(s.id) === String(svtId));
+        if (svt && currentTeamMode === 'pillar' && excludedByPillarBond(svt, userOptions)) {
+            alert(`「${svt.name || svt.id}」当前为羁绊 ${svt.friendshipRank} 级，请取消必选或锁定，或调整羁绊筛选。`);
+            return null;
+        }
         if (svt && !allowedClassKeys.has(classKeyOf(svt))) {
             alert(`必选从者「${svt.name || svt.id}」的职阶被职阶约束排除，请调整职阶约束或从者约束`);
             return null;
@@ -1392,6 +1416,10 @@ function renderTopResultButtons(count) {
         btn.onclick = () => showTopResult(i);
         container.appendChild(btn);
     }
+    const add = document.createElement('button');
+    add.textContent = '按场次增加羁绊';
+    add.onclick = openBondRuns;
+    container.appendChild(add);
 }
 
 /**
@@ -1402,9 +1430,50 @@ function showTopResult(index) {
     if (!results || !results[index]) return;
     updateTeamDisplay(results[index].team);
     // 高亮当前按钮
-    document.querySelectorAll('#top-result-buttons button').forEach((btn, i) => {
+    document.querySelectorAll('#top-result-buttons button[data-index]').forEach((btn, i) => {
         btn.classList.toggle('active', i === index);
     });
+}
+
+function openBondRuns() {
+    const dialog = document.getElementById('bond-runs-dialog');
+    const form = document.getElementById('bond-runs-form');
+    const input = document.getElementById('bond-runs');
+    const preview = document.getElementById('bond-runs-preview');
+    const submit = form.querySelector('[type="submit"]');
+    const cancel = document.getElementById('bond-runs-cancel');
+    const team = currentTeamData;
+    const server = getPersistedServerKey();
+    const {details} = calculateTeamBondGain(team, readUserOptions());
+    let updates;
+    input.value = '1';
+    function previewRuns() {
+        updates = input.validity.valid ? planBondRuns(team, details, input.valueAsNumber) : [];
+        submit.disabled = updates.length === 0;
+        preview.textContent = !input.validity.valid ? '请输入正整数场次' : updates.map(row =>
+            `${row.name}：${row.points.toLocaleString()} × ${input.value}，实加 ${(row.friendship - row.before).toLocaleString()}（${row.beforeRank} → ${row.friendshipRank} 绊）`
+        ).join('\n') || '没有可增加羁绊的己方从者';
+    }
+    input.oninput = previewRuns;
+    cancel.onclick = () => dialog.close();
+    dialog.oncancel = event => { if (input.disabled) event.preventDefault(); };
+    form.onsubmit = async event => {
+        event.preventDefault();
+        if (submit.disabled) return;
+        submit.disabled = input.disabled = cancel.disabled = true;
+        try {
+            await saveTeamBond(server, updates);
+            await window.refreshServantsData();
+            dialog.close();
+        } catch (err) {
+            preview.textContent = err.message;
+        } finally {
+            input.disabled = cancel.disabled = false;
+        }
+    };
+    previewRuns();
+    dialog.showModal();
+    input.select();
 }
 
 /**
@@ -1466,6 +1535,14 @@ function initModeToggle() {
 
     const tabs = toggleContainer.querySelectorAll('.mode-tab');
     const grandClassSection = document.getElementById('grand-class-section');
+    const excludeTen = document.getElementById('exclude-bond-ten');
+    const includeCapped = document.getElementById('include-capped-bond');
+    document.getElementById('pillar-bond-filter').addEventListener('change', ({target}) => {
+        if (target === excludeTen && target.checked) includeCapped.checked = false;
+        if (target === includeCapped && target.checked) excludeTen.checked = false;
+        stopActiveCalc();
+        clearTopResults();
+    });
     const pillarRuleTip = document.getElementById('pillar-servant-rule-tip');
     const pillarRuleTooltip = document.getElementById('pillar-servant-rule-tooltip');
     const teamSlotsContainer = document.querySelector('.team-slots');
@@ -1480,6 +1557,7 @@ function initModeToggle() {
             window.currentTeamMode = currentTeamMode;
             if (teamSlotsContainer) teamSlotsContainer.dataset.teamMode = currentTeamMode;
             if (pillarRuleTip) pillarRuleTip.style.display = currentTeamMode === 'pillar' ? 'inline-flex' : 'none';
+            document.getElementById('pillar-bond-filter').style.display = currentTeamMode === 'pillar' ? 'inline-flex' : 'none';
             if (pillarRuleTooltip) pillarRuleTooltip.style.display = currentTeamMode === 'pillar' ? '' : 'none';
 
             // 模式变了，上一轮算出的队伍不再适用：终止在算任务并清掉旧方案
@@ -2441,6 +2519,8 @@ function savePlannerPersistedStateNow() {
         baseBond: document.getElementById('base-bond')?.value ?? '',
         disableFriendSupport: !!document.getElementById('disable-friend-support')?.checked,
         servantFilter: document.getElementById('servant-filter-select')?.value || 'ownedUpgradable',
+        excludeBondNine: document.getElementById('exclude-bond-nine').checked,
+        pillarBondFilter: pillarBondFilter(),
         grandClass: currentGrandClass,
         sections,
         constraints: {
@@ -2599,6 +2679,9 @@ window.restorePlannerPersistedState = function() {
             && [...servantFilter.options].some(option => option.value === state.servantFilter)) {
             servantFilter.value = state.servantFilter;
         }
+        document.getElementById('exclude-bond-nine').checked = !!state.excludeBondNine;
+        document.getElementById('exclude-bond-ten').checked = state.pillarBondFilter === 'excludeTen';
+        document.getElementById('include-capped-bond').checked = state.pillarBondFilter === 'includeCapped';
         if (typeof state.grandClass === 'string') {
             const buttons = [...document.querySelectorAll('#grand-class-selector .class-selector-btn')];
             if (buttons.some(button => button.dataset.class === state.grandClass)) {
@@ -2693,27 +2776,25 @@ if (document.readyState === 'loading') {
     updateMasterLevelDisplay();
 }
 
-/**
- * 标记/撤销成功后统一刷新：先重载全局从者池，再把新属性合并回当前队伍并局部重绘。
- * 主列表由 app.js 自己重绘表格，这里只处理面板。
- * @param {string} svtId
- */
-async function refreshAfterBondChange(svtId) {
-    if (typeof window.refreshServantsData === 'function') {
-        await window.refreshServantsData();
+// 图鉴和组队面板修改进度后，所有可切换的方案使用同一份最新数据。
+window.refreshPlannerBonds = function () {
+    if (!currentTeamData || !window.__topResults) {
+        slotPlans.forEach((plan, i) => {
+            if (plan.servantId || currentTeamData?.[i]?.servant) renderSlotPreview(i);
+        });
+        return;
     }
-    if (!currentTeamData) return;
-
-    const latest = allServants.find(s => String(s.id) === String(svtId));
-    if (!latest) return;
-
-    currentTeamData.forEach(member => {
-        if (member && member.servant && String(member.servant.id) === String(svtId)) {
-            member.servant = {...member.servant, ...latest};
+    const latest = new Map(allServants.map(s => [String(s.id), s]));
+    const teams = new Set([currentTeamData, ...(window.__topResults || []).map(r => r.team)]);
+    for (const team of teams) {
+        for (const member of team) {
+            if (!member?.servant || member.isSupport) continue;
+            const svt = latest.get(String(member.servant.id));
+            if (svt) member.servant = {...member.servant, ...svt};
         }
-    });
+    }
     updateTeamDisplay(currentTeamData);
-}
+};
 
 /**
  * 初始化组队卡槽中标记按钮的事件绑定 (使用事件委托绑定在大容器上，并开启双重防连击防重绑保护)
@@ -2748,14 +2829,14 @@ function initPlannerMarkBtnEvents() {
                         target.disabled = true;
                         target.textContent = '⏱️...';
                         await markServantBond(svtId, Number(target.dataset.nextRank), Number(target.dataset.nextExp));
-                        await refreshAfterBondChange(svtId);
+                        await window.refreshServantsData();
                     }
                 });
             } else if (action === 'cancel') {
                 target.disabled = true;
                 target.textContent = '⏱️...';
                 await unmarkServantBond(svtId);
-                await refreshAfterBondChange(svtId);
+                await window.refreshServantsData();
             }
         } catch (err) {
             console.error(actionLabel + '失败:', err);
@@ -4053,6 +4134,9 @@ function renderSlotPreview(index) {
         servantPlaceholder.style.setProperty('display', 'flex', 'important');
         servantPlaceholder.style.color = '#999';
     }
+    const previewServant = plan.role === 'normal' && plan.servantId
+        ? allServants.find(item => String(item.id) === String(plan.servantId)) : null;
+    renderSlotBond(index, previewServant);
     const resetServantCost = slot.querySelector('.slot-servant .slot-cost');
     if (resetServantCost) resetServantCost.textContent = '0';
     slotServant?.querySelectorAll('.grand-badge, .form-badge, .planner-mark-btn, .slot-lock-mark').forEach(el => el.remove());
@@ -4122,7 +4206,7 @@ function renderSlotPreview(index) {
             }
         }
     } else if (plan.servantId) {
-        const svt = allServants.find(item => String(item.id) === String(plan.servantId));
+        const svt = previewServant;
         if (svt) {
             if (servantPlaceholder) {
                 servantPlaceholder.textContent = svt.name || svt.id;
