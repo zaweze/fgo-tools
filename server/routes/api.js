@@ -513,7 +513,8 @@ async function handleJpServants(req, res) {
                 // 同 id 从者沿用国服账号的持有状态；日服独占从者没有账号数据，按未拥有处理
                 status: String(user?.status || '0'),
                 isGrandSvt: overlay.grandSet.has(id),
-                isMarkedUpgrade
+                isMarkedUpgrade,
+                isMarkedExceed: Number(markedInfo?.friendshipExceedCount || 0) > Number(user?.friendshipExceedCount || 0)
             };
         });
 
@@ -638,7 +639,8 @@ router.get('/servants', async (req, res) => {
                 friendshipExceedCount: Math.max(Number(userSvtCollection?.friendshipExceedCount || 0), markedInfo?.friendshipExceedCount || 0),
                 status: String(userSvtCollection?.status || '0'),
                 isGrandSvt: grandSvtSet.has(servant.id.toString()),
-                isMarkedUpgrade: isMarkedUpgrade
+                isMarkedUpgrade: isMarkedUpgrade,
+                isMarkedExceed: Number(markedInfo?.friendshipExceedCount || 0) > Number(userSvtCollection?.friendshipExceedCount || 0)
                 // bondGrowth 和 traitAdd 等已经在 consolidated_servants.json 中了
             };
         });

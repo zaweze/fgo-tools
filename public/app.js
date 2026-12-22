@@ -1530,7 +1530,7 @@ function showPage(page) {
                     bondAction += ` <button class="mark-upgrade-btn" data-svt-id="${servant.id}" data-next-rank="${target.targetRank}" data-next-exp="${target.targetExp}">标记升满</button>`;
                 }
             }
-            if (servant.isMarkedUpgrade) {
+            if (servant.isMarkedUpgrade || servant.isMarkedExceed) {
                 bondAction += ` <button class="cancel-mark-btn" data-svt-id="${servant.id}">撤销</button>`;
             }
         }
@@ -1552,7 +1552,7 @@ function showPage(page) {
                 return stars;
             })()}</td>
                     <td><div class="costume-list">${costumeList}</div></td>
-                    <td>${isOwned ? `${bond.level}<br>${bond.status}${servant.isMarkedUpgrade ? '<br><span class="marked-badge">已标记</span>' : ''}` : '-'}</td>
+                    <td>${isOwned ? `${bond.level}<br>${bond.status}${servant.isMarkedUpgrade ? '<br><span class="marked-badge">已标记</span>' : ''}${servant.isMarkedExceed ? '<br><span class="marked-badge" title="本地标记的羁绊上限突破">已突破</span>' : ''}` : '-'}</td>
                     <td>${isOwned ? bond.diamonds : '-'}</td>
                     <td style="white-space: nowrap;">${bondAction}</td>
                 `;

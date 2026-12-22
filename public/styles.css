@@ -1236,6 +1236,11 @@ h1 {
     display: block;
 }
 
+.constraint-label .filter-tooltip {
+    width: max-content;
+    max-width: min(480px, 80vw);
+}
+
 .team-config .config-label::before {
     content: '▶';
     display: inline-block;
@@ -2848,7 +2853,15 @@ h1 {
 /* ==========================================================================
    前五最优方案切换按钮
    ========================================================================== */
-#pillar-bond-filter { flex-wrap: wrap; gap: 6px 16px; }
+#pillar-bond-filter { flex-wrap: wrap; gap: 6px 24px; }
+#pillar-bond-filter .checkbox-label { position: relative; }
+#pillar-bond-filter .checkbox-label:hover .filter-tooltip { display: block; }
+#pillar-bond-filter .filter-label { position: static; }
+#pillar-bond-filter .filter-tooltip {
+    width: max-content;
+    max-width: min(480px, 80vw);
+}
+#pillar-bond-filter .filter-label .tooltip-icon { margin-left: 0; }
 .team-bond-forecasts > div {
     box-sizing: border-box;
     width: 152px;
