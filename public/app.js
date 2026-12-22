@@ -224,17 +224,10 @@ function initApp() {
         resetFiltersBtn.addEventListener('click', resetFilters);
     }
 
-    // 绑定组队牵绊规划按钮事件
-    const teamBondPlannerBtn = document.getElementById('team-bond-planner-btn');
-    if (teamBondPlannerBtn) {
-        teamBondPlannerBtn.addEventListener('click', openTeamBondPanel);
-    }
-
-    // 绑定组队面板切换按钮事件
-    const teamBondPanelToggleBtn = document.getElementById('team-bond-panel-toggle');
-    if (teamBondPanelToggleBtn) {
-        teamBondPanelToggleBtn.addEventListener('click', toggleTeamBondPanel);
-    }
+    // 绑定主标签页切换
+    document.querySelectorAll('.page-tab').forEach(tab => {
+        tab.addEventListener('click', () => switchMainPage(tab.dataset.page));
+    });
 
     initServerSwitches();
 
@@ -1726,50 +1719,18 @@ function updateSortIndicators(sortedColumn) {
     }
 }
 
-// 组队牵绊规划面板相关函数
-let teamBondPanelOpen = false;
-
-// 打开组队牵绊规划面板
-function openTeamBondPanel() {
-    const panel = document.getElementById('team-bond-panel');
-    if (panel) {
-        panel.classList.add('active');
-        teamBondPanelOpen = true;
-    }
-}
-
-// 关闭组队牵绊规划面板
-function closeTeamBondPanel() {
-    const panel = document.getElementById('team-bond-panel');
-    if (panel) {
-        panel.classList.remove('active');
-        teamBondPanelOpen = false;
-    }
-}
-
-// 切换组队牵绊规划面板
-function toggleTeamBondPanel() {
-    const panel = document.getElementById('team-bond-panel');
-    if (panel) {
-        if (teamBondPanelOpen) {
-            closeTeamBondPanel();
-        } else {
-            openTeamBondPanel();
-        }
-    }
-}
-
-// 点击遮罩层关闭面板
-function handleTeamBondPanelOverlayClick(event) {
-    if (event.target.classList.contains('team-bond-panel-overlay')) {
-        closeTeamBondPanel();
-    }
-}
-
-// 添加遮罩层点击事件监听
-const teamBondPanel = document.getElementById('team-bond-panel');
-if (teamBondPanel) {
-    teamBondPanel.addEventListener('click', handleTeamBondPanelOverlayClick);
+// 主标签页：FGO从者图鉴 / 组队牵绊规划
+function switchMainPage(page) {
+    const target = page === 'planner' ? 'planner' : 'codex';
+    document.querySelectorAll('.page-tab').forEach(tab => {
+        const active = tab.dataset.page === target;
+        tab.classList.toggle('active', active);
+        tab.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    const codexView = document.getElementById('codex-view');
+    const plannerPanel = document.getElementById('team-bond-panel');
+    if (codexView) codexView.hidden = target === 'planner';
+    if (plannerPanel) plannerPanel.classList.toggle('active', target === 'planner');
 }
 
 // 暴露刷新数据方法至全局，供组队规划器同步使用

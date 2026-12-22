@@ -4,23 +4,32 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
-    <title>FGO 从者列表</title>
+    <title>FGO 从者图鉴</title>
     <link rel="stylesheet" href="/styles.css?v={{v}}">
 </head>
 <body>
 <div class="codex-header">
-    <h1>FGO从者列表</h1>
     <div class="app-version-badge" id="app-version-badge" title="应用构建信息">
         <span id="app-version">版本信息加载中…</span>
         <span id="app-data-time"></span>
     </div>
-    <div class="server-switch codex-server-switch" id="codex-server-switch" role="group" aria-label="服务器切换">
-        <button type="button" class="server-tab active" data-server="CN" title="切换到国服数据">CN</button>
-        <button type="button" class="server-tab" data-server="JP" title="切换到日服数据">JP</button>
+    <div class="header-actions">
+        <button id="local-config-btn" class="user-data">本地配置</button>
+        <button id="import-user-data-btn" class="user-data">导入用户数据</button>
+        <button id="capture-user-data-btn" class="user-data">用户数据抓包</button>
+        <div class="server-switch codex-server-switch" id="codex-server-switch" role="group" aria-label="服务器切换">
+            <button type="button" class="server-tab active" data-server="CN" title="切换到国服数据">CN</button>
+            <button type="button" class="server-tab" data-server="JP" title="切换到日服数据">JP</button>
+        </div>
     </div>
 </div>
 
-<div class="app-layout">
+<nav class="page-tabs" role="tablist" aria-label="主要页面">
+    <button type="button" class="page-tab active" id="main-tab-codex" role="tab" aria-controls="codex-view" aria-selected="true" data-page="codex">FGO从者图鉴</button>
+    <button type="button" class="page-tab" id="main-tab-planner" role="tab" aria-controls="team-bond-panel" aria-selected="false" data-page="planner">组队牵绊规划</button>
+</nav>
+
+<div class="app-layout" id="codex-view" role="tabpanel" aria-labelledby="main-tab-codex">
     <aside class="sidebar-events">
         <h2>进行中的活动</h2>
         <div class="event-filter-option" style="margin-bottom: 10px;">
@@ -235,12 +244,6 @@
 
             <div class="filter-actions">
                 <button id="reset-filters" class="reset">重置筛选</button>
-                <button id="team-bond-planner-btn" class="team-bond-planner">组队牵绊规划</button>
-                <div class="filter-actions-right">
-                    <button id="local-config-btn" class="user-data">本地配置</button>
-                    <button id="import-user-data-btn" class="user-data">导入用户数据</button>
-                    <button id="capture-user-data-btn" class="user-data">用户数据抓包</button>
-                </div>
             </div>
             <input type="file" id="import-user-file" accept=".json,.txt,.b64,application/json,text/plain" style="display:none">
 
@@ -257,22 +260,12 @@
     </main>
 </div>
 
-<!-- 组队牵绊规划面板 -->
-<div id="team-bond-panel" class="team-bond-panel">
-    <div class="team-bond-panel-overlay"></div>
+<!-- 组队牵绊规划页 -->
+<div id="team-bond-panel" class="team-bond-panel" role="tabpanel" aria-labelledby="main-tab-planner">
     <div class="team-bond-panel-content">
         <div class="team-bond-panel-header">
             <div class="header-left">
-                <button id="team-bond-panel-toggle" class="toggle-btn">
-                    <svg width="16" height="36" viewBox="0 0 16 36" fill="none" xmlns="http://www.w3.org/2000/svg">
-                        <path d="M6 2L14 18L6 34" stroke="#007bff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-                    </svg>
-                </button>
                 <h2>组队牵绊规划</h2>
-                <div class="server-switch planner-server-switch" id="planner-server-switch" role="group" aria-label="服务器切换">
-                    <button type="button" class="server-tab active" data-server="CN" title="切换到国服数据">CN</button>
-                    <button type="button" class="server-tab" data-server="JP" title="切换到日服数据">JP</button>
-                </div>
             </div>
             <!-- 通常组队 / 冠位戴冠战组队 模式切换按钮 -->
             <div class="team-mode-toggle" id="team-mode-toggle">

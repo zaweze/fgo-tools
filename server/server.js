@@ -164,7 +164,7 @@ async function startServer() {
         throw err;
     }
 
-    console.log(`FGO 从者列表 v${buildInfo.version} (${buildInfo.commit}${buildInfo.dirty ? '-dirty' : ''})，资源版本 ${buildInfo.assetVersion}`);
+    console.log(`FGO 从者图鉴 v${buildInfo.version} (${buildInfo.commit}${buildInfo.dirty ? '-dirty' : ''})，资源版本 ${buildInfo.assetVersion}`);
     console.log(`服务器正在监听 ${bindHost}:${PORT}（本机访问 http://localhost:${PORT}）`);
     console.log(`应用根目录：${config.paths.appRoot}`);
     console.log(`数据目录：${config.paths.dataDir}`);

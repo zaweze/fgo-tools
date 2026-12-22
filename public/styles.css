@@ -13,6 +13,10 @@ body {
     gap: 20px;
 }
 
+.app-layout[hidden] {
+    display: none;
+}
+
 .sidebar-events {
     width: 280px;
     min-width: 280px;
@@ -121,16 +125,17 @@ h1 {
 }
 
 .codex-header {
-    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 16px;
     max-width: 1400px;
     margin: 0 auto;
+    min-height: 36px;
 }
 
 .app-version-badge {
-    position: absolute;
-    left: 0;
-    top: 50%;
-    transform: translateY(-50%);
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -186,14 +191,70 @@ h1 {
 }
 
 .codex-server-switch {
-    position: absolute;
-    right: 0;
-    top: 50%;
-    transform: translateY(-50%);
+    margin-left: 0;
+}
+
+.header-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-left: auto;
+}
+
+.header-actions button.user-data {
+    padding: 4px 10px;
+    background-color: #17a2b8;
+    color: #fff;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 12px;
+}
+
+.header-actions button.user-data:hover {
+    background-color: #117a8b;
 }
 
 .planner-server-switch {
     margin-left: 4px;
+}
+
+.page-tabs {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    max-width: 1400px;
+    margin: 10px auto 18px;
+    border-bottom: 2px solid #dee2e6;
+}
+
+.page-tab {
+    flex: 1 1 220px;
+    max-width: 360px;
+    padding: 12px 28px;
+    border: 1px solid #ced4da;
+    border-bottom: none;
+    border-radius: 8px 8px 0 0;
+    background-color: #e9ecef;
+    color: #495057;
+    font-family: inherit;
+    font-size: 17px;
+    font-weight: bold;
+    cursor: pointer;
+    transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.page-tab:hover:not(.active) {
+    background-color: #dee2e6;
+    color: #0056b3;
+}
+
+.page-tab.active {
+    background-color: #007bff;
+    border-color: #007bff;
+    color: #fff;
 }
 
 #servant-list {
@@ -1047,58 +1108,27 @@ h1 {
     display: block;
 }
 
-/* 组队牵绊规划面板样式 */
+/* 组队牵绊规划页（主标签页） */
 .team-bond-panel {
-    visibility: hidden;
-    position: fixed;
-    top: 0;
-    right: 0;
-    width: 100%;
-    height: 100%;
-    z-index: 9999;
-    opacity: 0;
-    transition: visibility 0s linear 0.3s, opacity 0.3s ease;
+    display: none;
 }
 
 .team-bond-panel.active {
-    visibility: visible;
-    opacity: 1;
-    transition-delay: 0s;
-}
-
-.team-bond-panel-overlay {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background-color: rgba(0, 0, 0, 0.5);
-    opacity: 0;
-    transition: opacity 0.3s ease;
-}
-
-.team-bond-panel.active .team-bond-panel-overlay {
-    opacity: 1;
+    display: block;
 }
 
 .team-bond-panel-content {
-    position: absolute;
-    top: 0;
-    right: -100%;
-    /* 固定宽度，避免配置区块折叠/展开时面板左边界来回移动 */
-    width: 80vw;
-    min-width: 950px; /* 最小宽度：6 * 148px + 5 * 6px 间距 + padding */
-    max-width: none;
-    height: 100%;
+    width: 100%;
+    max-width: 1400px;
+    margin: 0 auto;
     background-color: white;
-    box-shadow: -2px 0 10px rgba(0, 0, 0, 0.2);
-    transition: right 0.3s ease;
-    overflow-y: auto;
-    overflow-x: visible; /* 允许内容溢出显示 */
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+    overflow: visible;
 }
 
-.team-bond-panel.active .team-bond-panel-content {
-    right: 0;
+.team-bond-panel-header {
+    border-radius: 8px 8px 0 0;
 }
 
 .team-bond-panel-header {
@@ -2451,16 +2481,6 @@ h1 {
 /* Cost 超限警告样式 */
 .cost-exceeded {
     color: #dc3545 !important; /* 红色 */
-}
-
-/* 按钮样式 */
-.filter-actions button.team-bond-planner {
-    background-color: #28a745;
-    margin-left: 10px;
-}
-
-.filter-actions button.team-bond-planner:hover {
-    background-color: #218838;
 }
 
 /* 响应式设计 */
