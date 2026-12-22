@@ -7,7 +7,10 @@ export function bondForecast(member, points) {
     const target = rank < 9 ? 9 : rank >= 10 && rank < 15 ? rank + 1 : null;
     if (!target || (target === 9 && getBondOpenCap(svt) < 9)) return '';
     const remaining = svt.bondGrowth?.[target - 1] - svt.friendship;
-    return remaining > 0 ? `还有${Math.ceil(remaining / points)}场到达${target}羁绊` : '';
+    const pending = rank >= getBondOpenCap(svt);
+    return remaining > 0
+        ? `${pending ? '(需突破) ' : ''}还有${Math.ceil(remaining / points)}场到达${target}羁绊`
+        : '';
 }
 
 // details.index 与界面槽位一样从 1 起算；空位和助战可能不在明细中。

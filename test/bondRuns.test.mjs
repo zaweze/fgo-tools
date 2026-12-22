@@ -27,6 +27,7 @@ test('场次直达9绊，10至14绊只预测下一级，不能整除时向上取
         assert.equal(bondForecast(m, 100), '');
     }
     assert.equal(bondForecast(member(1, 10, 10000), 0), '');
+    assert.equal(bondForecast(member(1, 10, 10000), 250), '(需突破) 还有4场到达11羁绊');
 });
 
 test('已开放上限、玛修特殊上限和满级不溢出', () => {
