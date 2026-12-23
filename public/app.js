@@ -228,6 +228,8 @@ function initApp() {
     document.querySelectorAll('.page-tab').forEach(tab => {
         tab.addEventListener('click', () => switchMainPage(tab.dataset.page));
     });
+    syncPageTabsStickyOffset();
+    window.addEventListener('resize', syncPageTabsStickyOffset);
 
     initServerSwitches();
 
@@ -1731,6 +1733,14 @@ function switchMainPage(page) {
     const plannerPanel = document.getElementById('team-bond-panel');
     if (codexView) codexView.hidden = target === 'planner';
     if (plannerPanel) plannerPanel.classList.toggle('active', target === 'planner');
+}
+
+// 让规划页标题栏悬停在顶部大标签页下方，标签换行时也能同步高度
+function syncPageTabsStickyOffset() {
+    const tabs = document.querySelector('.page-tabs');
+    if (!tabs) return;
+    const height = Math.ceil(tabs.getBoundingClientRect().height);
+    document.documentElement.style.setProperty('--page-tabs-sticky-height', `${height}px`);
 }
 
 // 暴露刷新数据方法至全局，供组队规划器同步使用
