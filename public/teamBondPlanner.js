@@ -2126,6 +2126,57 @@ function setCEConstraintChipState(chip, state, side) {
     onSlotChipExcluded(chip, state, side);
 }
 
+// 助战侧「必选」礼装最多 2 张（助战主礼装位 + 冠位战/柱子战的额外礼装位）；
+// 超出时从最先加入的必选开始替换，避免出现助战位装不下的无解约束。
+const SUPPORT_REQUIRED_CE_MAX = 2;
+
+// 移除一个礼装 chip，并同步解除该侧槽位上同 key 的固定礼装锁定
+function removeCEConstraintChip(chip) {
+    if (!chip) return;
+    const side = chip.closest('#constraint-own-ce-box') ? 'own' : 'support';
+    const key = ceChipKey(chip);
+    const wasRequired = chip.dataset.state === 'required';
+    chip.remove();
+    if (wasRequired) {
+        let anyChanged = false;
+        slotPlans.forEach((plan, index) => {
+            const planSide = plan.role === 'support' ? 'support' : 'own';
+            if (planSide !== side) return;
+            let slotChanged = false;
+            if (plan.ce && plan.ce.kind === 'bond' && plan.ce.key === key) {
+                plan.ce = null;
+                slotChanged = true;
+            }
+            if (plan.ce2 && plan.ce2.kind === 'bond' && plan.ce2.key === key) {
+                plan.ce2 = null;
+                slotChanged = true;
+            }
+            if (slotChanged) {
+                anyChanged = true;
+                renderSlotPreview(index);
+            }
+        });
+        if (anyChanged) {
+            cancelSlotCalculation();
+            renderSlotPlanBadges();
+        }
+    }
+    reconcileSlotPlansWithConstraints();
+    renderConstraintPicker();
+    renderConstraintFormPicker();
+    renderCEConstraintPicker('own');
+    renderCEConstraintPicker('support');
+}
+
+// 保证助战侧必选不超过 2 张：keepKey 是正在加入/升级为必选的那张，其余按加入顺序保留最新 2 张
+function enforceSupportRequiredCECap(keepKey) {
+    const required = getCEConstraintChips('support').filter(chip =>
+        chip.dataset.state === 'required' && ceChipKey(chip) !== keepKey);
+    while (required.length >= SUPPORT_REQUIRED_CE_MAX) {
+        removeCEConstraintChip(required.shift());
+    }
+}
+
 // 礼装 chip：必选在前、排除在后
 function sortCEConstraintChips(side) {
     const box = document.getElementById(`constraint-${side}-ce-box`);
@@ -2151,12 +2202,14 @@ function addCEConstraintChip(side, ce, state, source = 'user') {
     if (existing) {
         if (source === 'user') existing.dataset.userConstraint = '1';
         if (existing.dataset.state !== state) {
+            if (side === 'support' && state === 'required') enforceSupportRequiredCECap(key);
             setCEConstraintChipState(existing, state, side);
             sortCEConstraintChips(side);
             renderCEConstraintPicker(side);
         }
         return;
     }
+    if (side === 'support' && state === 'required') enforceSupportRequiredCECap(key);
     const resolvedCE = getCEConstraintPool(side).find(item => ceConstraintKeyOf(item) === key) || ce;
     const name = getCEDisplayName(resolvedCE);
     const chip = document.createElement('span');
@@ -2338,41 +2391,15 @@ function initConstraintUI() {
             const remove = event.target.closest('.constraint-chip-remove');
             if (!remove) return;
             const chip = remove.closest('.constraint-chip');
+            if (!chip) return;
+            // 礼装 chip 统一走 removeCEConstraintChip：解除槽位锁定 + 重绘约束下拉
+            if (chip.classList.contains('constraint-ce-chip')) {
+                removeCEConstraintChip(chip);
+                return;
+            }
             const slotSource = chip?.dataset.slotSource;
-            const isCEChip = !!chip?.classList.contains('constraint-ce-chip');
-            const chipState = chip?.dataset.state;
-            const chipKey = isCEChip ? ceChipKey(chip) : null;
-            const chipSide = isCEChip
-                ? (chip.closest('#constraint-own-ce-box') ? 'own' : 'support')
-                : null;
             chip?.remove();
-            if (isCEChip) {
-                // 删除「必选」chip = 解除该侧所有槽位上同 key 的主/第二礼装锁定
-                if (chipState === 'required') {
-                    let anyChanged = false;
-                    slotPlans.forEach((plan, index) => {
-                        const planSide = plan.role === 'support' ? 'support' : 'own';
-                        if (planSide !== chipSide) return;
-                        let slotChanged = false;
-                        if (plan.ce && plan.ce.kind === 'bond' && plan.ce.key === chipKey) {
-                            plan.ce = null;
-                            slotChanged = true;
-                        }
-                        if (plan.ce2 && plan.ce2.kind === 'bond' && plan.ce2.key === chipKey) {
-                            plan.ce2 = null;
-                            slotChanged = true;
-                        }
-                        if (slotChanged) {
-                            anyChanged = true;
-                            renderSlotPreview(index);
-                        }
-                    });
-                    if (anyChanged) {
-                        cancelSlotCalculation();
-                        renderSlotPlanBadges();
-                    }
-                }
-            } else if (slotSource !== undefined) {
+            if (slotSource !== undefined) {
                 cancelSlotCalculation();
                 const plan = slotPlans[Number(slotSource)];
                 if (plan) {
@@ -3234,11 +3261,38 @@ function cancelSlotCalculation() {
     // 它只在下次套用新计算结果时被 updateTeamDisplay 覆盖。
 }
 
+// 助战位重置时，把该槽固定礼装对应的「必选助战礼装」一并清除；
+// 若同 key 仍被其他助战位固定则保留（当前只允许一个助战位，这里保守处理）。
+function clearSupportFixedRequiredCE(previousPlan, resetIndex) {
+    if (!previousPlan || previousPlan.role !== 'support') return;
+    const keys = new Set();
+    for (const field of ['ce', 'ce2']) {
+        const lock = previousPlan[field];
+        if (lock && lock.kind === 'bond') keys.add(lock.key);
+    }
+    if (keys.size === 0) return;
+    slotPlans.forEach((plan, otherIndex) => {
+        if (otherIndex === resetIndex || plan.role !== 'support') return;
+        for (const field of ['ce', 'ce2']) {
+            const lock = plan[field];
+            if (lock && lock.kind === 'bond') keys.delete(lock.key);
+        }
+    });
+    if (keys.size === 0) return;
+    for (const chip of getCEConstraintChips('support')) {
+        if (chip.dataset.state === 'required' && keys.has(ceChipKey(chip))) {
+            removeCEConstraintChip(chip);
+        }
+    }
+}
+
 function resetSlotPlan(index) {
     cancelSlotCalculation();
+    const previousPlan = slotPlans[index];
     slotPlans[index] = {role: 'normal', servantId: null, formKey: null, ce: null, ce2: null};
     // 清空该槽在本次计算结果中的缓存，否则未锁定字段会继续从旧结果回填
     if (Array.isArray(currentTeamData)) currentTeamData[index] = null;
+    clearSupportFixedRequiredCE(previousPlan, index);
     renderSlotPlanBadges();
     renderSlotPreview(index);
     syncSlotConstraintChips(index);
