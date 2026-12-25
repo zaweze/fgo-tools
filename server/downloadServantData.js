@@ -20,6 +20,8 @@ const cacheMetaPath = path.join(dataDirPath, 'download_cache.json');
 const extraTraitsPath = path.join(dataDirPath, 'extra_traits.json');
 const consolidatedPath = path.join(dataDirPath, 'consolidated_servants.json');
 const consolidatedJpPath = path.join(dataDirPath, 'consolidated_servants_jp.json');
+const revivalShopsPath = path.join(dataDirPath, 'revival_shops.json');
+const revivalShopsJpPath = path.join(dataDirPath, 'revival_shops_jp.json');
 
 // 只声明本进程确实能解码的编码，避免拿到无法还原的响应体
 const DECODERS = {
@@ -447,6 +449,25 @@ function checkAndUpdateNiceEquipJpData() {
         label: '全量概念礼装数据（JP）',
         fileName: 'nice_equip_jp_full.json',
         url: config.api.baseUrl + config.api.endpoints.niceEquipJp,
+        checkInterval: config.dataUpdate.fullDataCheckInterval
+    });
+}
+
+// 巡灵之叶商店（revivalItem）：从者币兑换条目的主数据，供从者币计算使用
+function checkAndUpdateRevivalShopsData() {
+    return ensureDataFile({
+        label: '巡灵之叶商店数据（CN）',
+        fileName: 'revival_shops.json',
+        url: config.api.baseUrl + config.api.endpoints.revivalShops,
+        checkInterval: config.dataUpdate.fullDataCheckInterval
+    });
+}
+
+function checkAndUpdateRevivalShopsJpData() {
+    return ensureDataFile({
+        label: '巡灵之叶商店数据（JP）',
+        fileName: 'revival_shops_jp.json',
+        url: config.api.baseUrl + config.api.endpoints.revivalShopsJp,
         checkInterval: config.dataUpdate.fullDataCheckInterval
     });
 }
@@ -1036,6 +1057,13 @@ async function generateConsolidatedData(basicServants, extraTraits, fullServants
                 const ascLvMax = detailData.ascensionAdd?.lvMax?.ascension;
                 if (ascLvMax) mergedServant.ascensionLvMax = ascLvMax;
                 if (detailData.rarity != null) mergedServant.grailRarity = detailData.rarity;
+                // 从者币：抽到一宝时的发放数量由该从者主数据决定（受稀有度/限定/常驻影响）
+                if (detailData.coin) {
+                    mergedServant.coin = {
+                        itemId: detailData.coin.item?.id ?? null,
+                        summonNum: detailData.coin.summonNum ?? 0
+                    };
+                }
             }
 
             // 3. 形态（再临/灵衣）的完整特性与 Cost，供优化器按形态计算
@@ -1244,7 +1272,9 @@ async function updateFullDataOnce() {
             checkAndUpdateNiceServantJpData(),
             checkAndUpdateNiceEventJpData(),
             checkAndUpdateNiceEquipData(),
-            checkAndUpdateNiceEquipJpData()
+            checkAndUpdateNiceEquipJpData(),
+            checkAndUpdateRevivalShopsData(),
+            checkAndUpdateRevivalShopsJpData()
         ]);
 
         // 礼装数据可能没更新，但 bond_ces.json 缺失（首次升级/删缓存）时也要重建
@@ -1296,5 +1326,7 @@ module.exports = {
     checkAndUpdateBasicEventJpData,
     checkAndUpdateNiceServantJpData,
     checkAndUpdateNiceEventJpData,
+    checkAndUpdateRevivalShopsData,
+    checkAndUpdateRevivalShopsJpData,
     downloadAllBondCEImages
 };

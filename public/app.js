@@ -3,6 +3,7 @@ import { filterServantsByCriteria, servantComparator, getAllServantTraits, getTr
 import { bondDisplay } from './modules/bondDisplay.js';
 import { cacheBondCETraits, getTraitCEChoices } from './modules/bondMath.js';
 import { markServantBond, unmarkServantBond, confirmThenRun, openBondLevel } from './modules/friendshipApi.js';
+import { calculateCoinPlanning, calculateShopCoinSuggestion, calculateAfterLevel120, getFullBuildCoinCost } from './modules/servantCoinPlanning.js';
 
 // 全局变量
 export let allServants = [];
@@ -13,6 +14,14 @@ let appDataReady = false;
 let serverSwitchToken = 0;
 let eventsLoadToken = 0;
 let catalogLoadToken = 0;
+let servantCoinPlanningData = null;
+let servantCoinPlanningLoadToken = 0;
+let servantCoinPlanningPriority = 'append';
+let servantCoinPlanningAppendTarget = 5;
+let servantCoinPlanningLevelTarget = 120;
+let servantCoinPlanningAssumeMaxBond = true;
+let servantCoinPlanningApplyCodexFilter = true;
+let servantCoinAdviceTab = 'shop';
 const APP_STATE_KEY = 'fgo-tools.codexState.v1';
 let appStateRestoring = false;
 
@@ -228,6 +237,35 @@ function initApp() {
     document.querySelectorAll('.page-tab').forEach(tab => {
         tab.addEventListener('click', () => switchMainPage(tab.dataset.page));
     });
+    const servantCoinPanel = document.getElementById('servant-coin-panel');
+    if (servantCoinPanel) {
+        servantCoinPanel.addEventListener('change', (event) => {
+            if (event.target && event.target.id === 'coin-planning-assume-max-bond') {
+                servantCoinPlanningAssumeMaxBond = event.target.checked;
+                renderServantCoinPlanning();
+            } else if (event.target && event.target.name === 'coin-planning-priority') {
+                servantCoinPlanningPriority = event.target.value === 'level' ? 'level' : 'append';
+                renderServantCoinPlanning();
+            } else if (event.target && event.target.id === 'coin-planning-target') {
+                const target = Number(event.target.value);
+                if (servantCoinPlanningPriority === 'level') {
+                    servantCoinPlanningLevelTarget = target;
+                } else {
+                    servantCoinPlanningAppendTarget = target;
+                }
+                renderServantCoinPlanning();
+            } else if (event.target && event.target.id === 'coin-planning-apply-filter') {
+                servantCoinPlanningApplyCodexFilter = event.target.checked;
+                renderServantCoinPlanning();
+            }
+        });
+        servantCoinPanel.addEventListener('click', (event) => {
+            const tab = event.target && event.target.closest
+                ? event.target.closest('.coin-advice-tab')
+                : null;
+            if (tab) setServantCoinAdviceTab(tab.dataset.adviceTab);
+        });
+    }
     syncPageTabsStickyOffset();
     syncEventsDockTop();
     window.addEventListener('resize', syncPageTabsStickyOffset);
@@ -442,6 +480,9 @@ async function switchGameServer(requestedServer) {
         if (token !== serverSwitchToken) return;
         if (typeof window.refreshPlannerAfterGameServerChange === 'function') {
             window.refreshPlannerAfterGameServerChange();
+        }
+        if (document.getElementById('personal-data-panel')?.classList.contains('active')) {
+            loadServantCoinPlanning();
         }
     } catch (err) {
         if (token !== serverSwitchToken) return;
@@ -847,6 +888,9 @@ async function refreshServantsData(keepPage = true) {
             }
             applyFilters(keepPage);
             window.refreshPlannerBonds?.();
+            if (document.getElementById('personal-data-panel')?.classList.contains('active')) {
+                loadServantCoinPlanning();
+            }
         }
     } catch (err) {
         console.error('重载从者池数据出错:', err);
@@ -1496,8 +1540,7 @@ function showPage(page) {
                         <th onclick="sortTable('level')" id="sort-header-level" class="sortable">从者等级<span class="sort-indicator"></span></th>
                         <th onclick="sortTable('np')" id="sort-header-np" class="sortable">宝具等级<span class="sort-indicator"></span></th>
                         <th>技能</th>
-                        <th onclick="sortTable('friendshipRank')" id="sort-header-friendshipRank" class="sortable" colspan="2">牵绊等级<span class="sort-indicator"></span></th>
-                        <th onclick="sortTable('nextFriendship')" id="sort-header-nextFriendship" class="sortable">下一级所需牵绊<span class="sort-indicator"></span></th>
+                        <th onclick="sortTable('friendshipRank')" id="sort-header-friendshipRank" class="sortable" colspan="3">牵绊等级<span class="sort-indicator"></span></th>
                     </tr>
                 </thead>
                 <tbody></tbody>
@@ -1592,7 +1635,7 @@ function showPage(page) {
             if (rank >= 10 && rank < 15 && !target && servant.bondGrowth?.length > rank) {
                 bondAction = `<button class="open-bond-btn" data-svt-id="${servant.id}" data-rank="${rank}">羁绊突破</button>`;
             } else if (target) {
-                bondAction = String(bond.remaining);
+                bondAction = `NEXT: ${bond.remaining}`;
                 if (!servant.isMarkedUpgrade) {
                     bondAction += ` <button class="mark-upgrade-btn" data-svt-id="${servant.id}" data-next-rank="${target.targetRank}" data-next-exp="${target.targetExp}">标记升满</button>`;
                 }
@@ -1796,9 +1839,9 @@ function updateSortIndicators(sortedColumn) {
     }
 }
 
-// 主标签页：FGO从者图鉴 / 组队牵绊规划
+// 主标签页：FGO从者图鉴 / 组队牵绊规划 / 个人数据规划
 function switchMainPage(page) {
-    const target = page === 'planner' ? 'planner' : 'codex';
+    const target = page === 'planner' ? 'planner' : page === 'personal' ? 'personal' : 'codex';
     document.querySelectorAll('.page-tab').forEach(tab => {
         const active = tab.dataset.page === target;
         tab.classList.toggle('active', active);
@@ -1806,8 +1849,299 @@ function switchMainPage(page) {
     });
     const codexView = document.getElementById('codex-view');
     const plannerPanel = document.getElementById('team-bond-panel');
-    if (codexView) codexView.hidden = target === 'planner';
+    const personalPanel = document.getElementById('personal-data-panel');
+    if (codexView) codexView.hidden = target !== 'codex';
     if (plannerPanel) plannerPanel.classList.toggle('active', target === 'planner');
+    if (personalPanel) personalPanel.classList.toggle('active', target === 'personal');
+    if (target === 'personal') loadServantCoinPlanning();
+}
+
+function escapeCoinPlanningHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    }[ch]));
+}
+
+function formatCoinPlanningNumber(value) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n.toLocaleString('zh-CN') : '-';
+}
+
+function renderServantCoinPlanningMessage(message, isError = false) {
+    const panel = document.getElementById('servant-coin-panel');
+    if (!panel) return;
+    panel.innerHTML = `<div class="coin-planning-message${isError ? ' is-error' : ''}">${escapeCoinPlanningHtml(message)}</div>`;
+}
+
+function setServantCoinAdviceTab(tab) {
+    servantCoinAdviceTab = tab === 'append' ? 'append' : 'shop';
+    const panel = document.getElementById('servant-coin-panel');
+    if (!panel) return;
+    panel.querySelectorAll('.coin-advice-tab').forEach(button => {
+        const active = button.dataset.adviceTab === servantCoinAdviceTab;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    panel.querySelectorAll('.coin-advice-panel').forEach(section => {
+        section.hidden = section.dataset.advicePanel !== servantCoinAdviceTab;
+    });
+}
+
+async function loadServantCoinPlanning() {
+    const panel = document.getElementById('servant-coin-panel');
+    if (!panel) return;
+    const token = ++servantCoinPlanningLoadToken;
+    const server = currentGameServer;
+    const hasCurrentData = servantCoinPlanningData && servantCoinPlanningData.server === server;
+    if (!hasCurrentData) renderServantCoinPlanningMessage('加载从者币数据中...');
+    try {
+        const response = await fetch(`/api/servant-coins${serverQuery(server)}`, {cache: 'no-cache'});
+        if (!response.ok) {
+            const body = await response.json().catch(() => ({}));
+            throw new Error(body.error || `HTTP ${response.status}`);
+        }
+        const data = await response.json();
+        if (token !== servantCoinPlanningLoadToken || currentGameServer !== server) return;
+        servantCoinPlanningData = {server, data};
+        renderServantCoinPlanning();
+    } catch (err) {
+        if (token !== servantCoinPlanningLoadToken || currentGameServer !== server) return;
+        console.error('加载从者币规划数据失败:', err);
+        renderServantCoinPlanningMessage(`加载失败：${err.message}`, true);
+    }
+}
+
+function renderServantCoinPlanning() {
+    const panel = document.getElementById('servant-coin-panel');
+    if (!panel) return;
+    if (!servantCoinPlanningData || servantCoinPlanningData.server !== currentGameServer) return;
+
+    const {rules, user} = servantCoinPlanningData.data;
+    const isLevelMode = servantCoinPlanningPriority === 'level';
+    const currentTarget = isLevelMode
+        ? servantCoinPlanningLevelTarget
+        : servantCoinPlanningAppendTarget;
+    const targetValues = isLevelMode
+        ? [120, 118, 116, 114, 112, 110, 108, 106, 104, 102]
+        : [5, 4, 3, 2, 1];
+    const targetOptionsHtml = targetValues.map(value =>
+        `<option value="${value}"${value === currentTarget ? ' selected' : ''}>${value}</option>`).join('');
+    const targetUnit = isLevelMode ? '级' : '个追加技能';
+    const infoById = new Map((allServants || []).map(servant => [String(servant.id), servant]));
+    const rows = Object.values(user.servants || {})
+        .filter(servant => servant.owned)
+        .map(servant => {
+            const info = infoById.get(String(servant.svtId)) || null;
+            const plan = calculateCoinPlanning(servant, rules, {
+                priority: servantCoinPlanningPriority,
+                appendTarget: servantCoinPlanningAppendTarget,
+                levelTarget: servantCoinPlanningLevelTarget,
+                assumeMaxBond: servantCoinPlanningAssumeMaxBond
+            });
+            return {
+                state: servant,
+                info,
+                plan,
+                suggestion: calculateShopCoinSuggestion(servant, rules, plan),
+                after120: calculateAfterLevel120(servant, rules, {
+                    assumeMaxBond: servantCoinPlanningAssumeMaxBond
+                })
+            };
+        })
+        .filter(row => row.plan)
+        .sort((a, b) => {
+            const noA = Number(a.info?.collectionNo) || 0;
+            const noB = Number(b.info?.collectionNo) || 0;
+            return noA - noB || String(a.state.svtId).localeCompare(String(b.state.svtId));
+        });
+    let displayRows = rows;
+    if (servantCoinPlanningApplyCodexFilter) {
+        const rowById = new Map(rows.map(row => [String(row.state.svtId), row]));
+        displayRows = (Array.isArray(filteredServants) ? filteredServants : [])
+            .map(servant => rowById.get(String(servant.id)))
+            .filter(Boolean);
+    }
+
+    const futureBondTotal = rows.reduce((sum, row) => sum + row.plan.futureBondCoins, 0);
+    const listCountSuffix = servantCoinPlanningApplyCodexFilter && displayRows.length !== rows.length
+        ? `（列表显示 ${displayRows.length} 位）`
+        : '';
+    const priorityLabel = isLevelMode
+        ? `追求开放等级上限（目标 Lv.${currentTarget}）`
+        : `追求追加技能解锁数量（目标 ${currentTarget} 个）`;
+    const appendCost = Number(rules.appendUnlockCoinCost) || 120;
+    const grailCost = Number(rules.grailCoinCost) || 30;
+    const maxBondLevel = rules.maxBondLevel || 15;
+    const fullBuildCoinCost = getFullBuildCoinCost(rules);
+    const leafBalance = Math.max(0, Number(user.leafBalance) || 0);
+
+    const bodyHtml = displayRows.map(({state, info, plan}) => {
+        const displayName = escapeCoinPlanningHtml(info?.name || state.name || state.svtId);
+        const collectionNo = escapeCoinPlanningHtml(info?.collectionNo ?? '');
+        const grailStepsSpent = grailCost > 0 ? Math.floor(plan.grailCoinSpent / grailCost) : 0;
+        const usedTitle = `追加技能 ${state.appendUnlocked} 个 × ${appendCost} + 100级后圣杯 ${grailStepsSpent} 次 × ${grailCost}`;
+        const bondTitle = servantCoinPlanningAssumeMaxBond
+            ? `当前羁绊 Lv.${state.bondRank} → Lv.${maxBondLevel} 预计获得`
+            : '未预设满羁绊，不适用';
+        const capTitle = `当前等级上限 Lv.${state.levelCap} → 预计 Lv.${plan.finalLevelCap}（${priorityLabel}）`;
+        const appendTitle = `当前已开放 ${state.appendUnlocked} 个 → 预计 ${plan.finalAppendUnlocked} 个（${priorityLabel}）`;
+        return `
+            <tr>
+                <td><span class="coin-planning-collection">No.${collectionNo}</span> ${displayName}</td>
+                <td title="${usedTitle}">${formatCoinPlanningNumber(plan.usedCoins)}</td>
+                <td>${formatCoinPlanningNumber(plan.currentCoins)}</td>
+                <td title="${bondTitle}">${servantCoinPlanningAssumeMaxBond ? formatCoinPlanningNumber(plan.futureBondCoins) : '不适用'}</td>
+                <td class="coin-planning-result" title="${capTitle}">${plan.finalLevelCap}</td>
+                <td class="coin-planning-result" title="${appendTitle}">${plan.finalAppendUnlocked}</td>
+            </tr>`;
+    }).join('');
+
+    const suggestionRows = rows.filter(row => row.suggestion);
+    const suggestedCoinsTotal = suggestionRows.reduce((sum, row) => sum + row.suggestion.suggestedCoins, 0);
+    const suggestedLeafTotal = suggestionRows.reduce((sum, row) => sum + row.suggestion.suggestedLeafCost, 0);
+    const suggestedRemainingShortfall = suggestionRows.reduce((sum, row) => sum + row.suggestion.remainingShortfall, 0);
+    const remainingLeaf = leafBalance - suggestedLeafTotal;
+    const leafSummary = remainingLeaf < 0
+        ? `当前巡灵之叶：${formatCoinPlanningNumber(leafBalance)} · 建议兑换：${formatCoinPlanningNumber(suggestedCoinsTotal)} 币（总消耗 ${formatCoinPlanningNumber(suggestedLeafTotal)} 叶，不足 ${formatCoinPlanningNumber(-remainingLeaf)} 叶）`
+        : `当前巡灵之叶：${formatCoinPlanningNumber(leafBalance)} · 建议兑换：${formatCoinPlanningNumber(suggestedCoinsTotal)} 币（总消耗 ${formatCoinPlanningNumber(suggestedLeafTotal)} 叶，兑换后剩余 ${formatCoinPlanningNumber(remainingLeaf)} 叶）`;
+    const suggestionBodyHtml = suggestionRows.map(({state, info, suggestion}) => {
+        const displayName = escapeCoinPlanningHtml(info?.name || state.name || state.svtId);
+        const collectionNo = escapeCoinPlanningHtml(info?.collectionNo ?? '');
+        const stockNote = suggestion.remainingShortfall > 0
+            ? `，兑换后仍缺 ${formatCoinPlanningNumber(suggestion.remainingShortfall)} 币`
+            : '';
+        return `
+            <tr>
+                <td><span class="coin-planning-collection">No.${collectionNo}</span> ${displayName}</td>
+                <td>${formatCoinPlanningNumber(suggestion.shortfall)}</td>
+                <td title="需兑换 ${suggestion.purchases} 次${stockNote}">${formatCoinPlanningNumber(suggestion.suggestedCoins)}</td>
+                <td>${suggestion.purchases}</td>
+                <td>${formatCoinPlanningNumber(suggestion.suggestedLeafCost)}</td>
+            </tr>`;
+    }).join('');
+    const suggestionTableBody = suggestionBodyHtml ||
+        '<tr><td colspan="5" class="coin-planning-empty">当前没有需要从巡灵之叶商店补足的从者</td></tr>';
+
+    const after120Rows = rows.filter(row => row.after120 && row.after120.newAppendSlots > 0);
+    const after120TotalNewAppends = after120Rows.reduce((sum, row) => sum + row.after120.newAppendSlots, 0);
+    const after120BodyHtml = after120Rows.map(({state, info, after120}) => {
+        const displayName = escapeCoinPlanningHtml(info?.name || state.name || state.svtId);
+        const collectionNo = escapeCoinPlanningHtml(info?.collectionNo ?? '');
+        const remainingTitle = servantCoinPlanningAssumeMaxBond
+            ? `当前从者币 ${formatCoinPlanningNumber(after120.currentCoins)} + 满绊新增 ${formatCoinPlanningNumber(after120.futureBondCoins)} - 升到120级消耗 ${formatCoinPlanningNumber(after120.coinCostTo120)}`
+            : `当前从者币 ${formatCoinPlanningNumber(after120.currentCoins)} - 升到120级消耗 ${formatCoinPlanningNumber(after120.coinCostTo120)}`;
+        const appendTitle = `当前解锁 ${after120.currentAppend} 个 → 可新开 ${after120.newAppendSlots} 个，合计 ${after120.finalAppendUnlocked} 个`;
+        return `
+            <tr>
+                <td><span class="coin-planning-collection">No.${collectionNo}</span> ${displayName}</td>
+                <td>${after120.currentAppend}</td>
+                <td title="${remainingTitle}">${formatCoinPlanningNumber(after120.remainingAfter120)}</td>
+                <td class="coin-planning-result" title="${appendTitle}">+${after120.newAppendSlots}</td>
+            </tr>`;
+    }).join('');
+    const after120TableBody = after120BodyHtml ||
+        '<tr><td colspan="4" class="coin-planning-empty">当前没有可在 120 级后新开追加技能的从者</td></tr>';
+
+    const tableBody = bodyHtml ||
+        `<tr><td colspan="6" class="coin-planning-empty">${servantCoinPlanningApplyCodexFilter ? '图鉴筛选条件下暂无匹配的已持有从者' : '暂无已持有从者'}</td></tr>`;
+    panel.innerHTML = `
+        <label class="coin-planning-assume-max-bond"><input type="checkbox" id="coin-planning-assume-max-bond"${servantCoinPlanningAssumeMaxBond ? ' checked' : ''}>预设满羁绊</label>
+        <div class="coin-advice">
+            <div class="coin-advice-intro">QP、素材溢出没处用？看看下方的处理建议：</div>
+            <div class="coin-advice-tabs" role="tablist" aria-label="从者币处理建议">
+                <button type="button" class="coin-advice-tab" id="coin-advice-tab-shop"
+                        role="tab" aria-selected="false" aria-controls="coin-advice-panel-shop"
+                        data-advice-tab="shop">巡灵之叶补足建议</button>
+                <button type="button" class="coin-advice-tab" id="coin-advice-tab-append"
+                        role="tab" aria-selected="false" aria-controls="coin-advice-panel-append"
+                        data-advice-tab="append">新开追加技能建议</button>
+            </div>
+            <div class="coin-advice-panel coin-advice-shop" id="coin-advice-panel-shop"
+                 role="tabpanel" aria-labelledby="coin-advice-tab-shop" data-advice-panel="shop">
+                <div class="coin-advice-panel-head">
+                    <span class="${remainingLeaf < 0 ? 'is-short' : ''}">${leafSummary}</span>
+                </div>
+                <div class="coin-advice-note">
+                    按「${servantCoinPlanningAssumeMaxBond ? '已用 + 当前 + 满绊新增' : '已用 + 当前'}」与 120 级 + 5 追加（${formatCoinPlanningNumber(fullBuildCoinCost)} 币）比对；仅列出仍有缺口且巡灵之叶商店有剩余从者币的从者。${suggestedRemainingShortfall > 0 ? `建议兑换后仍缺 ${formatCoinPlanningNumber(suggestedRemainingShortfall)} 币。` : ''}
+                </div>
+                <div class="coin-advice-table-wrap">
+                    <table class="coin-planning-table">
+                        <thead>
+                            <tr>
+                                <th>从者</th>
+                                <th>距 120+5 缺口</th>
+                                <th>建议兑换从者币</th>
+                                <th>兑换次数</th>
+                                <th>巡灵之叶消耗</th>
+                            </tr>
+                        </thead>
+                        <tbody>${suggestionTableBody}</tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="coin-advice-panel coin-advice-append" id="coin-advice-panel-append"
+                 role="tabpanel" aria-labelledby="coin-advice-tab-append" data-advice-panel="append" hidden>
+                <div class="coin-advice-panel-head">
+                    <span class="coin-advice-warning">${servantCoinPlanningAssumeMaxBond ? '以满羁绊为前提' : '以当前持有从者币为前提'}</span>
+                    <span>共 ${after120Rows.length} 位 · 可新开 ${after120TotalNewAppends} 个追加技能</span>
+                </div>
+                <div class="coin-advice-note">
+                    在保留升至 120 级所需的从者币后，剩余从者币可以安全解锁的追加技能数。
+                </div>
+                <div class="coin-advice-table-wrap">
+                    <table class="coin-planning-table">
+                        <thead>
+                            <tr>
+                                <th>从者</th>
+                                <th>当前解锁追加技能数</th>
+                                <th>升到120级后剩余从者币</th>
+                                <th>可新开追加技能数</th>
+                            </tr>
+                        </thead>
+                        <tbody>${after120TableBody}</tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+        <div class="coin-planning-toolbar">
+            <div class="coin-planning-priority">
+                <span>规划优先级：</span>
+                <label><input type="radio" name="coin-planning-priority" value="append"${servantCoinPlanningPriority === 'append' ? ' checked' : ''}>追求追加技能解锁数量</label>
+                <label><input type="radio" name="coin-planning-priority" value="level"${servantCoinPlanningPriority === 'level' ? ' checked' : ''}>追求开放等级上限</label>
+                <span class="coin-planning-target-wrap">
+                    目标
+                    <select id="coin-planning-target" class="coin-planning-target" aria-label="规划目标">${targetOptionsHtml}</select>
+                    <span class="coin-planning-target-unit">${targetUnit}</span>
+                </span>
+            </div>
+            <div class="coin-planning-summary">
+                持有从者 ${rows.length} 位${listCountSuffix} · 当前从者币合计 ${formatCoinPlanningNumber(user.totalCoins)} · ${servantCoinPlanningAssumeMaxBond ? `满绊预计新增 ${formatCoinPlanningNumber(futureBondTotal)}` : '满绊新增不适用'}
+            </div>
+        </div>
+        <div class="coin-planning-note">
+            已用从者币按当前等级上限与追加技能开放情况倒推；等级上限估算按可补足 100 级所需圣杯计算，只计入 100 级后每次圣杯转临 ${grailCost} 币、追加技能每槽 ${appendCost} 币。
+        </div>
+        <label class="coin-planning-apply-filter" title="取图鉴页的过滤和排序结果"><input type="checkbox" id="coin-planning-apply-filter"${servantCoinPlanningApplyCodexFilter ? ' checked' : ''}>应用图鉴筛选条件</label>
+        <div class="coin-planning-table-wrap">
+            <table class="coin-planning-table">
+                <thead>
+                    <tr>
+                        <th>从者</th>
+                        <th>已用从者币</th>
+                        <th>当前从者币</th>
+                        <th>满绊新增</th>
+                        <th>预计等级上限</th>
+                        <th>预计解锁追加技能数</th>
+                    </tr>
+                </thead>
+                <tbody>${tableBody}</tbody>
+            </table>
+        </div>`;
+    setServantCoinAdviceTab(servantCoinAdviceTab);
 }
 
 // 让规划页标题栏悬停在「顶部固定 header + 大标签页」下方，标签换行时也能同步高度

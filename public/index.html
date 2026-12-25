@@ -27,6 +27,7 @@
 <nav class="page-tabs" role="tablist" aria-label="主要页面">
     <button type="button" class="page-tab active" id="main-tab-codex" role="tab" aria-controls="codex-view" aria-selected="true" data-page="codex">FGO从者图鉴</button>
     <button type="button" class="page-tab" id="main-tab-planner" role="tab" aria-controls="team-bond-panel" aria-selected="false" data-page="planner">组队牵绊规划</button>
+    <button type="button" class="page-tab" id="main-tab-personal" role="tab" aria-controls="personal-data-panel" aria-selected="false" data-page="personal">个人数据规划</button>
 </nav>
 
 <!-- 进行中的活动：独立于大标签页的右侧停靠栏，默认向右折叠 -->
@@ -684,6 +685,20 @@
                     </div>
                 </div>
             </div>
+        </div>
+    </div>
+</div>
+
+<!-- 个人数据规划页 -->
+<div id="personal-data-panel" class="personal-data-panel" role="tabpanel" aria-labelledby="main-tab-personal">
+    <div class="personal-data-panel-content">
+        <div class="personal-data-subtabs" role="tablist" aria-label="个人数据规划子页面">
+            <button type="button" class="personal-data-subtab active" id="sub-tab-servant-coin"
+                    role="tab" aria-selected="true" aria-controls="servant-coin-panel"
+                    data-subpage="servant-coin">从者币规划</button>
+        </div>
+        <div id="servant-coin-panel" class="personal-data-subpanel" role="tabpanel"
+             aria-labelledby="sub-tab-servant-coin" data-subpanel="servant-coin">
         </div>
     </div>
 </div>

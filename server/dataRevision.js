@@ -11,6 +11,8 @@ const DATA_FILES = [
     'basic_event_jp.json',
     'consolidated_servants.json',
     'consolidated_servants_jp.json',
+    'revival_shops.json',
+    'revival_shops_jp.json',
     'bond_ces.json',
     'toplogin.json'
 ];

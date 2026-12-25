@@ -72,8 +72,9 @@ function compareCopies(a, b) {
  * 组装从者个体档案 Map（key 为 svtId 字符串）
  * @param {object} replaced toplogin 的 cache.replaced 对象
  * @param {Map<string, object>|object} [servantMeta] svtId → 从者基础数据（用于计算等级上限）
- * @returns {Map<string, {level: number|null, levelCap: number|null, np: number|null, skills: number[]|null, appends: (number|null)[]}>}
- *   level=从者等级，levelCap=当前等级上限，np=宝具等级，skills=3 主动技能等级，appends=5 追加技能（null=未解锁）
+ * @returns {Map<string, object>}
+ *   level=从者等级，levelCap=当前等级上限，np=宝具等级，skills=3 主动技能等级，appends=5 追加技能（null=未解锁）；
+ *   coins=当前持有从者币，limitCount=再临阶段，exceedCount=已使用圣杯数
  */
 function buildServantProfiles(replaced, servantMeta) {
     const profileMap = new Map();
@@ -91,6 +92,13 @@ function buildServantProfiles(replaced, servantMeta) {
     const unlocks = new Map();
     for (const rec of replaced.userSvtAppendPassiveSkill || []) {
         unlocks.set(String(rec.svtId), new Set((rec.unlockNums || []).map(Number)));
+    }
+
+    // 当前持有的从者币按 svtId 记账（userSvtCoin 每个从者一条）
+    const coinBalances = new Map();
+    for (const rec of replaced.userSvtCoin || []) {
+        const key = String(rec.svtId);
+        coinBalances.set(key, (coinBalances.get(key) || 0) + (toInt(rec.num) || 0));
     }
 
     // 追加技能等级表按实例 userSvtId 记账（只查实例自己的表）
@@ -124,7 +132,10 @@ function buildServantProfiles(replaced, servantMeta) {
             levelCap: computeLevelCap(meta, inst),
             np: toInt(inst.treasureDeviceLv1),
             skills: [toInt(inst.skillLv1), toInt(inst.skillLv2), toInt(inst.skillLv3)],
-            appends
+            appends,
+            coins: coinBalances.get(svtId) ?? 0,
+            limitCount: toInt(inst.limitCount),
+            exceedCount: toInt(inst.exceedCount)
         });
     }
     return profileMap;

@@ -41,6 +41,8 @@ module.exports = {
             niceEventJp: '/export/JP/nice_event.json',
             niceEquip: '/export/CN/nice_equip.json',
             niceEquipJp: '/export/JP/nice_equip.json',
+            revivalShops: '/nice/CN/shop/search?type=revivalItem&limit=2000',
+            revivalShopsJp: '/nice/JP/shop/search?type=revivalItem&limit=2000',
             questDetail: '/nice/CN/quest/'
         }
     },

@@ -424,8 +424,44 @@ export function compareValues(valueA, valueB, column) {
     }
 }
 
+// 牵绊等级排序（正序）：
+// 1. 羁绊等级小 → 大
+// 2. 同级时「待开放」优先
+// 3. 同开放状态时，下一级所需牵绊值大的优先
+// 不适用（Infinity/NaN，如未拥有或已满级）始终排在最后，不受方向影响。
+function compareFriendshipRank(a, b, direction) {
+    const rankA = Number(a?.friendshipRank) || 0;
+    const rankB = Number(b?.friendshipRank) || 0;
+    if (rankA !== rankB) {
+        return direction === 'asc' ? rankA - rankB : rankB - rankA;
+    }
+
+    const pendingA = isBondPendingOpen(a);
+    const pendingB = isBondPendingOpen(b);
+    if (pendingA !== pendingB) {
+        const comparison = pendingA ? -1 : 1;
+        return direction === 'asc' ? comparison : -comparison;
+    }
+
+    const nextA = getSortValue(a, 'nextFriendship');
+    const nextB = getSortValue(b, 'nextFriendship');
+    const invalidA = nextA === Infinity || Number.isNaN(nextA);
+    const invalidB = nextB === Infinity || Number.isNaN(nextB);
+    if (invalidA || invalidB) {
+        if (invalidA && invalidB) return 0;
+        return invalidA ? 1 : -1;
+    }
+
+    const comparison = nextB - nextA; // 较大者在前
+    return direction === 'asc' ? comparison : -comparison;
+}
+
 // 通用排序比较器
 export function servantComparator(a, b, column, direction) {
+    if (column === 'friendshipRank') {
+        return compareFriendshipRank(a, b, direction);
+    }
+
     const valueA = getSortValue(a, column);
     const valueB = getSortValue(b, column);
 

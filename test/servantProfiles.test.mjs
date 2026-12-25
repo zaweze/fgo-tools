@@ -169,3 +169,14 @@ test('buildServantProfiles：传入基础数据时附带等级上限', () => {
     assert.equal(p.level, 100);
     assert.equal(p.levelCap, 100);
 });
+
+test('buildServantProfiles：附带从者币余额与再临/圣杯次数', () => {
+    const replaced = makeReplaced({
+        userSvt: [inst({limitCount: '4', exceedCount: '5'})],
+        userSvtCoin: [{svtId: '100100', num: '120'}]
+    });
+    const p = buildServantProfiles(replaced).get('100100');
+    assert.equal(p.coins, 120);
+    assert.equal(p.limitCount, 4);
+    assert.equal(p.exceedCount, 5);
+});

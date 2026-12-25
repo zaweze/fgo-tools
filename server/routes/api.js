@@ -14,6 +14,7 @@ const buildInfo = require('../buildInfo');
 const localConfig = require('../localConfig');
 const {copyLatestToploginData} = require('../downloadServantData');
 const {buildServantProfiles} = require('../servantProfiles');
+const {buildCoinState} = require('../servantCoins');
 const pathPicker = require('../pathPicker');
 
 const router = express.Router();
@@ -339,6 +340,10 @@ let userCache = {
 function invalidateUserDataCaches() {
     servantsCache.data = null;
     jpServantsCache.data = null;
+    coinCache.CN.data = null;
+    coinCache.CN.mtimeSum = 0;
+    coinCache.JP.data = null;
+    coinCache.JP.mtimeSum = 0;
     userCache.data = null;
     userCache.mtime = 0;
     dataVersion++;
@@ -410,6 +415,26 @@ async function getJpServantsMtimeSum() {
         getFileMtime(MARKED_FRIENDSHIP_PATH)
     ]);
     return jpMtime + cnBasicMtime + topMtime + markedMtime;
+}
+
+const REVIVAL_SHOPS_PATH = path.join(config.paths.dataDir, 'revival_shops.json');
+const REVIVAL_SHOPS_JP_PATH = path.join(config.paths.dataDir, 'revival_shops_jp.json');
+const coinCache = {
+    CN: {data: null, mtimeSum: 0},
+    JP: {data: null, mtimeSum: 0}
+};
+
+async function getCoinMtimeSum(server) {
+    const consolidatedPath = server === 'JP'
+        ? JP_CONSOLIDATED_PATH
+        : path.join(config.paths.dataDir, 'consolidated_servants.json');
+    const shopPath = server === 'JP' ? REVIVAL_SHOPS_JP_PATH : REVIVAL_SHOPS_PATH;
+    const [consolidatedMtime, topMtime, shopMtime] = await Promise.all([
+        getFileMtime(consolidatedPath),
+        getFileMtime(TOPLOGIN_PATH),
+        getFileMtime(shopPath)
+    ]);
+    return consolidatedMtime + topMtime + shopMtime;
 }
 
 // toplogin.json 单次 JSON.parse（9MB 约 45ms）：旧的 6 路 JSONStream 并行扫描要 ~3.5s，
@@ -658,6 +683,54 @@ router.get('/servants', async (req, res) => {
     } finally {
         // 无论构建成功还是失败，都要通知等在这儿的并发请求
         if (claimed) releaseBuild(servantsBuild);
+    }
+});
+
+// API 路由 - 从者币规则与用户从者币数据（供后续从者币页面/规划使用）
+// 注意：本接口故意不读取 marked_friendship.json。标记升满 / 按场次增加羁绊 / 羁绊突破只是
+// 图鉴与组队规划用的本地进度模拟；从者币的满绊新增必须按游戏内实际羁绊等级计算，否则标记后
+// 尚未实际获得的羁绊币会被排除在“满绊新增”之外，导致可用从者币总缺口被高估。
+router.get('/servant-coins', async (req, res) => {
+    const server = resolveGameServer(req.query.server);
+    try {
+        const currentMtimeSum = await getCoinMtimeSum(server);
+        if (currentMtimeSum <= 0) {
+            return res.status(404).json({error: '从者币数据尚未准备好'});
+        }
+
+        const cache = coinCache[server];
+        if (cache.data && cache.mtimeSum === currentMtimeSum) {
+            return res.json(cache.data);
+        }
+
+        const consolidatedPath = server === 'JP'
+            ? JP_CONSOLIDATED_PATH
+            : path.join(config.paths.dataDir, 'consolidated_servants.json');
+        const shopPath = server === 'JP' ? REVIVAL_SHOPS_JP_PATH : REVIVAL_SHOPS_PATH;
+        const [parsed, shops] = await Promise.all([
+            readConsolidatedServantsFile(consolidatedPath, server),
+            fsp.readFile(shopPath, 'utf8').then(JSON.parse).catch(() => [])
+        ]);
+
+        let replaced = {};
+        try {
+            const text = await fsp.readFile(TOPLOGIN_PATH, 'utf8');
+            replaced = JSON.parse(text)?.cache?.replaced || {};
+        } catch (err) {
+            // 尚未导入用户数据时仍返回规则与商店主数据
+        }
+
+        const data = buildCoinState({
+            replaced,
+            servants: parsed.servants,
+            revivalShops: Array.isArray(shops) ? shops : []
+        });
+        cache.data = data;
+        cache.mtimeSum = currentMtimeSum;
+        res.json(data);
+    } catch (error) {
+        console.error('读取从者币数据时出错:', error);
+        res.status(500).json({error: '无法获取从者币数据'});
     }
 });
 

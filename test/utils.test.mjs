@@ -109,6 +109,28 @@ test('servantComparator：普通数值列仍按方向排序', () => {
     assert.ok(servantComparator(a, b, 'friendshipRank', 'desc') > 0);
 });
 
+test('servantComparator：牵绊等级同级时待开放优先，再按下一级所需羁绊降序', () => {
+    // 同为 5 级、均为开放状态：下一级所需较大的先排（friendship 越小，剩余越大）
+    const lessRemaining = makeServant({id: 1, rank: 5, exp: 5000});
+    const largerRemaining = makeServant({id: 2, rank: 5, exp: 1000});
+    const asc = [lessRemaining, largerRemaining]
+        .sort((a, b) => servantComparator(a, b, 'friendshipRank', 'asc'));
+    assert.deepEqual(asc.map(s => s.id), [2, 1]);
+
+    // 同为 10 级：待开放（超出开放上限）优先于已开放
+    const pending = makeServant({id: 3, rank: 10, exceed: 0});
+    const open = makeServant({id: 4, rank: 10, exceed: 1, exp: 0});
+    const ascPending = [open, pending]
+        .sort((a, b) => servantComparator(a, b, 'friendshipRank', 'asc'));
+    assert.deepEqual(ascPending.map(s => s.id), [3, 4]);
+
+    // 下一级所需牵绊不适用的从者始终排最后
+    const unowned = makeServant({id: 5, rank: 5, exp: 0, status: '0'});
+    const ascUnowned = [unowned, largerRemaining, lessRemaining]
+        .sort((a, b) => servantComparator(a, b, 'friendshipRank', 'asc'));
+    assert.deepEqual(ascUnowned.map(s => s.id), [2, 1, 5]);
+});
+
 test('servantComparator：从者等级/宝具等级按当前值排序，未拥有或缺档案排最后', () => {
     const low = {...makeServant({id: 1}), profile: {level: 80, np: 1}};
     const high = {...makeServant({id: 2}), profile: {level: 100, np: 5}};

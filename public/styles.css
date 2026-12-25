@@ -75,6 +75,8 @@ body {
     order: 2;
     position: relative;
     z-index: 1; /* 滑动过程中手柄始终压在面板之上 */
+    align-self: flex-start; /* 高度随图标与竖排文字收缩，保持靠上 */
+    height: auto;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -461,8 +463,7 @@ h1 {
     width: 1%;
 }
 
-.servant-table th:nth-child(11), /* 下一级所需牵绊 */
-.servant-table td:nth-child(11) /* 下一级所需牵绊 */
+.servant-table td:nth-child(11) /* 牵绊进度菱形 */
 {
     width: 1%;
     white-space: nowrap;
@@ -1272,6 +1273,301 @@ h1 {
     border-radius: 8px;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
     overflow: visible;
+}
+
+/* 个人数据规划页（主标签页第三项） */
+.personal-data-panel {
+    display: none;
+}
+
+.personal-data-panel.active {
+    display: block;
+}
+
+.personal-data-panel-content {
+    width: 100%;
+    max-width: 1400px;
+    margin: 0 auto;
+    background-color: white;
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+    overflow: visible;
+}
+
+.personal-data-subtabs {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 20px;
+    background-color: #f8f9fa;
+    border-bottom: 1px solid #dee2e6;
+    border-radius: 8px 8px 0 0;
+}
+
+.personal-data-subtab {
+    background: #e9ecef;
+    border: 1px solid #ced4da;
+    border-radius: 4px;
+    padding: 6px 16px;
+    font-size: 13px;
+    font-weight: bold;
+    color: #495057;
+    cursor: pointer;
+    font-family: inherit;
+    transition: all 0.2s ease;
+}
+
+.personal-data-subtab:hover:not(.active) {
+    background: #dee2e6;
+}
+
+.personal-data-subtab.active {
+    background: #007bff;
+    border-color: #007bff;
+    color: #fff;
+}
+
+.personal-data-subpanel {
+    min-height: 160px;
+    padding: 20px;
+}
+
+.coin-planning-assume-max-bond,
+.coin-planning-apply-filter {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 10px;
+    color: #495057;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.coin-planning-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    margin-bottom: 10px;
+}
+
+.coin-planning-priority {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    color: #495057;
+    font-size: 13px;
+}
+
+.coin-planning-priority label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+}
+
+.coin-planning-target-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.coin-planning-target {
+    padding: 2px 4px;
+    border: 1px solid #ced4da;
+    border-radius: 4px;
+    background: #fff;
+    color: #495057;
+    font-family: inherit;
+    font-size: 13px;
+}
+
+.coin-planning-target-unit {
+    color: #6c757d;
+    font-size: 12px;
+}
+
+.coin-planning-summary {
+    color: #6c757d;
+    font-size: 12px;
+}
+
+.coin-planning-note {
+    margin-bottom: 12px;
+    color: #868e96;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.coin-advice-intro {
+    margin: 0;
+    padding: 8px 12px;
+    border-bottom: 1px solid #f0e0c0;
+    background: #fff7e6;
+    color: #9a5b00;
+    font-size: 14px;
+    font-weight: bold;
+}
+
+.coin-advice {
+    margin-bottom: 24px;
+    border: 1px solid #dee2e6;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #fff;
+}
+
+.coin-advice-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 8px 12px;
+    background: #f8f9fa;
+    border-bottom: 1px solid #dee2e6;
+}
+
+.coin-advice-tab {
+    padding: 5px 12px;
+    border: none;
+    border-radius: 4px;
+    background: none;
+    color: #495057;
+    font-size: 13px;
+    font-weight: bold;
+    font-family: inherit;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.coin-advice-tab:hover:not(.active) {
+    background: #e9ecef;
+}
+
+.coin-advice-tab.active {
+    background: #007bff;
+    color: #fff;
+}
+
+.coin-advice-panel {
+    padding: 12px 14px;
+}
+
+.coin-advice-shop {
+    background: #fffaf0;
+}
+
+.coin-advice-append {
+    background: #f4f9ff;
+}
+
+.coin-advice-panel-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    margin-bottom: 6px;
+    color: #495057;
+    font-size: 13px;
+}
+
+.coin-advice-panel-head .is-short {
+    color: #b02a37;
+    font-weight: bold;
+}
+
+.coin-advice-warning {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: #fde8e8;
+    color: #b02a37;
+    font-weight: bold;
+}
+
+.coin-advice-note {
+    margin-bottom: 8px;
+    color: #868e96;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.coin-advice-table-wrap {
+    max-height: 320px;
+    overflow: auto;
+    background: #fff;
+}
+
+.coin-advice-table-wrap thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+}
+
+.coin-planning-table-wrap {
+    overflow-x: auto;
+}
+
+.coin-planning-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+.coin-planning-table th {
+    padding: 8px 10px;
+    border-bottom: 2px solid #dee2e6;
+    background: #f8f9fa;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.coin-planning-table td {
+    padding: 6px 10px;
+    border-bottom: 1px solid #e9ecef;
+    white-space: nowrap;
+}
+
+.coin-planning-table th:not(:first-child),
+.coin-planning-table td:not(:first-child) {
+    text-align: right;
+}
+
+.coin-planning-table tr:nth-child(even) {
+    background: #f8f9fa;
+}
+
+.coin-planning-table tr:hover {
+    background: #e9ecef;
+}
+
+.coin-planning-collection {
+    margin-right: 4px;
+    color: #868e96;
+    font-size: 12px;
+}
+
+.coin-planning-result {
+    font-weight: bold;
+}
+
+.coin-planning-message {
+    padding: 24px;
+    color: #6c757d;
+    text-align: center;
+}
+
+.coin-planning-message.is-error {
+    color: #b02a37;
+}
+
+.coin-planning-empty {
+    padding: 20px !important;
+    color: #6c757d;
+    text-align: center !important;
 }
 
 .team-bond-panel-header {
