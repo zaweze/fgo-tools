@@ -258,6 +258,7 @@ const slotPlans = Array.from({length: 6}, () => ({
 
 // 面板选项 localStorage 持久化状态
 const PLANNER_STATE_KEY = 'fgo-tools.plannerState.v1';
+const PLANNER_STATE_VERSION = 2;
 const PLANNER_STATE_SECTION_IDS = [
     'grand-class-section',
     'global-constraint-section',
@@ -2499,7 +2500,7 @@ function readCurrentEventSelection() {
 }
 
 function saveCurrentEventSelectionForServer() {
-    const state = loadPlannerPersistedState() || {version: 1};
+    const state = loadPlannerPersistedState() || {version: PLANNER_STATE_VERSION};
     const eventsByServer = {...(state.eventsByServer || {})};
     eventsByServer[getPersistedServerKey()] = readCurrentEventSelection();
     writePlannerPersistedState({...state, eventsByServer});
@@ -2546,13 +2547,17 @@ function savePlannerPersistedStateNow() {
         if (section) sections[id] = section.classList.contains('collapsed');
     });
 
-    const readCEChips = side => getCEConstraintChips(side).map(chip => ({
-        kind: chip.dataset.ceKind,
-        id: chip.dataset.ceId,
-        state: chip.dataset.state
-    }));
+    // 只保存用户手动添加的礼装约束；来自槽位固定的礼装由 slots 负责恢复和重建，
+    // 以免刷新后变成普通必选约束、无法随槽位清除。
+    const readCEChips = side => getCEConstraintChips(side)
+        .filter(chip => chip.dataset.userConstraint === '1')
+        .map(chip => ({
+            kind: chip.dataset.ceKind,
+            id: chip.dataset.ceId,
+            state: chip.dataset.state
+        }));
     const state = {
-        version: 1,
+        version: PLANNER_STATE_VERSION,
         globalChecks,
         numberInputs,
         traitChecks,
@@ -2654,6 +2659,22 @@ function normalizeSavedSlotPlan(saved) {
         plan.ce2 = normalizeSavedCELock(saved.ce2, 'support');
     }
     return plan;
+}
+
+// v1 状态曾把槽位固定礼装一并写入礼装约束；恢复时排除这些条目，由槽位计划重建。
+function collectSavedSlotCEKeys(state, side) {
+    const keys = new Set();
+    for (const saved of (Array.isArray(state?.slots) ? state.slots : [])) {
+        const planSide = saved?.role === 'support' ? 'support' : 'own';
+        if (planSide !== side) continue;
+        for (const field of ['ce', 'ce2']) {
+            const lock = saved?.[field];
+            if (lock && lock.kind === 'bond' && typeof lock.key === 'string' && lock.key) {
+                keys.add(lock.key);
+            }
+        }
+    }
+    return keys;
 }
 
 function initPlannerPersistence() {
@@ -2758,8 +2779,15 @@ window.restorePlannerPersistedState = function() {
             if (svt && entry.formKey) addConstraintFormChip(svt, entry.formKey);
         }
         const addSavedCEChips = (side, entries) => {
+            // 旧版本没有区分用户约束与槽位固定礼装，恢复时按槽位计划去重；
+            // 新版本只保存用户约束，即使同 key 同时被槽位固定也必须保留用户约束属性。
+            const legacySlotKeys = !(Number(state.version) >= PLANNER_STATE_VERSION)
+                ? collectSavedSlotCEKeys(state, side)
+                : new Set();
             for (const entry of (entries || [])) {
                 if (!entry || (entry.state !== 'required' && entry.state !== 'excluded')) continue;
+                const key = `${entry.kind}:${entry.id}`;
+                if (entry.state === 'required' && legacySlotKeys.has(key)) continue;
                 const ce = entry.kind === 'universal'
                     ? {type: 'universal', universalType: entry.id}
                     : {type: 'trait', trait: entry.id};
