@@ -2,6 +2,13 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [1.3.1] - 2026-12-26
+
+### Fixed
+
+- 修复普通模式在刷新页面或新建 Worker 后首次计算可能长时间卡顿的问题：将 DP 单行状态转移提取为独立函数，消除巨型闭包触发的 V8 OSR 反复反优化；带 15 绊 provider 的账号场景首次计算从 34–60 秒以上降至约 1–1.5 秒。
+- 修复刷新页面后槽位固定礼装被当作普通必选礼装重复约束的问题：槽位礼装只保留在槽位状态中，恢复旧版规划器状态时忽略与槽位锁重复的必选礼装条目。
+
 ## [1.3.0] - 2026-12-25
 
 ### Added
@@ -74,3 +81,4 @@
 [1.1.0]: https://github.com/zaweze/fgo-tools/releases/tag/v1.1.0
 [1.2.0]: https://github.com/zaweze/fgo-tools/releases/tag/v1.2.0
 [1.3.0]: https://github.com/zaweze/fgo-tools/releases/tag/v1.3.0
+[1.3.1]: https://github.com/zaweze/fgo-tools/releases/tag/v1.3.1

@@ -100,11 +100,23 @@ jobs:
             if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           }
 
+      - name: 生成 Release 说明
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          $changelog = Get-Content -Path CHANGELOG.md -Raw -Encoding utf8
+          $pattern = '(?ms)^## \[' + [regex]::Escape($version) + '\][^\r\n]*\r?\n(.*?)(?=^## \[|\z)'
+          $match = [regex]::Match($changelog, $pattern)
+          if (-not $match.Success) { throw "CHANGELOG.md 中未找到 $version 的发布说明" }
+          $notes = $match.Groups[1].Value.Trim()
+          if (-not $notes) { throw "CHANGELOG.md 中 $version 的发布说明为空" }
+          Set-Content -Path release-notes.md -Value $notes -Encoding utf8
+
       - name: 创建 GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}
-          generate_release_notes: true
+          body_path: release-notes.md
           files: |
             dist/fgo-tools-v*-win-x64.7z
             dist/fgo-tools-v*-win-x64.zip

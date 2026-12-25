@@ -110,6 +110,7 @@ $exe = "dist/fgo-tools-v1.1.0-win-x64/fgo-tools.exe"
    - `npm run build:sea`、`npm run build:portable`
    - 校验 exe 的 `ProductName`、`FileVersion`、`OriginalFilename` 与 `--version` 输出
    - 启动 SEA 单 exe 做 `/api/version` 冒烟测试
+   - 从 `CHANGELOG.md` 提取当前版本的条目生成 Release 说明，并作为 Release 正文上传（不再使用 GitHub 自动生成的 Full Changelog）
     - 通过 `softprops/action-gh-release` 创建 GitHub Release，上传：
       - `dist/fgo-tools-vX.Y.Z-win-x64.7z`
       - `dist/fgo-tools-vX.Y.Z-win-x64.zip`

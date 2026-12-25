@@ -33,10 +33,32 @@ node test/bench-optimizer.mjs --mode pillar --batched --batchsize 512 --workers 
 - **精确前后排 DP（exactT，默认）**：状态增加 `frontUsed`，按 `supportPos` 分别 DP；前排增量按真实双层 floor/direct 计算，必选/provider 槽锁作为常数项。可达前排只遍历 `frontUsed <= 必选前排数 + 已选收益位`；精确模式跳过未加权前缀。
 - **Worker 数控制**：exactT 状态表较大，页面在 exactT 模式下最多使用 2 个 DP Worker；柱子战实测 4 Worker 明显更慢。
 - **跨计算 Worker 池**：页面最多保留 2 个同版本 Worker 复用，避免每次计算新建 Worker 触发模块重新解析与 V8 JIT 重新编译造成的偶发长耗时；连续 12 次普通模式浏览器实测 `__lastCalcMs` 约 225–456ms，未再出现 7–8s 抖动。
+- **DP 热循环拆分**：将单行状态转移提取为 `evolveRow`，消除巨型闭包在冷 Worker 首次计算时的反复 OSR 反优化；详见下文「普通模式首次计算卡顿（V8 OSR 反优化，已修复）」。
+
+## 普通模式首次计算卡顿（V8 OSR 反优化，已修复）
+
+**现象**：刷新页面或新建 Worker 后首次在普通模式点击计算时，若候选池包含 15 绊 provider（如 `ownedUpgradableOr15`）且礼装组合较多，可能持续数十秒不出结果；此时切到戴冠战算一次再切回普通模式，普通模式就很快完成。热 Worker 复算同一配置约 0.6s，说明不是数据规模导致。
+
+**定位**：
+
+- 全新 Chrome profile 实测，普通模式首次计算曾持续 34–60s+。
+- 在带 15 绊 provider 的账号场景下，用 V8 `--trace-opt --trace-deopt` 跑普通模式基准，`runDPOptimize` 单次计算触发 **145,461 次** `exit from OSR'd inner loop`。
+- 根因是 `runDPOptimize` 巨型闭包（字节码约 2.1 万字节）中的可达 Cost 内层循环依赖 V8 OSR；循环每次退出/重新进入都会触发反优化和再次优化，冷 Worker 首次计算因此异常慢。热 Worker 复用优化后的代码后恢复正常，所以此前 Worker 池修复能掩盖问题、刷新页面后又复发。
+
+**修复**：在 `public/optimal-bond-worker.js` 中将单行 DP 转移（Cost 循环、take 与 rank 插入）提取为辅助函数 `evolveRow`，让热循环由小函数执行并正常进入 JIT，避免巨型函数反复 OSR 优化/反优化。
+
+**效果**（同一普通模式 provider 场景）：
+
+- `runDPOptimize` deopt：145,461 → 1,127；`evolveRow` 仅 1 次。
+- Node 基准 `calcMs`：冷算 25,014ms → 3,871ms；热算约 10.5s → 587ms；`topScores` 保持不变。
+- 两个全新 Chrome profile 普通模式首次计算：34–60s+ → **1,066ms / 1,431ms**，页面正常返回 top5。
+- 全量测试 208 项通过。
+
+> 说明：上述基准额外启用了带 15 绊 provider 的候选筛选并关闭 `FSNServant` 特性礼装，以复现该账号场景；与上文默认基准场景（无 15 绊 provider）不同。
 
 ## 正确性与验证
 
-- 全量 `node --test "test/**/*.test.mjs"`：**127 项通过**。
+- 全量 `node --test "test/**/*.test.mjs"`：**208 项通过**。
 - 小规模随机 120 组配置与独立暴力枚举 `T` 一致，覆盖 `baseBond=1/10/100/999/1000/4748`、肖像 `direct`、15 绊辐射、位次倍率、位图/稠密路径。
 - 默认数据普通/戴冠/柱子战 top5 与 k-best 版本一致；浏览器普通模式验证 `__scoreMismatch` 为空。
 - 必选从者、必选/provider 槽锁场景已覆盖；页面槽位锁定会进入 `requiredServantIds`。

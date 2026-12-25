@@ -3166,22 +3166,8 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                                         choiceBufs[b].fill(-1);
                                     }
                                     const choiceBuf = choiceBufs[b];
-                                    for (let mask = 0; mask < dpMaskCount; mask++) {
-                                        const maskRowBase = mask * dpRowsPerMask;
-                                        for (let rUsed = 0; rUsed <= targetR; rUsed++) {
-                                            const rRowBase = maskRowBase + rUsed * dpRowsPerR;
-                                            for (let g = 0; g <= gStateMax; g++) {
-                                                const gRowBase = rRowBase + g * usedSlotsRows;
-                                                const budget = budgetByG[g];
-                                                for (let usedSlots = 0; usedSlots <= earnerSlots; usedSlots++) {
-                                                const maxTake = Math.min(items.length, earnerSlots - usedSlots);
-                                                    const maxReachableFront = exactObjective
-                                                        ? Math.min(frontUsedLimit, exactInitialFrontMax + usedSlots)
-                                                        : 0;
-                                                    for (let frontUsed = 0; frontUsed <= maxReachableFront; frontUsed++) {
-                                                        const rowId = gRowBase + usedSlots * frontStateDim + frontUsed;
-                                                        const row = rowId * stride;
-                                                        const bitsBase = bitRowBase[rowId];
+                                    // 单独提取单行 DP 转移，避免巨型函数反复 OSR 优化/反优化。
+                                    const evolveRow = (mask, rUsed, g, usedSlots, frontUsed, row, bitsBase, budget, maxTake) => {
                                                         let wordIndex = 0;
                                                         let bits = 0;
                                                         let denseCost = 0;
@@ -3280,6 +3266,24 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                                                             }
                                                         }
                                                     }
+                                    };
+                                    for (let mask = 0; mask < dpMaskCount; mask++) {
+                                        const maskRowBase = mask * dpRowsPerMask;
+                                        for (let rUsed = 0; rUsed <= targetR; rUsed++) {
+                                            const rRowBase = maskRowBase + rUsed * dpRowsPerR;
+                                            for (let g = 0; g <= gStateMax; g++) {
+                                                const gRowBase = rRowBase + g * usedSlotsRows;
+                                                const budget = budgetByG[g];
+                                                for (let usedSlots = 0; usedSlots <= earnerSlots; usedSlots++) {
+                                                const maxTake = Math.min(items.length, earnerSlots - usedSlots);
+                                                    const maxReachableFront = exactObjective
+                                                        ? Math.min(frontUsedLimit, exactInitialFrontMax + usedSlots)
+                                                        : 0;
+                                                    for (let frontUsed = 0; frontUsed <= maxReachableFront; frontUsed++) {
+                                                        const rowId = gRowBase + usedSlots * frontStateDim + frontUsed;
+                                                        const row = rowId * stride;
+                                                        const bitsBase = bitRowBase[rowId];
+                                                        evolveRow(mask, rUsed, g, usedSlots, frontUsed, row, bitsBase, budget, maxTake);
                                                 }
                                             }
                                         }
