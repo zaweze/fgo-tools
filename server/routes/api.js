@@ -13,6 +13,7 @@ const {parseConsolidatedServants, isConsolidatedServantsCurrent} = require('../d
 const buildInfo = require('../buildInfo');
 const localConfig = require('../localConfig');
 const {copyLatestToploginData} = require('../downloadServantData');
+const {buildServantProfiles} = require('../servantProfiles');
 const pathPicker = require('../pathPicker');
 
 const router = express.Router();
@@ -83,19 +84,6 @@ function sendCaptureError(res, error) {
 // 数据类接口允许浏览器重验证：内容未变时直接 304 复用本地副本，省掉整包重传
 function allowRevalidation(res) {
     res.setHeader('Cache-Control', 'no-cache');
-}
-
-// 流式解析大 JSON 里的一个数组字段：内存占用与文件大小无关
-function parseJsonStreamItems(filePath, jsonPath, onItem) {
-    return new Promise((resolve, reject) => {
-        const stream = fs.createReadStream(filePath, {encoding: 'utf8'});
-        const parser = JSONStream.parse(jsonPath);
-        parser.on('data', onItem);
-        parser.on('end', resolve);
-        parser.on('error', reject);
-        stream.on('error', reject);
-        stream.pipe(parser);
-    });
 }
 
 // 本地关卡名称缓存文件
@@ -424,28 +412,34 @@ async function getJpServantsMtimeSum() {
     return jpMtime + cnBasicMtime + topMtime + markedMtime;
 }
 
-async function readUserServantOverlay() {
+// toplogin.json 单次 JSON.parse（9MB 约 45ms）：旧的 6 路 JSONStream 并行扫描要 ~3.5s，
+// 且这里本来就需要同一次读取里的多个数组，一次解析反而更快更简单。
+// 返回 {collectionMap, grandSet, profileMap}；文件不存在时三个都是空的。
+// servantMeta 为 svtId → 从者基础数据的映射，用于计算等级上限。
+async function readUserServantOverlay(servantMeta) {
     const collectionMap = new Map();
     const grandSet = new Set();
+    let profileMap = new Map();
     const hasToplogin = await getFileMtime(TOPLOGIN_PATH) > 0;
     if (hasToplogin) {
-        await Promise.all([
-            parseJsonStreamItems(TOPLOGIN_PATH, ['cache', 'replaced', 'userSvtCollection', true], function (item) {
-                collectionMap.set(String(item.svtId), {
-                    friendship: Number(item.friendship) || 0,
-                    friendshipRank: Number(item.friendshipRank) || 0,
-                    friendshipExceedCount: Number(item.friendshipExceedCount) || 0,
-                    status: String(item.status || '0')
-                });
-            }),
-            parseJsonStreamItems(TOPLOGIN_PATH, ['cache', 'replaced', 'userSvtGrand', true], function (item) {
-                if (item.grandSvt === 1 || item.grandSvt === '1') {
-                    grandSet.add(String(item.svtId));
-                }
-            })
-        ]);
+        const text = await fsp.readFile(TOPLOGIN_PATH, 'utf8');
+        const replaced = JSON.parse(text)?.cache?.replaced || {};
+        for (const item of replaced.userSvtCollection || []) {
+            collectionMap.set(String(item.svtId), {
+                friendship: Number(item.friendship) || 0,
+                friendshipRank: Number(item.friendshipRank) || 0,
+                friendshipExceedCount: Number(item.friendshipExceedCount) || 0,
+                status: String(item.status || '0')
+            });
+        }
+        for (const item of replaced.userSvtGrand || []) {
+            if (item.grandSvt === 1 || item.grandSvt === '1') {
+                grandSet.add(String(item.svtId));
+            }
+        }
+        profileMap = buildServantProfiles(replaced, servantMeta);
     }
-    return {collectionMap, grandSet};
+    return {collectionMap, grandSet, profileMap};
 }
 
 // 日服从者：使用 JP 独立 consolidated 数据，名称优先映射到国服译名；
@@ -484,12 +478,13 @@ async function handleJpServants(req, res) {
         }
 
         console.log('API: 🔄 重新读取并构建 JP 从者数据缓存...');
-        const [jpParsed, basicCnData, overlay] = await Promise.all([
+        const [jpParsed, basicCnData] = await Promise.all([
             readConsolidatedServantsFile(JP_CONSOLIDATED_PATH, 'JP'),
-            fsp.readFile(CN_BASIC_SERVANT_PATH, 'utf8').then(JSON.parse).catch(() => []),
-            readUserServantOverlay()
+            fsp.readFile(CN_BASIC_SERVANT_PATH, 'utf8').then(JSON.parse).catch(() => [])
         ]);
         const jpData = jpParsed.servants;
+        const jpServantMeta = new Map((jpData || []).map(servant => [String(servant.id), servant]));
+        const overlay = await readUserServantOverlay(jpServantMeta);
         const cnNameMap = new Map((basicCnData || []).map(servant => [String(servant.id), servant.name]));
         const markedData = await readMarkedData();
         const finalServantsData = (jpData || []).map(servant => {
@@ -514,7 +509,9 @@ async function handleJpServants(req, res) {
                 status: String(user?.status || '0'),
                 isGrandSvt: overlay.grandSet.has(id),
                 isMarkedUpgrade,
-                isMarkedExceed: Number(markedInfo?.friendshipExceedCount || 0) > Number(user?.friendshipExceedCount || 0)
+                isMarkedExceed: Number(markedInfo?.friendshipExceedCount || 0) > Number(user?.friendshipExceedCount || 0),
+                // 从者等级/宝具/主动技能/追加技能（国服账号数据，日服独占从者为 null）
+                profile: overlay.profileMap.get(id) || null
             };
         });
 
@@ -582,32 +579,11 @@ router.get('/servants', async (req, res) => {
             return res.status(500).json({error: '从者基础数据未准备好，请检查服务器启动状态'});
         }
 
-        // 2. 从 toplogin 数据中提取 userSvtCollection (用户从者数据) 与 userSvtGrand (冠位从者设定数据)
-        const userSvtCollectionMap = new Map();
-        const grandSvtSet = new Set();
-        const toploginDataPath = path.join(config.paths.dataDir, 'toplogin.json');
-        
-        // 检查 toplogin.json 是否存在
-        const hasToplogin = await getFileMtime(toploginDataPath) > 0;
-        
-        if (hasToplogin) {
-            // 两个数组互不依赖：并行读两路流，避免串行解析把重建耗时翻倍
-            await Promise.all([
-                parseJsonStreamItems(toploginDataPath, ['cache', 'replaced', 'userSvtCollection', true], function (item) {
-                    userSvtCollectionMap.set(item.svtId, {
-                        friendship: Number(item.friendship) || 0,
-                        friendshipRank: Number(item.friendshipRank) || 0,
-                        friendshipExceedCount: Number(item.friendshipExceedCount) || 0,
-                        status: String(item.status || '0')
-                    });
-                }),
-                parseJsonStreamItems(toploginDataPath, ['cache', 'replaced', 'userSvtGrand', true], function (item) {
-                    if (item.grandSvt === 1 || item.grandSvt === '1') {
-                        grandSvtSet.add(item.svtId.toString());
-                    }
-                })
-            ]);
-        }
+        // 2. 从 toplogin 数据中提取用户从者数据（持有/牵绊/冠位）与个体档案（等级/宝具/技能）
+        const servantMetaMap = new Map(consolidatedServants.map(servant => [String(servant.id), servant]));
+        const overlay = await readUserServantOverlay(servantMetaMap);
+        const userSvtCollectionMap = overlay.collectionMap;
+        const grandSvtSet = overlay.grandSet;
 
         const markedData = await readMarkedData();
         // 只记录本轮判定为过期的 id：写回时按 id 删除，避免整文件覆盖掉期间新增的标记
@@ -640,7 +616,9 @@ router.get('/servants', async (req, res) => {
                 status: String(userSvtCollection?.status || '0'),
                 isGrandSvt: grandSvtSet.has(servant.id.toString()),
                 isMarkedUpgrade: isMarkedUpgrade,
-                isMarkedExceed: Number(markedInfo?.friendshipExceedCount || 0) > Number(userSvtCollection?.friendshipExceedCount || 0)
+                isMarkedExceed: Number(markedInfo?.friendshipExceedCount || 0) > Number(userSvtCollection?.friendshipExceedCount || 0),
+                // 从者等级/宝具/主动技能/追加技能
+                profile: overlay.profileMap.get(servant.id.toString()) || null
                 // bondGrowth 和 traitAdd 等已经在 consolidated_servants.json 中了
             };
         });

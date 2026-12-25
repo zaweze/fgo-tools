@@ -1030,6 +1030,13 @@ async function generateConsolidatedData(basicServants, extraTraits, fullServants
             // 2. 读取并合并 bondGrowth (来自全量从者数据)
             const detailData = fullServantMap.get(servantId);
             mergedServant.bondGrowth = detailData?.bondGrowth || [];
+            // 等级上限所需数据：再临阶段对应的上限、满破上限，以及圣杯加算用的原始稀有度
+            if (detailData) {
+                if (detailData.lvMax != null) mergedServant.lvMax = detailData.lvMax;
+                const ascLvMax = detailData.ascensionAdd?.lvMax?.ascension;
+                if (ascLvMax) mergedServant.ascensionLvMax = ascLvMax;
+                if (detailData.rarity != null) mergedServant.grailRarity = detailData.rarity;
+            }
 
             // 3. 形态（再临/灵衣）的完整特性与 Cost，供优化器按形态计算
             const forms = buildServantForms(servant, detailData, nowSeconds);

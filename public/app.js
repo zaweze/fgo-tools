@@ -229,7 +229,9 @@ function initApp() {
         tab.addEventListener('click', () => switchMainPage(tab.dataset.page));
     });
     syncPageTabsStickyOffset();
+    syncEventsDockTop();
     window.addEventListener('resize', syncPageTabsStickyOffset);
+    window.addEventListener('resize', syncEventsDockTop);
 
     initServerSwitches();
 
@@ -303,6 +305,36 @@ function initApp() {
             refreshEventVisibility();
             savePersistedAppState();
         });
+    }
+
+    // 右侧活动停靠栏：默认向右折叠，鼠标移上手柄/面板时展开，离开后合上
+    const eventsDock = document.getElementById('events-dock');
+    const eventsDockToggle = document.getElementById('events-dock-toggle');
+    if (eventsDock && eventsDockToggle) {
+        const setEventsDockOpen = (open) => {
+            eventsDock.dataset.open = String(open);
+            eventsDockToggle.setAttribute('aria-expanded', String(open));
+        };
+        let closeTimer = null;
+        const openEventsDock = () => {
+            if (closeTimer) {
+                clearTimeout(closeTimer);
+                closeTimer = null;
+            }
+            setEventsDockOpen(true);
+        };
+        const closeEventsDock = () => {
+            if (closeTimer) clearTimeout(closeTimer);
+            // 留一点延迟，鼠标从手柄移向刚展开的面板时不会闪烁
+            closeTimer = setTimeout(() => {
+                closeTimer = null;
+                // 指针已落入刚滑出的面板时保持展开
+                if (eventsDock.matches(':hover')) return;
+                setEventsDockOpen(false);
+            }, 250);
+        };
+        eventsDock.addEventListener('mouseenter', openEventsDock);
+        eventsDock.addEventListener('mouseleave', closeEventsDock);
     }
 
     window.addEventListener('pagehide', savePersistedAppState);
@@ -1392,6 +1424,43 @@ function updateFilterSummary() {
     filterSummary.textContent = summary;
 }
 
+// 技能单元格：上行 3 个主动技能等级（恒为 1~10，如 1/10/5），下行 5 个追加技能
+// （需从者币解锁，未解锁显示 -，如 -/1/5/-/10）；数据来自 toplogin 的 profile 字段
+function formatSkillLevel(value) {
+    if (value == null) return '<span class="skill-slot skill-empty">-</span>';
+    const level = Number(value);
+    const cls = level === 10 ? 'skill-slot skill-value skill-max'
+        : level === 9 ? 'skill-slot skill-value skill-high'
+            : 'skill-slot skill-value';
+    return `<span class="${cls}">${value}</span>`;
+}
+
+function buildSkillCellHTML(servant, isOwned) {
+    if (!isOwned || !servant.profile) return '-';
+    const {skills, appends} = servant.profile;
+    const activeRow = Array.isArray(skills) && skills.every(v => v != null)
+        ? skills.map(formatSkillLevel).join('/')
+        : '-';
+    const appendRow = Array.isArray(appends)
+        ? appends.map(formatSkillLevel).join('/')
+        : '-';
+    return `<div class="skill-line skill-active" title="主动技能等级">${activeRow}</div>`
+        + `<div class="skill-line skill-append" title="追加技能等级（未解锁为 -）">${appendRow}</div>`;
+}
+
+// 从者等级：当前等级/等级上限
+function buildLevelCellText(profile, isOwned) {
+    if (!isOwned || !profile || profile.level == null) return '-';
+    const current = `<span class="svt-current-value">${profile.level}</span>`;
+    return profile.levelCap != null ? `${current}/${profile.levelCap}` : current;
+}
+
+// 宝具等级：宝具等级/5
+function buildNpCellText(profile, isOwned) {
+    if (!isOwned || !profile || profile.np == null) return '-';
+    return `<span class="svt-current-value">${profile.np}</span>/5`;
+}
+
 // 显示指定页的数据
 function showPage(page) {
     const loadingElement = document.getElementById('loading');
@@ -1424,6 +1493,9 @@ function showPage(page) {
                         <th onclick="sortTable('className')" id="sort-header-className" class="sortable">职阶<span class="sort-indicator"></span></th>
                         <th onclick="sortTable('rarity')" id="sort-header-rarity" class="sortable">稀有度<span class="sort-indicator"></span></th>
                         <th>灵衣</th>
+                        <th onclick="sortTable('level')" id="sort-header-level" class="sortable">从者等级<span class="sort-indicator"></span></th>
+                        <th onclick="sortTable('np')" id="sort-header-np" class="sortable">宝具等级<span class="sort-indicator"></span></th>
+                        <th>技能</th>
                         <th onclick="sortTable('friendshipRank')" id="sort-header-friendshipRank" class="sortable" colspan="2">牵绊等级<span class="sort-indicator"></span></th>
                         <th onclick="sortTable('nextFriendship')" id="sort-header-nextFriendship" class="sortable">下一级所需牵绊<span class="sort-indicator"></span></th>
                     </tr>
@@ -1547,6 +1619,9 @@ function showPage(page) {
                 return stars;
             })()}</td>
                     <td><div class="costume-list">${costumeList}</div></td>
+                    <td class="svt-level-cell">${buildLevelCellText(servant.profile, isOwned)}</td>
+                    <td class="svt-level-cell">${buildNpCellText(servant.profile, isOwned)}</td>
+                    <td class="svt-skill-cell">${buildSkillCellHTML(servant, isOwned)}</td>
                     <td>${isOwned ? `${bond.level}<br>${bond.status}${servant.isMarkedUpgrade ? '<br><span class="marked-badge">已标记</span>' : ''}${servant.isMarkedExceed ? '<br><span class="marked-badge" title="本地标记的羁绊上限突破">已突破</span>' : ''}` : '-'}</td>
                     <td>${isOwned ? bond.diamonds : '-'}</td>
                     <td style="white-space: nowrap;">${bondAction}</td>
@@ -1735,12 +1810,22 @@ function switchMainPage(page) {
     if (plannerPanel) plannerPanel.classList.toggle('active', target === 'planner');
 }
 
-// 让规划页标题栏悬停在顶部大标签页下方，标签换行时也能同步高度
+// 让规划页标题栏悬停在「顶部固定 header + 大标签页」下方，标签换行时也能同步高度
 function syncPageTabsStickyOffset() {
+    const header = document.querySelector('.codex-header');
     const tabs = document.querySelector('.page-tabs');
     if (!tabs) return;
-    const height = Math.ceil(tabs.getBoundingClientRect().height);
+    const headerHeight = header ? header.getBoundingClientRect().height : 0;
+    const height = Math.ceil(headerHeight + tabs.getBoundingClientRect().height);
     document.documentElement.style.setProperty('--page-tabs-sticky-height', `${height}px`);
+}
+
+// 活动停靠栏固定在 codex-header 正下方并撑满剩余视口高度
+function syncEventsDockTop() {
+    const header = document.querySelector('.codex-header');
+    if (!header) return;
+    const top = Math.ceil(header.getBoundingClientRect().height);
+    document.documentElement.style.setProperty('--events-dock-top', `${top}px`);
 }
 
 // 暴露刷新数据方法至全局，供组队规划器同步使用

@@ -29,9 +29,14 @@
     <button type="button" class="page-tab" id="main-tab-planner" role="tab" aria-controls="team-bond-panel" aria-selected="false" data-page="planner">组队牵绊规划</button>
 </nav>
 
-<div class="app-layout" id="codex-view" role="tabpanel" aria-labelledby="main-tab-codex">
-    <aside class="sidebar-events">
-        <h2>进行中的活动</h2>
+<!-- 进行中的活动：独立于大标签页的右侧停靠栏，默认向右折叠 -->
+<aside class="events-dock" id="events-dock" data-open="false">
+    <button type="button" class="events-dock-handle" id="events-dock-toggle"
+            aria-expanded="false" aria-controls="events-dock-panel">
+        <span class="events-dock-handle-icon" aria-hidden="true"></span>
+        <span class="events-dock-handle-text">进行中的活动</span>
+    </button>
+    <div class="events-dock-panel" id="events-dock-panel">
         <div class="event-filter-option" style="margin-bottom: 10px;">
             <label class="checkbox-label" for="filter-bond-only" style="font-size: 12px; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; user-select: none;">
                 <input type="checkbox" id="filter-bond-only">
@@ -41,8 +46,10 @@
         <div class="events-list" id="events-list">
             <div class="no-events">加载活动中...</div>
         </div>
-    </aside>
+    </div>
+</aside>
 
+<div class="app-layout" id="codex-view" role="tabpanel" aria-labelledby="main-tab-codex">
     <!-- 右侧主体内容 -->
     <main class="main-content">
         <!-- 筛选器 -->

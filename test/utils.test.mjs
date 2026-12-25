@@ -109,6 +109,25 @@ test('servantComparator：普通数值列仍按方向排序', () => {
     assert.ok(servantComparator(a, b, 'friendshipRank', 'desc') > 0);
 });
 
+test('servantComparator：从者等级/宝具等级按当前值排序，未拥有或缺档案排最后', () => {
+    const low = {...makeServant({id: 1}), profile: {level: 80, np: 1}};
+    const high = {...makeServant({id: 2}), profile: {level: 100, np: 5}};
+    const unowned = {...makeServant({id: 3, status: '0'}), profile: {level: 120, np: 5}};
+    const noProfile = {...makeServant({id: 4}), profile: null};
+    const list = [high, unowned, low, noProfile];
+
+    const ascLevel = [...list].sort((a, b) => servantComparator(a, b, 'level', 'asc'));
+    assert.deepEqual(ascLevel.map(s => s.id), [1, 2, 3, 4]);
+    const descLevel = [...list].sort((a, b) => servantComparator(a, b, 'level', 'desc'));
+    assert.deepEqual(descLevel.map(s => s.id), [2, 1, 3, 4],
+        '不适用项在降序时也留在末尾');
+
+    const ascNp = [...list].sort((a, b) => servantComparator(a, b, 'np', 'asc'));
+    assert.deepEqual(ascNp.map(s => s.id), [1, 2, 3, 4]);
+    const descNp = [...list].sort((a, b) => servantComparator(a, b, 'np', 'desc'));
+    assert.deepEqual(descNp.map(s => s.id), [2, 1, 3, 4]);
+});
+
 test('validateTeam：戴冠战的分组职阶由 classMatcher 判定', () => {
     const team = [
         {servant: {id: 1, name: '冠位裁定者', className: 'ruler', isGrandSvt: true}, ce: null, isSupport: false},

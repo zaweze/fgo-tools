@@ -1,8 +1,12 @@
 body {
     font-family: Arial, sans-serif;
     margin: 0;
-    padding: 20px;
+    padding: 0 20px;
     background-color: #f5f5f5;
+}
+
+:root {
+    --codex-header-height: 52px;
 }
 
 /* 页面主要两栏布局 */
@@ -17,23 +21,105 @@ body {
     display: none;
 }
 
-.sidebar-events {
-    width: 280px;
-    min-width: 280px;
-    background: white;
-    padding: 15px;
-    border-radius: 8px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-    align-self: flex-start;
+/* 右侧活动停靠栏：独立于大标签页（图鉴/规划都可见），默认向右折叠 */
+.events-dock {
+    position: fixed;
+    /* 整体位于固定高度 codex-header 下方 */
+    top: var(--events-dock-top, var(--codex-header-height, 52px));
+    right: 0;
+    height: calc(100vh - var(--events-dock-top, var(--codex-header-height, 52px)));
+    z-index: 500; /* 高于 sticky 页签(100)，低于弹窗(9999+)与 tooltip(1000) */
+    display: flex;
+    align-items: stretch;
+    pointer-events: none; /* 容器本身不拦截点击，仅子元素可交互 */
 }
 
-.sidebar-events h2 {
-    font-size: 16px;
-    color: #333;
-    margin-top: 0;
-    margin-bottom: 15px;
-    padding-bottom: 8px;
-    border-bottom: 2px solid #dee2e6;
+.events-dock-panel {
+    order: 1;
+    width: 300px;
+    max-width: 85vw;
+    background: white;
+    padding: 15px;
+    border-radius: 8px 0 0 8px;
+    box-shadow: -2px 0 8px rgba(0, 0, 0, 0.1);
+    /* 面板本身不滚动：标题与筛选行固定，仅活动列表内部滚动 */
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    /* 默认折叠：整块移出右侧视口，仅留手柄 */
+    transform: translateX(calc(100% + 36px));
+    visibility: hidden;
+    transition: transform 0.25s ease, visibility 0s linear 0.25s;
+    pointer-events: auto;
+}
+
+.events-dock[data-open='true'] .events-dock-panel {
+    transform: translateX(0);
+    visibility: visible;
+    transition: transform 0.25s ease;
+}
+
+/* 筛选行固定在面板顶部，活动列表独占剩余高度并内部滚动 */
+.events-dock-panel > .event-filter-option {
+    flex-shrink: 0;
+}
+
+.events-dock-panel .events-list {
+    flex: 1;
+    min-height: 0; /* 关键：允许列表在 flex 列中收缩，从而内部出滚动条 */
+    overflow-y: auto;
+}
+
+/* 折叠时贴右边缘的竖排手柄，鼠标移入停靠栏展开、离开合上 */
+.events-dock-handle {
+    order: 2;
+    position: relative;
+    z-index: 1; /* 滑动过程中手柄始终压在面板之上 */
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 36px;
+    padding: 12px 6px;
+    /* 柔和低饱和的背景色，折叠时容易注意到又不刺眼 */
+    background: #dbe6f3;
+    color: #2c4a6e;
+    font-weight: bold;
+    border: 1px solid #b4c7de;
+    border-right: none;
+    border-radius: 8px 0 0 8px;
+    box-shadow: -2px 0 6px rgba(44, 74, 110, 0.15);
+    font-size: 13px;
+    cursor: pointer;
+    pointer-events: auto;
+    transition: background 0.2s ease, box-shadow 0.2s ease;
+}
+
+/* 文字上方的箭头：折叠时向左（展开），展开后向右（闭合） */
+.events-dock-handle-icon {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-top: 2px solid currentColor;
+    border-left: 2px solid currentColor;
+    transform: rotate(-45deg);
+    transition: transform 0.2s ease;
+}
+
+.events-dock-handle[aria-expanded='true'] .events-dock-handle-icon {
+    transform: rotate(135deg);
+}
+
+.events-dock-handle-text {
+    writing-mode: vertical-rl;
+    letter-spacing: 2px;
+}
+
+.events-dock-handle:hover {
+    background: #c8d8eb;
+    color: #1f3857;
+    box-shadow: -2px 0 8px rgba(44, 74, 110, 0.22);
 }
 
 .events-list {
@@ -107,32 +193,26 @@ body {
     min-width: 0; /* 防止子元素撑开溢出 */
 }
 
-/* 响应式调整 */
-@media (max-width: 1024px) {
-    .app-layout {
-        flex-direction: column;
-    }
-    .sidebar-events {
-        width: auto;
-        min-width: 0;
-        align-self: stretch;
-    }
-}
-
 h1 {
     color: #333;
     text-align: center;
 }
 
 .codex-header {
+    position: sticky;
+    top: 0;
+    z-index: 400; /* 高于页签(100)与规划标题栏(90)，低于活动停靠栏(500)与弹窗 */
     display: flex;
     align-items: center;
     justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 8px 16px;
-    max-width: 1400px;
-    margin: 0 auto;
-    min-height: 36px;
+    flex-wrap: nowrap;
+    gap: 16px;
+    /* 定高全宽：抵消 body 左右 padding，内部左右留白让内容与 1400px 主体对齐 */
+    height: var(--codex-header-height, 52px);
+    margin: 0 -20px;
+    padding: 6px max(20px, calc((100% - 1360px) / 2));
+    box-sizing: border-box;
+    background-color: #f5f5f5;
 }
 
 .app-version-badge {
@@ -222,7 +302,7 @@ h1 {
 
 .page-tabs {
     position: sticky;
-    top: 0;
+    top: var(--codex-header-height, 52px);
     z-index: 100;
     display: flex;
     justify-content: center;
@@ -263,7 +343,7 @@ h1 {
 }
 
 #servant-list {
-    max-width: 1200px;
+    max-width: 1400px;
     margin: 0 auto;
     background: white;
     border-radius: 8px;
@@ -294,10 +374,16 @@ h1 {
 .servant-table th:nth-child(2), /* 头像 */
 .servant-table th:nth-child(4), /* 职阶 */
 .servant-table th:nth-child(5), /* 稀有度 */
+.servant-table th:nth-child(7), /* 从者等级 */
+.servant-table th:nth-child(8), /* 宝具等级 */
+.servant-table th:nth-child(9), /* 技能 */
 .servant-table td:nth-child(1), /* 序号 */
 .servant-table td:nth-child(2), /* 头像 */
 .servant-table td:nth-child(4), /* 职阶 */
-.servant-table td:nth-child(5) /* 稀有度 */
+.servant-table td:nth-child(5), /* 稀有度 */
+.servant-table td:nth-child(7), /* 从者等级 */
+.servant-table td:nth-child(8), /* 宝具等级 */
+.servant-table td:nth-child(9) /* 技能 */
 {
     text-align: center;
 }
@@ -309,19 +395,74 @@ h1 {
     white-space: nowrap;
 }
 
-.servant-table th:nth-child(7), /* 牵绊等级 */
-.servant-table td:nth-child(7) /* 牵绊等级 */
+/* 从者等级 / 宝具等级：窄列 */
+.servant-table th:nth-child(7),
+.servant-table th:nth-child(8),
+.servant-table td:nth-child(7),
+.servant-table td:nth-child(8)
+{
+    width: 1%;
+    white-space: nowrap;
+}
+
+/* 技能列：上行主动、下行追加的两行紧凑显示 */
+.servant-table td:nth-child(9) /* 技能 */
+{
+    white-space: nowrap;
+    line-height: 1.4;
+}
+
+.servant-table td:nth-child(9) .skill-append /* 追加技能行 */
+{
+    color: #6c757d;
+}
+
+.skill-max /* 满级技能（10）金色 */
+{
+    color: #FFD700;
+    text-shadow: 0 1px 2px rgba(110, 110, 110, 0.75);
+}
+
+.skill-high /* 9 级：按 #FFD700 调暗（同色相，亮度降到 80%） */
+{
+    color: #CCAC00;
+    text-shadow: 0 1px 2px rgba(110, 110, 110, 0.75);
+}
+
+.skill-slot /* 每个技能槽固定宽度，1 位数和 2 位数对齐 */
+{
+    display: inline-block;
+    min-width: 2ch;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+/* 技能等级加粗 */
+.skill-value
+{
+    font-weight: bold;
+}
+
+/* 当前等级、当前宝具等级加粗；字号参考牵绊等级 .current-rank（1.4em），上限保持原字号 */
+.svt-current-value
+{
+    font-weight: bold;
+    font-size: 1.4em;
+}
+
+.servant-table th:nth-child(10), /* 牵绊等级 */
+.servant-table td:nth-child(10) /* 牵绊等级 */
 {
     white-space: nowrap;
 }
 
-.servant-table td:nth-child(7) /* 牵绊等级 */
+.servant-table td:nth-child(10) /* 牵绊等级 */
 {
     width: 1%;
 }
 
-.servant-table th:nth-child(8), /* 下一级所需牵绊 */
-.servant-table td:nth-child(8) /* 下一级所需牵绊 */
+.servant-table th:nth-child(11), /* 下一级所需牵绊 */
+.servant-table td:nth-child(11) /* 下一级所需牵绊 */
 {
     width: 1%;
     white-space: nowrap;
@@ -400,26 +541,26 @@ h1 {
 .rarity-4 {
     color: #FFD700; /* 金色 */
     font-weight: bold;
-    text-shadow: 0 0 3px rgba(255, 215, 0, 0.8);
+    text-shadow: 0 1px 2px rgba(110, 110, 110, 0.75);
 }
 
 .rarity-3 {
     color: #C0C0C0; /* 银色 */
     font-weight: bold;
-    text-shadow: 0 0 3px rgba(192, 192, 192, 0.8);
+    text-shadow: 0 1px 2px rgba(110, 110, 110, 0.75);
 }
 
 .rarity-2,
 .rarity-1 {
     color: #CD7F32; /* 铜色 */
     font-weight: bold;
-    text-shadow: 0 0 3px rgba(205, 127, 50, 0.8);
+    text-shadow: 0 1px 2px rgba(110, 110, 110, 0.75);
 }
 
 .rarity-0 {
     color: #888888; /* 灰色 */
     font-weight: bold;
-    text-shadow: 0 0 3px rgba(136, 136, 136, 0.8);
+    text-shadow: 0 1px 2px rgba(110, 110, 110, 0.75);
 }
 
 .rarity-0,
@@ -437,6 +578,7 @@ h1 {
     background-color: #FFD70020; /* 淡金色背景 */
     padding: 1px 3px;
     border-radius: 3px;
+    text-shadow: 0 1px 2px rgba(110, 110, 110, 0.75);
 }
 
 .pending-indicator {
@@ -537,7 +679,7 @@ h1 {
 
 /* 筛选器样式 */
 .filters {
-    max-width: 1200px;
+    max-width: 1400px;
     margin: 0 auto 15px;
     background: white;
     padding: 10px;

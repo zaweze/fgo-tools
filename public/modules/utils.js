@@ -337,6 +337,13 @@ export function getSortValue(servant, column) {
             return index >= 0 ? index : classOrder.length;
         case 'rarity':
             return servant.rarity;
+        case 'level':
+        case 'np': {
+            // 从者等级/宝具等级：未拥有或没有档案的从者不参与排序，始终排在最后
+            if (String(servant.status || '0') !== '2' || !servant.profile) return Infinity;
+            const value = column === 'level' ? servant.profile.level : servant.profile.np;
+            return value == null ? Infinity : value;
+        }
         case 'friendship':
             return servant.friendship || 0;
         case 'friendshipRank':
