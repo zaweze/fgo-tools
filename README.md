@@ -90,11 +90,11 @@ npm test
 
 ```bash
 npm install
-npm run build:sea        # Node SEA 单 exe：默认产出 .7z（fgo-tools-vX.Y.Z-win-x64.7z）
-npm run build:portable   # Node 便携包：默认产出 .7z（fgo-tools-vX.Y.Z-win-x64-portable.7z）
+npm run build:sea        # Node SEA 单 exe：默认产出 .7z 与 .zip（fgo-tools-vX.Y.Z-win-x64.*）
+npm run build:portable   # Node 便携包：默认产出 .7z 与 .zip（fgo-tools-vX.Y.Z-win-x64-portable.*）
 ```
 
-- **默认压缩格式为 7z**：需要安装 7-Zip（可用 `SEVEN_ZIP` 环境变量指定 `7z.exe` 路径）。需要同时生成 zip 时加 `--with-zip`，例如 `npm run build:sea -- --with-zip`。
+- **默认同时生成 7z 与 zip**：需要安装 7-Zip（可用 `SEVEN_ZIP` 环境变量指定 `7z.exe` 路径）；zip 在 Windows 使用系统自带 `tar.exe` 生成。只需 7z 时可加 `--no-zip`，例如 `npm run build:sea -- --no-zip`；旧参数 `--with-zip` 仍兼容。
 - **数据与图片不打进可执行文件**：`public/images` 与 `data/` 首次启动时联网下载。可执行文件旁的 `public/` 目录包含页面脚本、样式与启动页。
 - **便携包**：解压后双击 `fgo-tools.cmd`。包含 `node.exe` + 后端单文件 bundle，首次启动同样自动下载数据。
 - **SEA 单 exe**：解压后双击 `fgo-tools.exe`（需与 `public/` 保持同级目录）。

@@ -16,7 +16,7 @@
 - Windows（SEA 单 exe 与版本资源写入目前按 Windows 构建）
 - Node.js 26（`node --build-sea` 需要 Node ≥ 25.5；本项目在 Node 26.15 验证）
 - `npm install` 安装的依赖（`esbuild` 用于后端打包，`rcedit` 用于写入 PE 版本资源与图标）
-- 7-Zip（默认压缩格式为 7z）；脚本会依次查找 `SEVEN_ZIP` 环境变量、PATH 和 `Program Files\7-Zip\7z.exe`
+- 7-Zip（生成 7z 包）；脚本会依次查找 `SEVEN_ZIP` 环境变量、PATH 和 `Program Files\7-Zip\7z.exe`
 
 当前构建**不包含代码签名**，产物是未签名 exe。Windows 可能提示“未知发布者 / 打开文件安全警告”，这属于当前分发形态的预期行为；如后续需要消除提示，应另行接入签名或 Microsoft Store 分发。
 
@@ -36,15 +36,15 @@
 ```powershell
 npm install
 npm test
-npm run build:sea        # 构建 SEA 单 exe，默认输出 dist/fgo-tools-vX.Y.Z-win-x64.7z
-npm run build:portable   # 构建便携包，默认输出 dist/fgo-tools-vX.Y.Z-win-x64-portable.7z
+npm run build:sea        # 构建 SEA 单 exe，默认同时输出 dist/fgo-tools-vX.Y.Z-win-x64.7z 与 .zip
+npm run build:portable   # 构建便携包，默认同时输出 dist/fgo-tools-vX.Y.Z-win-x64-portable.7z 与 .zip
 ```
 
-需要同时生成 zip 时加 `--with-zip`：
+默认同时生成 7z 与 zip；只需 7z 时可加 `--no-zip`（旧参数 `--with-zip` 仍兼容）：
 
 ```powershell
-npm run build:sea -- --with-zip
-npm run build:portable -- --with-zip
+npm run build:sea -- --no-zip
+npm run build:portable -- --no-zip
 ```
 
 ### SEA 单 exe 构建流程（`scripts/build-sea.mjs`）
@@ -56,14 +56,14 @@ npm run build:portable -- --with-zip
    - 图标：默认 `assets/fgo-tools.ico`（可用 `APP_ICON` 指定其他 `.ico`）
    - 版本信息：`ProductName=FGO Bond Calculator`、`FileDescription=FGO 羁绊计算器`、`CompanyName=fgo-tools contributors`、`OriginalFilename=fgo-tools.exe`、`Comments`（版本、commit、构建时间）；`FileVersion/ProductVersion` 由 `package.json` 的 SemVer 转为四位数字（如 `1.1.0` → `1.1.0.0`）
 5. 复制 `public/`（不含 `images/`）、`package.json`、`LICENSE`、`README.md`。
-6. 默认用 7-Zip 压缩为 `dist/fgo-tools-vX.Y.Z-win-x64.7z`；加 `--with-zip` 时额外生成同名 `.zip`。
+6. 默认用 7-Zip 压缩为 `dist/fgo-tools-vX.Y.Z-win-x64.7z`，并额外生成同名 `.zip`；加 `--no-zip` 时只保留 `.7z`。
 
 ### 便携包构建流程（`scripts/build-portable.mjs`）
 
 1. 生成 build-info，并用 esbuild 打包 `build/server.cjs`。
 2. 复制 `public/`（不含 `images/`）、`package.json`、`LICENSE`、`README.md`。
 3. 复制当前 Node 的 `node.exe`，写入 `fgo-tools.cmd` 启动器（自动设置 `APP_ROOT`，打包版默认 `BIND_HOST=127.0.0.1`）。
-4. 默认生成 `dist/fgo-tools-vX.Y.Z-win-x64-portable.7z`；加 `--with-zip` 时额外生成 `.zip`。
+4. 默认生成 `dist/fgo-tools-vX.Y.Z-win-x64-portable.7z`，并额外生成同名 `.zip`；加 `--no-zip` 时只保留 `.7z`。
 
 ### 打包相关行为
 
@@ -71,7 +71,7 @@ npm run build:portable -- --with-zip
 - `data/`、`public/images/`、`config.local.json`、`toplogin.json` 不会进入压缩包；不要把它们手动打进发布包。
 - 图标 `assets/fgo-tools.ico` 的每个尺寸 PNG 条目不能超过 65535 字节：`rcedit` 写入图标组时会把条目大小按 16 位截断，超过会导致 Windows 大图标/缩略图视图加载失败而显示旧图标。构建脚本（`scripts/win-resources.mjs`）会在写入前校验并报错，重新生成图标时请保持各尺寸压缩后小于该上限（当前 256px 条目已优化压缩）。
 - 资源目录解析、程序目录不可写时的 `%LOCALAPPDATA%\fgo-tools` 回退、`FGO_DATA_DIR`/`APP_ROOT` 等运行环境说明见 README 的“可执行版本”与“常用环境变量”。
-- `zip` 为兼容可选格式；Windows 上使用系统自带 `tar.exe` 生成，避免 PowerShell `Compress-Archive` 静默跳过超过 100MB 的单个文件。
+- `zip` 默认与 `7z` 一起生成；Windows 上使用系统自带 `tar.exe` 生成，避免 PowerShell `Compress-Archive` 静默跳过超过 100MB 的单个文件。
 
 ## 4. 发布前检查
 
@@ -110,9 +110,11 @@ $exe = "dist/fgo-tools-v1.1.0-win-x64/fgo-tools.exe"
    - `npm run build:sea`、`npm run build:portable`
    - 校验 exe 的 `ProductName`、`FileVersion`、`OriginalFilename` 与 `--version` 输出
    - 启动 SEA 单 exe 做 `/api/version` 冒烟测试
-   - 通过 `softprops/action-gh-release` 创建 GitHub Release，上传：
-     - `dist/fgo-tools-vX.Y.Z-win-x64.7z`
-     - `dist/fgo-tools-vX.Y.Z-win-x64-portable.7z`
+    - 通过 `softprops/action-gh-release` 创建 GitHub Release，上传：
+      - `dist/fgo-tools-vX.Y.Z-win-x64.7z`
+      - `dist/fgo-tools-vX.Y.Z-win-x64.zip`
+      - `dist/fgo-tools-vX.Y.Z-win-x64-portable.7z`
+      - `dist/fgo-tools-vX.Y.Z-win-x64-portable.zip`
 
 本地发版：
 

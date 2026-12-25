@@ -118,6 +118,7 @@ export function copyFileIfExists(source, dest) {
 
 export function parseFlags(argv = process.argv.slice(2)) {
     return {
-        withZip: argv.includes('--with-zip')
+        // 默认同时生成 zip；需要只保留 7z 时传 --no-zip（--with-zip 仍兼容）
+        withZip: !argv.includes('--no-zip')
     };
 }
