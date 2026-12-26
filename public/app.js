@@ -21,6 +21,7 @@ let servantCoinPlanningAppendTarget = 5;
 let servantCoinPlanningLevelTarget = 120;
 let servantCoinPlanningAssumeMaxBond = true;
 let servantCoinPlanningApplyCodexFilter = true;
+let servantCoinPlanningAppendApplyCodexSort = true;
 let servantCoinAdviceTab = 'shop';
 const APP_STATE_KEY = 'fgo-tools.codexState.v1';
 let appStateRestoring = false;
@@ -256,6 +257,9 @@ function initApp() {
                 renderServantCoinPlanning();
             } else if (event.target && event.target.id === 'coin-planning-apply-filter') {
                 servantCoinPlanningApplyCodexFilter = event.target.checked;
+                renderServantCoinPlanning();
+            } else if (event.target && event.target.id === 'coin-planning-append-apply-sort') {
+                servantCoinPlanningAppendApplyCodexSort = event.target.checked;
                 renderServantCoinPlanning();
             }
         });
@@ -2026,7 +2030,25 @@ function renderServantCoinPlanning() {
     const suggestionTableBody = suggestionBodyHtml ||
         '<tr><td colspan="5" class="coin-planning-empty">当前没有需要从巡灵之叶商店补足的从者</td></tr>';
 
-    const after120Rows = rows.filter(row => row.after120 && row.after120.newAppendSlots > 0);
+    const suggestedCurrentOpenCount = (after120) => Math.min(
+        Math.floor(after120.currentCoins / appendCost),
+        after120.newAppendSlots
+    );
+    const after120Rows = rows.filter(row => row.after120 && suggestedCurrentOpenCount(row.after120) > 0);
+    if (servantCoinPlanningAppendApplyCodexSort && currentSortColumn) {
+        const codexOrder = new Map();
+        [...allServants]
+            .sort((a, b) => servantComparator(a, b, currentSortColumn, currentSortDirection))
+            .forEach((servant, index) => codexOrder.set(String(servant.id), index));
+        after120Rows.sort((a, b) => {
+            const orderA = codexOrder.get(String(a.state.svtId));
+            const orderB = codexOrder.get(String(b.state.svtId));
+            if (orderA === undefined && orderB === undefined) return 0;
+            if (orderA === undefined) return 1;
+            if (orderB === undefined) return -1;
+            return orderA - orderB;
+        });
+    }
     const after120TotalNewAppends = after120Rows.reduce((sum, row) => sum + row.after120.newAppendSlots, 0);
     const after120BodyHtml = after120Rows.map(({state, info, after120}) => {
         const displayName = escapeCoinPlanningHtml(info?.name || state.name || state.svtId);
@@ -2034,17 +2056,21 @@ function renderServantCoinPlanning() {
         const remainingTitle = servantCoinPlanningAssumeMaxBond
             ? `当前从者币 ${formatCoinPlanningNumber(after120.currentCoins)} + 满绊新增 ${formatCoinPlanningNumber(after120.futureBondCoins)} - 升到120级消耗 ${formatCoinPlanningNumber(after120.coinCostTo120)}`
             : `当前从者币 ${formatCoinPlanningNumber(after120.currentCoins)} - 升到120级消耗 ${formatCoinPlanningNumber(after120.coinCostTo120)}`;
-        const appendTitle = `当前解锁 ${after120.currentAppend} 个 → 可新开 ${after120.newAppendSlots} 个，合计 ${after120.finalAppendUnlocked} 个`;
+        const finalAppendTitle = `当前解锁 ${after120.currentAppend} 个 → 最终可新开 ${after120.newAppendSlots} 个，合计 ${after120.finalAppendUnlocked} 个`;
+        const rawCurrentOpen = Math.floor(after120.currentCoins / appendCost);
+        const suggestedCurrentOpen = Math.min(rawCurrentOpen, after120.newAppendSlots);
+        const currentAppendTitle = `当前从者币 ${formatCoinPlanningNumber(after120.currentCoins)} ÷ 单个追加技能解锁所需数量 ${formatCoinPlanningNumber(appendCost)} = ${rawCurrentOpen} 个，不超过最终可新开 ${after120.newAppendSlots} 个，建议当前开放 ${suggestedCurrentOpen} 个`;
         return `
             <tr>
                 <td><span class="coin-planning-collection">No.${collectionNo}</span> ${displayName}</td>
                 <td>${after120.currentAppend}</td>
                 <td title="${remainingTitle}">${formatCoinPlanningNumber(after120.remainingAfter120)}</td>
-                <td class="coin-planning-result" title="${appendTitle}">+${after120.newAppendSlots}</td>
+                <td class="coin-planning-result" title="${finalAppendTitle}">+${after120.newAppendSlots}</td>
+                <td class="coin-planning-result coin-planning-suggested-open" title="${currentAppendTitle}">+${suggestedCurrentOpen}</td>
             </tr>`;
     }).join('');
     const after120TableBody = after120BodyHtml ||
-        '<tr><td colspan="4" class="coin-planning-empty">当前没有可在 120 级后新开追加技能的从者</td></tr>';
+        '<tr><td colspan="5" class="coin-planning-empty">当前没有建议继续开放追加技能的从者</td></tr>';
 
     const tableBody = bodyHtml ||
         `<tr><td colspan="6" class="coin-planning-empty">${servantCoinPlanningApplyCodexFilter ? '图鉴筛选条件下暂无匹配的已持有从者' : '暂无已持有从者'}</td></tr>`;
@@ -2087,11 +2113,12 @@ function renderServantCoinPlanning() {
                  role="tabpanel" aria-labelledby="coin-advice-tab-append" data-advice-panel="append" hidden>
                 <div class="coin-advice-panel-head">
                     <span class="coin-advice-warning">${servantCoinPlanningAssumeMaxBond ? '以满羁绊为前提' : '以当前持有从者币为前提'}</span>
-                    <span>共 ${after120Rows.length} 位 · 可新开 ${after120TotalNewAppends} 个追加技能</span>
+                    <span>共 ${after120Rows.length} 位 · 最终可新开 ${after120TotalNewAppends} 个追加技能</span>
                 </div>
                 <div class="coin-advice-note">
-                    在保留升至 120 级所需的从者币后，剩余从者币可以安全解锁的追加技能数。
+                    在保留升至 120 级所需的从者币后，最终可新开按当前预设计算；建议当前开放按当前从者币数量除以单个追加技能解锁所需数量（${formatCoinPlanningNumber(appendCost)}）计算，且不超过最终可新开数；列表仅显示建议当前开放追加技能数大于 0 的从者。
                 </div>
+                <label class="coin-advice-apply-sort" title="按图鉴当前排序列与方向排序，不改变筛选范围"><input type="checkbox" id="coin-planning-append-apply-sort"${servantCoinPlanningAppendApplyCodexSort ? ' checked' : ''}>应用图鉴排序</label>
                 <div class="coin-advice-table-wrap">
                     <table class="coin-planning-table">
                         <thead>
@@ -2099,7 +2126,8 @@ function renderServantCoinPlanning() {
                                 <th>从者</th>
                                 <th>当前解锁追加技能数</th>
                                 <th>升到120级后剩余从者币</th>
-                                <th>可新开追加技能数</th>
+                                <th>最终可新开追加技能数</th>
+                                <th class="coin-planning-suggested-open">建议当前开放追加技能数</th>
                             </tr>
                         </thead>
                         <tbody>${after120TableBody}</tbody>
@@ -2125,7 +2153,7 @@ function renderServantCoinPlanning() {
         <div class="coin-planning-note">
             已用从者币按当前等级上限与追加技能开放情况倒推；等级上限估算按可补足 100 级所需圣杯计算，只计入 100 级后每次圣杯转临 ${grailCost} 币、追加技能每槽 ${appendCost} 币。
         </div>
-        <label class="coin-planning-apply-filter" title="取图鉴页的过滤和排序结果"><input type="checkbox" id="coin-planning-apply-filter"${servantCoinPlanningApplyCodexFilter ? ' checked' : ''}>应用图鉴筛选条件</label>
+        <label class="coin-planning-apply-filter" title="应用图鉴页的筛选和排序结果"><input type="checkbox" id="coin-planning-apply-filter"${servantCoinPlanningApplyCodexFilter ? ' checked' : ''}>应用图鉴筛选和排序</label>
         <div class="coin-planning-table-wrap">
             <table class="coin-planning-table">
                 <thead>

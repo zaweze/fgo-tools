@@ -1334,7 +1334,8 @@ h1 {
 }
 
 .coin-planning-assume-max-bond,
-.coin-planning-apply-filter {
+.coin-planning-apply-filter,
+.coin-advice-apply-sort {
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -1552,6 +1553,10 @@ h1 {
 
 .coin-planning-result {
     font-weight: bold;
+}
+
+.coin-planning-suggested-open {
+    color: #b02a37;
 }
 
 .coin-planning-message {
