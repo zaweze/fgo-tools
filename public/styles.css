@@ -1407,7 +1407,7 @@ h1 {
     margin: 0;
     padding: 8px 12px;
     border-bottom: 1px solid #f0e0c0;
-    background: #fff7e6;
+    background: #f7dca4;
     color: #9a5b00;
     font-size: 14px;
     font-weight: bold;
@@ -1418,23 +1418,23 @@ h1 {
     border: 1px solid #dee2e6;
     border-radius: 6px;
     overflow: hidden;
-    background: #fff;
+    background: #f7dca4;
 }
 
 .coin-advice-tabs {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
-    padding: 8px 12px;
-    background: #f8f9fa;
-    border-bottom: 1px solid #dee2e6;
+    padding: 8px 12px 0;
+    background: #f7dca4;
+    border-bottom: none;
 }
 
 .coin-advice-tab {
     padding: 5px 12px;
     border: none;
     border-radius: 4px;
-    background: none;
+    background: #f7dca4;
     color: #495057;
     font-size: 13px;
     font-weight: bold;
@@ -1448,20 +1448,15 @@ h1 {
 }
 
 .coin-advice-tab.active {
-    background: #007bff;
-    color: #fff;
+    background: #fff7e6;
+    color: #495057;
+    border-radius: 4px 4px 0 0;
 }
 
 .coin-advice-panel {
+    margin: 0 12px 12px;
     padding: 12px 14px;
-}
-
-.coin-advice-shop {
-    background: #fffaf0;
-}
-
-.coin-advice-append {
-    background: #f4f9ff;
+    background: #fff7e6;
 }
 
 .coin-advice-panel-head {
