@@ -282,8 +282,14 @@ test('ceComparator 支持持有拆分的物品栏、保管室、总计各分列�
     assert.deepEqual(order('totalCount'), [2, 1, 3]);
 });
 
-test('国服礼装分类数量与 Wiki 对齐', () => {
-    const catalog = JSON.parse(fs.readFileSync(new URL('../data/equip_catalog.json', import.meta.url), 'utf8'));
+const localEquipCatalogPath = new URL('../data/equip_catalog.json', import.meta.url);
+
+test('国服礼装分类数量与 Wiki 对齐', {
+    skip: fs.existsSync(localEquipCatalogPath)
+        ? false
+        : '本地 data/equip_catalog.json 不存在（数据文件不入库）'
+}, () => {
+    const catalog = JSON.parse(fs.readFileSync(localEquipCatalogPath, 'utf8'));
     const ces = catalog.ces.filter(ce => ce.server === 'CN');
     const counts = Object.fromEntries(CE_CATEGORY_DEFS.map(def => [def.key, 0]));
     for (const ce of ces) {

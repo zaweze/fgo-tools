@@ -122,6 +122,6 @@ total     = Σ points_s
 
 ## 6. 测试与验收
 
-- `npm test`（`node --test "test/**/*.test.mjs"`）当前 233 项通过。覆盖：评分/礼装规则/形态/筛选/排除、暴力枚举对照（含低 baseBond 与 k-best 精确分）、分片与准备编码、优化器开关对照（上界剪枝、位图、桶缓存）、戴冠/柱子战、柱子战从者/礼装序号限制、四项从者筛选范围、provider/锁位/身份位、16 绊上限、批次编码与共享阈值协调、Worker 会话协议、本地配置持久化/归一化、路径选择器命令、概念礼装目录提取/持有状态汇总/筛选排序。
+- `npm test`（`node --test "test/**/*.test.mjs"`）当前 233 项测试。覆盖：评分/礼装规则/形态/筛选/排除、暴力枚举对照（含低 baseBond 与 k-best 精确分）、分片与准备编码、优化器开关对照（上界剪枝、位图、桶缓存）、戴冠/柱子战、柱子战从者/礼装序号限制、四项从者筛选范围、provider/锁位/身份位、16 绊上限、批次编码与共享阈值协调、Worker 会话协议、本地配置持久化/归一化、路径选择器命令、概念礼装目录提取/持有状态汇总/筛选排序。
 - 性能基准：`node test/bench-optimizer.mjs`（支持 `--mode normal|grand|pillar|all`、`--combos`、`--prune`、`--costbitmap`、`--bucketcache`、`--shards`、`--parallel`、`--batched`、`--batchsize`、`--upgradable`、`--prepare-only`）。
 - 验收要点：三模式 top5 正确；剪枝开启/关闭 top5 一致；Worker 与页面精确分一致（`__scoreMismatch` 为空）；约束不可满足时返回 `constraintError`。
