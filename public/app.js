@@ -4,6 +4,7 @@ import { bondDisplay } from './modules/bondDisplay.js';
 import { cacheBondCETraits, getTraitCEChoices } from './modules/bondMath.js';
 import { markServantBond, unmarkServantBond, confirmThenRun, openBondLevel } from './modules/friendshipApi.js';
 import { calculateCoinPlanning, calculateShopCoinSuggestion, calculateAfterLevel120, getFullBuildCoinCost } from './modules/servantCoinPlanning.js';
+import { DEFAULT_PAGE_SIZE, renderPagination } from './modules/pagination.js';
 
 // 全局变量
 export let allServants = [];
@@ -99,8 +100,7 @@ function prepareServantList(servants) {
 
 let filteredServants = [];
 let currentPage = 1;
-const itemsPerPage = 50;
-let startPage = 1;
+const itemsPerPage = DEFAULT_PAGE_SIZE;
 let traitsMap = new Map(); // 存储所有特性
 
 // 牵绊礼装特性映射表已移至 modules/constants.js
@@ -484,6 +484,9 @@ async function switchGameServer(requestedServer) {
         if (token !== serverSwitchToken) return;
         if (typeof window.refreshPlannerAfterGameServerChange === 'function') {
             window.refreshPlannerAfterGameServerChange();
+        }
+        if (typeof window.refreshCeCodexAfterGameServerChange === 'function') {
+            window.refreshCeCodexAfterGameServerChange();
         }
         if (document.getElementById('personal-data-panel')?.classList.contains('active')) {
             loadServantCoinPlanning();
@@ -1275,7 +1278,6 @@ function applyFilters(keepPage = false) {
     }
 
     showPage(currentPage);
-    setupPagination();
     savePersistedAppState();
 }
 
@@ -1300,7 +1302,6 @@ function sortTable(column) {
     // 重置到第一页并重新显示
     currentPage = 1;
     showPage(currentPage);
-    setupPagination();
     savePersistedAppState();
 }
 
@@ -1517,11 +1518,16 @@ function showPage(page) {
 
     // 如果没有数据则返回
     if (filteredServants.length === 0) {
+        currentPage = 1;
         container.innerHTML = '<p class="no-data">没有匹配的从者</p>';
         pageInfoElement.textContent = '';
         loadingElement.style.display = 'none';
+        renderServantPagination(0, 1);
         return;
     }
+
+    const totalPages = Math.max(1, Math.ceil(filteredServants.length / itemsPerPage));
+    page = Math.min(Math.max(1, Math.floor(Number(page) || 1)), totalPages);
 
     // 计算起始和结束索引
     const startIndex = (page - 1) * itemsPerPage;
@@ -1742,89 +1748,22 @@ function showPage(page) {
     // 更新当前页
     currentPage = page;
 
-    // 更新分页按钮状态
-    updatePaginationButtons();
+    // 更新分页条（当前页、页码分段与跳转输入）
+    setupPagination();
 }
 
-// 设置分页按钮
+// 设置分页按钮（从者图鉴与概念礼装图鉴共用同一通用分页组件）
 function setupPagination() {
-    // 如果没有数据则返回
-    if (filteredServants.length === 0) {
-        document.getElementById('pagination').innerHTML = '';
-        return;
-    }
-
-    const totalPages = Math.ceil(filteredServants.length / itemsPerPage);
-    const paginationContainer = document.getElementById('pagination');
-
-    // 清空分页容器
-    paginationContainer.innerHTML = '';
-
-    // 添加上一页按钮
-    const prevButton = document.createElement('button');
-    prevButton.textContent = '上一页';
-    prevButton.addEventListener('click', () => {
-        if (currentPage > 1) {
-            showPage(currentPage - 1);
-        }
-    });
-    paginationContainer.appendChild(prevButton);
-
-    // 计算页码范围
-    startPage = Math.max(1, currentPage - 4);
-    let endPage = Math.min(totalPages, startPage + 9);
-
-    if (endPage - startPage < 9) {
-        startPage = Math.max(1, endPage - 9);
-    }
-
-    // 添加页码按钮
-    for (let i = startPage; i <= endPage; i++) {
-        const pageButton = document.createElement('button');
-        pageButton.textContent = i;
-        pageButton.addEventListener('click', (e) => {
-            const pageNum = parseInt(e.target.textContent);
-            showPage(pageNum);
-        });
-        paginationContainer.appendChild(pageButton);
-    }
-
-    // 添加下一页按钮
-    const nextButton = document.createElement('button');
-    nextButton.textContent = '下一页';
-    nextButton.addEventListener('click', () => {
-        if (currentPage < totalPages) {
-            showPage(currentPage + 1);
-        }
-    });
-    paginationContainer.appendChild(nextButton);
-
-    // 更新按钮状态
-    updatePaginationButtons();
+    renderServantPagination(Math.ceil(filteredServants.length / itemsPerPage), currentPage);
 }
 
-// 更新分页按钮状态
-function updatePaginationButtons() {
-    // 如果没有数据则返回
-    if (filteredServants.length === 0) return;
-
-    const totalPages = Math.ceil(filteredServants.length / itemsPerPage);
-    const buttons = document.querySelectorAll('#pagination button');
-
-    // 确保按钮存在后再操作
-    if (buttons.length === 0) return;
-
-    // 上一页按钮
-    buttons[0].disabled = currentPage === 1;
-
-    // 下一页按钮
-    buttons[buttons.length - 1].disabled = currentPage === totalPages;
-
-    // 页码按钮激活状态
-    const pageButtons = Array.from(buttons).slice(1, -1); // 排除第一个和最后一个按钮
-    for (let i = 0; i < pageButtons.length; i++) {
-        const pageNumber = startPage + i;
-        pageButtons[i].classList.toggle('active', pageNumber === currentPage);
+function renderServantPagination(totalPages, page) {
+    for (const id of ['pagination-top', 'pagination']) {
+        renderPagination(document.getElementById(id), {
+            totalPages,
+            currentPage: page,
+            onPageChange: showPage
+        });
     }
 }
 
@@ -1843,21 +1782,29 @@ function updateSortIndicators(sortedColumn) {
     }
 }
 
-// 主标签页：FGO从者图鉴 / 组队牵绊规划 / 个人数据规划
+// 主标签页：FGO从者图鉴 / 概念礼装图鉴 / 组队牵绊规划 / 个人数据规划
 function switchMainPage(page) {
-    const target = page === 'planner' ? 'planner' : page === 'personal' ? 'personal' : 'codex';
+    const target = page === 'planner' ? 'planner'
+        : page === 'personal' ? 'personal'
+            : page === 'ceCodex' ? 'ceCodex'
+                : 'codex';
     document.querySelectorAll('.page-tab').forEach(tab => {
         const active = tab.dataset.page === target;
         tab.classList.toggle('active', active);
         tab.setAttribute('aria-selected', active ? 'true' : 'false');
     });
     const codexView = document.getElementById('codex-view');
+    const ceCodexView = document.getElementById('ce-codex-view');
     const plannerPanel = document.getElementById('team-bond-panel');
     const personalPanel = document.getElementById('personal-data-panel');
     if (codexView) codexView.hidden = target !== 'codex';
+    if (ceCodexView) ceCodexView.hidden = target !== 'ceCodex';
     if (plannerPanel) plannerPanel.classList.toggle('active', target === 'planner');
     if (personalPanel) personalPanel.classList.toggle('active', target === 'personal');
     if (target === 'personal') loadServantCoinPlanning();
+    if (target === 'ceCodex' && typeof window.ensureCeCodexLoaded === 'function') {
+        window.ensureCeCodexLoaded();
+    }
 }
 
 function escapeCoinPlanningHtml(value) {

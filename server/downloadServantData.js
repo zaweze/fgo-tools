@@ -10,6 +10,7 @@ const config = require('../config');
 const localConfig = require('./localConfig');
 const {extractTopLoginTime, formatTopLoginTime} = require('./toploginTime');
 const {buildBondCECatalog, loadBondCECatalog, ensureBondCECatalog} = require('./bondCEs');
+const {buildEquipCatalog, loadEquipCatalog, isEquipCatalogOutdated} = require('./equipCatalog');
 const {buildConsolidatedDocument} = require('./dataSchema');
 
 const dataDirPath = config.paths.dataDir;
@@ -188,8 +189,57 @@ function createImageLinkReplacer() {
     });
 }
 
+const EXCLUSIVE_EQUIP_COLLECTION_NO_MIN = 100000;
+const IMAGE_LINK_NORMALIZE_VERSION = 2;
+
+function mapJsonStrings(value, transform) {
+    if (typeof value === 'string') return transform(value);
+    if (Array.isArray(value)) return value.map(item => mapJsonStrings(item, transform));
+    if (value && typeof value === 'object') {
+        const mapped = {};
+        for (const [key, item] of Object.entries(value)) mapped[key] = mapJsonStrings(item, transform);
+        return mapped;
+    }
+    return value;
+}
+
+/**
+ * 概念礼装（CN）图片地址归一化：
+ * 1. 共享礼装统一把 Atlas 的 /CN/ 图片替换为 /JP/（国服可能对图片做和谐）；
+ * 2. 100000 以上编号的概念礼装是各服务器独占，JP 没有对应图片，保留 /CN/；
+ *    对已经错误归一化成 /JP/ 的独占礼装数据，再恢复为 /CN/，可重复执行。
+ */
+function normalizeEquipImageLinks(equips) {
+    if (!Array.isArray(equips)) return equips;
+    return equips.map(equip => {
+        const exclusive = Number(equip?.collectionNo) >= EXCLUSIVE_EQUIP_COLLECTION_NO_MIN;
+        return mapJsonStrings(equip, text => {
+            if (exclusive) {
+                return text.split('https://static.atlasacademy.io/JP/').join('https://static.atlasacademy.io/CN/');
+            }
+            return text.split('https://static.atlasacademy.io/CN/').join('https://static.atlasacademy.io/JP/');
+        });
+    });
+}
+
+// 概念礼装数据按条目区分独占/共享，不能对整份文本统一替换
+async function replaceEquipImageLinks(filePath) {
+    const fileName = path.basename(filePath);
+    try {
+        const raw = await fsp.readFile(filePath, 'utf8');
+        const equips = normalizeEquipImageLinks(JSON.parse(raw.replace(/^\uFEFF/, '')));
+        await writeFileAtomic(filePath, JSON.stringify(equips));
+    } catch (err) {
+        console.error(`处理 ${fileName} 图片链接时出错`, err.message);
+        throw err;
+    }
+}
+
 // 替换文件中的图片链接（流式，不把几十 MB 整体读进内存再写回）
-function replaceImageLinks(filePath) {
+async function replaceImageLinks(filePath) {
+    if (path.basename(filePath) === 'nice_equip_full.json') {
+        return await replaceEquipImageLinks(filePath);
+    }
     return new Promise((resolve, reject) => {
         const fileName = path.basename(filePath);
         const tmpPath = `${filePath}.replace`;
@@ -346,12 +396,17 @@ async function fetchAndNormalize(label, fileName, url, filePath) {
     }
 }
 
-// 图片链接归一化（/CN/ → /JP/），带 processed 标记，避免每次启动把几十 MB 文件整读整写一遍
+// 图片链接归一化（普通数据 /CN/ → /JP/，概念礼装独占条目保留 /CN/）
+// 带 processed 标记与归一化版本，避免每次启动把几十 MB 文件整读整写一遍；
+// 版本不一致时对旧文件补做一次修正，兼容历史上已被错误替换成 /JP/ 的独占礼装。
 async function normalizeImageLinks(fileName, filePath) {
-    if (loadCacheMeta()[fileName]?.processed === true) return;
+    const entry = loadCacheMeta()[fileName];
+    const needsVersionCheck = fileName === 'nice_equip_full.json';
+    if (entry?.processed === true
+        && (!needsVersionCheck || entry.imageLinksVersion === IMAGE_LINK_NORMALIZE_VERSION)) return;
     try {
         await replaceImageLinks(filePath);
-        updateCacheMeta(fileName, {processed: true});
+        updateCacheMeta(fileName, {processed: true, imageLinksVersion: IMAGE_LINK_NORMALIZE_VERSION});
     } catch (err) {
         console.error(`${fileName} 图片链接替换失败:`, err.message);
     }
@@ -923,6 +978,100 @@ async function downloadAllBondCEImages() {
     }
 }
 
+// 下载概念礼装图鉴头像（128px 方图）到本地静态目录，图鉴列表优先使用本地文件
+async function downloadAllCEFaceImages() {
+    try {
+        const catalog = loadEquipCatalog();
+        if (!catalog || !Array.isArray(catalog.ces)) return;
+        const unique = new Map();
+        for (const ce of catalog.ces) {
+            if (ce && ce.id && ce.face) unique.set(String(ce.id), ce);
+        }
+        const list = [...unique.values()];
+        if (list.length === 0) return;
+        const imageDir = config.paths.cesImagesDir;
+        await fsp.mkdir(imageDir, {recursive: true});
+        console.log(`开始检查/下载 ${list.length} 张礼装头像...`);
+        const limit = config.dataUpdate.concurrencyLimit || 15;
+        let successCount = 0;
+        let skippedCount = 0;
+        let failCount = 0;
+        for (let i = 0; i < list.length; i += limit) {
+            const chunk = list.slice(i, i + limit);
+            await Promise.all(chunk.map(async ce => {
+                const fileName = path.basename(ce.faceLocal || `f_${ce.id}.png`);
+                const filepath = path.join(imageDir, fileName);
+                try {
+                    await fsp.access(filepath);
+                    skippedCount++;
+                } catch {
+                    try {
+                        await downloadImage(ce.face, filepath);
+                        successCount++;
+                    } catch (err) {
+                        console.warn(`下载礼装头像失败 ${ce.name || ce.id}: ${err.message}`);
+                        failCount++;
+                    }
+                }
+            }));
+            if (i + limit < list.length) {
+                await new Promise(resolve => setTimeout(resolve, config.dataUpdate.requestDelay));
+            }
+        }
+        console.log(`礼装头像 - 新下载：${successCount}, 已存在：${skippedCount}, 失败：${failCount}`);
+    } catch (err) {
+        console.error('下载礼装头像过程中出错:', err.message);
+    }
+}
+
+// 礼装大图（charaGraph）不做批量下载；仅在查看详情时按需下载并缓存到本地
+const ceCharaGraphDownloads = new Map();
+
+async function cacheCECharaGraphImage(ce) {
+    if (!ce || !ce.charaGraph || !ce.id) return '';
+    const id = String(ce.id);
+    const fileName = `cg_${id}.png`;
+    const imageDir = config.paths.cesImagesDir;
+    const filePath = path.join(imageDir, fileName);
+    const localUrl = `/images/ces/${fileName}`;
+    try {
+        await fsp.access(filePath);
+        return localUrl;
+    } catch (err) {
+        // 本地尚未缓存，继续下载
+    }
+    const pending = ceCharaGraphDownloads.get(filePath);
+    if (pending) {
+        await pending;
+        return localUrl;
+    }
+    const task = (async () => {
+        await fsp.mkdir(imageDir, {recursive: true});
+        await downloadImage(ce.charaGraph, filePath);
+    })();
+    ceCharaGraphDownloads.set(filePath, task);
+    try {
+        await task;
+    } finally {
+        ceCharaGraphDownloads.delete(filePath);
+    }
+    return localUrl;
+}
+
+async function listCachedCECharaGraphIds() {
+    try {
+        const files = await fsp.readdir(config.paths.cesImagesDir);
+        const ids = new Set();
+        for (const file of files) {
+            const match = /^cg_(\d+)\.png$/.exec(file);
+            if (match) ids.add(match[1]);
+        }
+        return ids;
+    } catch (err) {
+        return new Set();
+    }
+}
+
 /**
  * 重建依赖全量从者数据的派生文件（extra_traits / consolidated_servants）
  * 全量数据还没就绪时，只要本地已有一版派生数据就原样保留，免得把正确数据清成空值
@@ -1281,6 +1430,13 @@ async function updateFullDataOnce() {
         await buildBondCECatalog();
         await downloadAllBondCEImages();
 
+        // 概念礼装图鉴目录：礼装数据更新或目录缺失/过旧时重建，并补齐礼装头像
+        const equipDataUpdated = !!(updatedFlags[4] || updatedFlags[5]);
+        if (equipDataUpdated || isEquipCatalogOutdated(loadEquipCatalog())) {
+            await buildEquipCatalog();
+        }
+        await downloadAllCEFaceImages();
+
         if (!updatedFlags.some(Boolean)) {
             console.log(`全量数据无需更新，本轮检查用时 ${((Date.now() - startedAt) / 1000).toFixed(1)} 秒`);
             return;
@@ -1328,5 +1484,10 @@ module.exports = {
     checkAndUpdateNiceEventJpData,
     checkAndUpdateRevivalShopsData,
     checkAndUpdateRevivalShopsJpData,
-    downloadAllBondCEImages
+    downloadAllBondCEImages,
+    downloadAllCEFaceImages,
+    cacheCECharaGraphImage,
+    listCachedCECharaGraphIds,
+    normalizeEquipImageLinks,
+    replaceImageLinks
 };

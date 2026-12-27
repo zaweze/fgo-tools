@@ -26,6 +26,7 @@
 
 <nav class="page-tabs" role="tablist" aria-label="主要页面">
     <button type="button" class="page-tab active" id="main-tab-codex" role="tab" aria-controls="codex-view" aria-selected="true" data-page="codex">FGO从者图鉴</button>
+    <button type="button" class="page-tab" id="main-tab-ce-codex" role="tab" aria-controls="ce-codex-view" aria-selected="false" data-page="ceCodex">概念礼装图鉴</button>
     <button type="button" class="page-tab" id="main-tab-planner" role="tab" aria-controls="team-bond-panel" aria-selected="false" data-page="planner">组队牵绊规划</button>
     <button type="button" class="page-tab" id="main-tab-personal" role="tab" aria-controls="personal-data-panel" aria-selected="false" data-page="personal">个人数据规划</button>
 </nav>
@@ -262,9 +263,134 @@
 
         <div id="loading">加载中...</div>
         <div id="page-info" class="page-info"></div>
+        <div id="pagination-top" class="pagination"></div>
         <div id="servant-list"></div>
         <div id="pagination" class="pagination"></div>
         <div id="error-message"></div>
+    </main>
+</div>
+
+<!-- 概念礼装图鉴页 -->
+<div class="app-layout" id="ce-codex-view" role="tabpanel" aria-labelledby="main-tab-ce-codex" hidden>
+    <main class="main-content">
+        <div class="filters">
+            <div class="filter-sections">
+                <div class="filter-section">
+                    <h2>基础筛选</h2>
+                    <div>
+                        <div class="filter-line">
+                            <div class="filter-label">稀有度:</div>
+                            <div class="filter-options" id="ce-rarity-filters">
+                                <div class="filter-actions-inline">
+                                    <button type="button" class="ce-filter-action" data-action="all">全</button>
+                                    <button type="button" class="ce-filter-action" data-action="invert">反</button>
+                                    <button type="button" class="ce-filter-action" data-action="clear">清</button>
+                                </div>
+                                <div class="ce-filter-option" data-value="1">1星</div>
+                                <div class="ce-filter-option" data-value="2">2星</div>
+                                <div class="ce-filter-option" data-value="3">3星</div>
+                                <div class="ce-filter-option" data-value="4">4星</div>
+                                <div class="ce-filter-option" data-value="5">5星</div>
+                            </div>
+                        </div>
+
+                        <div class="filter-line">
+                            <div class="filter-label">类别:</div>
+                            <div class="filter-options" id="ce-category-filters">
+                                <div class="filter-actions-inline">
+                                    <button type="button" class="ce-filter-action" data-action="all">全</button>
+                                    <button type="button" class="ce-filter-action" data-action="invert">反</button>
+                                    <button type="button" class="ce-filter-action" data-action="clear">清</button>
+                                </div>
+                                <!-- 礼装类别选项由脚本按 CE_CATEGORY_DEFS 生成 -->
+                            </div>
+                        </div>
+
+                        <div class="filter-line">
+                            <div class="filter-label">羁绊加成:</div>
+                            <div class="filter-options" id="ce-bond-filters">
+                                <div class="filter-actions-inline">
+                                    <button type="button" class="ce-filter-action" data-action="all">全</button>
+                                    <button type="button" class="ce-filter-action" data-action="invert">反</button>
+                                    <button type="button" class="ce-filter-action" data-action="clear">清</button>
+                                </div>
+                                <div class="ce-filter-option" data-value="yes">有</div>
+                                <div class="ce-filter-option" data-value="no">无</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="filter-section">
+                    <h2>拥有状态筛选</h2>
+                    <div>
+                        <div class="filter-line">
+                            <div class="filter-label">是否拥有:</div>
+                            <div class="filter-options" id="ce-owned-filters">
+                                <div class="filter-actions-inline">
+                                    <button type="button" class="ce-filter-action" data-action="all">全</button>
+                                    <button type="button" class="ce-filter-action" data-action="invert">反</button>
+                                    <button type="button" class="ce-filter-action" data-action="clear">清</button>
+                                </div>
+                                <div class="ce-filter-option" data-value="owned">持有</div>
+                                <div class="ce-filter-option" data-value="collected">已开图鉴</div>
+                                <div class="ce-filter-option" data-value="unobtained">未获得</div>
+                            </div>
+                        </div>
+
+                        <div class="filter-line">
+                            <div class="filter-label">满破状态:</div>
+                            <div class="filter-options" id="ce-limit-break-filters">
+                                <div class="filter-actions-inline">
+                                    <button type="button" class="ce-filter-action" data-action="all">全</button>
+                                    <button type="button" class="ce-filter-action" data-action="invert">反</button>
+                                    <button type="button" class="ce-filter-action" data-action="clear">清</button>
+                                </div>
+                                <div class="ce-filter-option" data-value="max">满破</div>
+                                <div class="ce-filter-option" data-value="not-max">未满破</div>
+                            </div>
+                        </div>
+
+                        <div class="filter-line">
+                            <div class="filter-label">所在位置:</div>
+                            <div class="filter-options" id="ce-location-filters">
+                                <div class="filter-actions-inline">
+                                    <button type="button" class="ce-filter-action" data-action="all">全</button>
+                                    <button type="button" class="ce-filter-action" data-action="invert">反</button>
+                                    <button type="button" class="ce-filter-action" data-action="clear">清</button>
+                                </div>
+                                <div class="ce-filter-option" data-value="inventory">物品栏</div>
+                                <div class="ce-filter-option" data-value="storage">保管室</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="filter-section">
+                    <div class="filter-line">
+                        <div class="filter-label">搜索:</div>
+                        <div class="filter-options">
+                            <input type="text" id="ce-search" placeholder="输入礼装ID、序号、名称或效果关键字进行搜索..." style="width: 100%; padding: 3px;">
+                        </div>
+                    </div>
+                </div>
+            </div> <!-- 结束 filter-sections 容器 -->
+
+            <div class="filter-actions">
+                <button id="ce-reset-filters" class="reset">重置筛选</button>
+            </div>
+
+            <div class="filter-summary" id="ce-filter-summary">
+                当前显示: 全部概念礼装
+            </div>
+        </div> <!-- 结束 filters 容器 -->
+
+        <div id="ce-loading" class="ce-loading">加载中...</div>
+        <div id="ce-page-info" class="page-info"></div>
+        <div id="ce-pagination-top" class="pagination"></div>
+        <div id="ce-list"></div>
+        <div id="ce-pagination" class="pagination"></div>
+        <div id="ce-error-message"></div>
     </main>
 </div>
 
@@ -738,6 +864,23 @@
 </div>
 
 <!-- 本地配置弹窗 -->
+<!-- 概念礼装详情弹窗 -->
+<div id="ce-detail-modal" class="capture-modal ce-detail-modal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="ce-detail-title">
+    <div class="capture-modal-overlay"></div>
+    <div class="capture-modal-content ce-detail-modal-content">
+        <div class="capture-modal-header">
+            <h3 id="ce-detail-title"></h3>
+            <button id="ce-detail-close" class="capture-close" type="button" title="关闭">×</button>
+        </div>
+        <div class="ce-detail-body">
+            <div class="ce-detail-art">
+                <img id="ce-detail-image" alt="">
+            </div>
+            <div class="ce-detail-info" id="ce-detail-info"></div>
+        </div>
+    </div>
+</div>
+
 <div id="local-config-modal" class="capture-modal local-config-modal" aria-hidden="true">
     <div class="capture-modal-overlay"></div>
     <div class="capture-modal-content local-config-modal-content">
@@ -779,6 +922,7 @@
     window.__BUILD_TIME__ = '{{buildTime}}';
 </script>
 <script type="module" src="/app.js?v={{v}}"></script>
+<script type="module" src="/ceCodex.js?v={{v}}"></script>
 <script type="module" src="/teamBondPlanner.js?v={{v}}"></script>
 </body>
 </html>

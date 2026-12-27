@@ -6,6 +6,7 @@
 ## 1. 目标与范围
 
 - **图鉴**：浏览从者数据，按职阶、稀有度、性别、属性、特性、拥有状态、牵绊可升级等筛选，展示牵绊等级/上限与活动加成，支持标记升满。
+- **概念礼装图鉴**：独立顶部标签页，浏览全部 CN/JP 概念礼装；按稀有度、类别、持有状态（持有 / 已开图鉴 / 未获得）、满破状态、所在位置（物品栏 / 保管室）与是否羁绊加成筛选，支持编号/名称/稀有度/Cost/等级上限/ATK/HP 及持有分列排序、关键字搜索与详情弹窗（立绘、完整效果组、持有信息）。
 - **组队牵绊规划**：支持通常组队、冠位戴冠战、第二部终章柱子战三种模式，在 6 槽队伍中求当前约束下牵绊收益最高的前 5 套方案。
 - **约束**：必选/排除从者、指定从者形态、必选/排除己方与助战礼装、禁用/系统/锁定槽位、固定助战位、戴冠职阶、活动加成、第二部主线玛修 +20% 规则（当前仅柱子战模式生效）等。
 - **口径统一**：页面与 Worker 共用纯逻辑模块；统一以「羁绊点数」计分，支持固定值礼装、15 绊辐射与活动加成。
@@ -37,6 +38,7 @@
 - **柱子战序号限制**：从者 `collectionNo ≤ 459`（到所罗门）；概念礼装 `collectionNo ≤ 2532`（到英灵极点2%系列最后一张；混沌且七骑士为 2509）。概念礼装目录每条记录带 `collectionNo`，同效果类型带按卡对齐的 `collectionNos` 列表；页面选礼装池与 Worker 入池前按该阈值过滤，缺失序号的旧/测试数据放行。
 - **账号数据**：`data/toplogin.json` 提供持有从者、Cost 上限、牵绊等级等；支持页面导入 JSON/Base64 与 Android 抓包写入。账号数据目录、ADB 路径等本机相关配置保存在根目录 `config.local.json`（默认为空），通过页面「本地配置」弹窗选择；首次使用自动弹出，缺少配置时相关功能会提示。
 - **CN/JP 数据**：礼装目录 `data/bond_ces.json`（含 `collectionNo` / `collectionNos`）、从者/活动的基础与全量数据均分 CN/JP 两套下载与缓存；页面/API 支持 `?server=CN|JP` 无刷新切换，日服从者/礼装名称在同 ID 国服条目存在时复用国服译名。
+- **概念礼装图鉴数据**：`server/equipCatalog.js` 从 CN/JP `nice_equip` 数据生成 `data/equip_catalog.json`，字段包含基础信息、`effects`（按 `priority` 成对分组的 `group` 与 `num`，base/max 文本）、图片地址与本地路径、`flags` 分类与 `bondBonus`；`/api/ces?server=CN|JP` 按 `userSvt` + `userSvtStorage` 实际实例判定持有状态，无实例但存在 `userSvtCollection` 记录归为「已开图鉴」，日服同 ID 礼装复用国服译名与持有状态；效果中的 `[servantName ID]` 占位符按从者名解析；礼装大图由 `/api/ces/:id/chara-graph` 按需下载缓存，不进入全量批量下载。
 
 ## 3. 羁绊评分规范
 
@@ -106,7 +108,7 @@ total     = Σ points_s
 
 ## 5. 页面与接口
 
-- 页面：[index.html](../public/index.html)、[app.js](../public/app.js)（图鉴）、[teamBondPlanner.js](../public/teamBondPlanner.js)（组队面板与 Worker 调度）。
+- 页面：[index.html](../public/index.html)、[app.js](../public/app.js)（从者图鉴与个人数据规划）、[ceCodex.js](../public/ceCodex.js)（概念礼装图鉴）、[teamBondPlanner.js](../public/teamBondPlanner.js)（组队面板与 Worker 调度）；概念礼装的筛选/排序纯逻辑在 [modules/ceCodex.js](../public/modules/ceCodex.js)。
 - 模式：通常 / 冠位戴冠战 / 第二部终章柱子战；支持 6 槽拖动交换、槽位锁定、职业/活动/从者/礼装筛选。从者筛选为四项递进下拉单选：全部（含未拥有）、仅已拥有（含满级/待开放）、已拥有且(可升级或15绊+)、已拥有且可升级。柱子战模式在从者约束旁显示序号限制问号；活动加成旁显示玛修第二部主线 +20% 说明。
 - 配置区块：全局约束、搜索约束、活动加成选择、关卡设置与戴冠战出战职阶设定均可折叠展开；前3个默认折叠，关卡设置与戴冠战职阶默认展开。从者筛选位于搜索约束第一行，关卡设置中的基础羁绊与玩家助战开关同一行。
 - 组队面板礼装槽：午餐、午茶和单张卡特性礼装显示 `EquipFaces` 横条小图，hover 显示礼装名称；FSN 从者加成（同效果多张卡）、通用5%/2.5%/英灵极点、英灵肖像仍显示文字名称。
@@ -120,6 +122,6 @@ total     = Σ points_s
 
 ## 6. 测试与验收
 
-- `npm test`（`node --test "test/**/*.test.mjs"`）当前 127 项通过。覆盖：评分/礼装规则/形态/筛选/排除、暴力枚举对照（含低 baseBond 与 k-best 精确分）、分片与准备编码、优化器开关对照（上界剪枝、位图、桶缓存）、戴冠/柱子战、柱子战从者/礼装序号限制、四项从者筛选范围、provider/锁位/身份位、16 绊上限、批次编码与共享阈值协调、Worker 会话协议、本地配置持久化/归一化、路径选择器命令。
+- `npm test`（`node --test "test/**/*.test.mjs"`）当前 233 项通过。覆盖：评分/礼装规则/形态/筛选/排除、暴力枚举对照（含低 baseBond 与 k-best 精确分）、分片与准备编码、优化器开关对照（上界剪枝、位图、桶缓存）、戴冠/柱子战、柱子战从者/礼装序号限制、四项从者筛选范围、provider/锁位/身份位、16 绊上限、批次编码与共享阈值协调、Worker 会话协议、本地配置持久化/归一化、路径选择器命令、概念礼装目录提取/持有状态汇总/筛选排序。
 - 性能基准：`node test/bench-optimizer.mjs`（支持 `--mode normal|grand|pillar|all`、`--combos`、`--prune`、`--costbitmap`、`--bucketcache`、`--shards`、`--parallel`、`--batched`、`--batchsize`、`--upgradable`、`--prepare-only`）。
 - 验收要点：三模式 top5 正确；剪枝开启/关闭 top5 一致；Worker 与页面精确分一致（`__scoreMismatch` 为空）；约束不可满足时返回 `constraintError`。

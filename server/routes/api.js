@@ -9,10 +9,20 @@ const config = require('../../config');
 const capture = require('../capture');
 const {extractTopLoginTime, formatTopLoginTime} = require('../toploginTime');
 const {ensureBondCECatalog} = require('../bondCEs');
+const {
+    ensureEquipCatalog,
+    buildEquipOwnership,
+    resolveCEEffectsServantNames,
+    CATALOG_PATH: EQUIP_CATALOG_PATH
+} = require('../equipCatalog');
 const {parseConsolidatedServants, isConsolidatedServantsCurrent} = require('../dataSchema');
 const buildInfo = require('../buildInfo');
 const localConfig = require('../localConfig');
-const {copyLatestToploginData} = require('../downloadServantData');
+const {
+    copyLatestToploginData,
+    cacheCECharaGraphImage,
+    listCachedCECharaGraphIds
+} = require('../downloadServantData');
 const {buildServantProfiles} = require('../servantProfiles');
 const {buildCoinState} = require('../servantCoins');
 const pathPicker = require('../pathPicker');
@@ -335,6 +345,9 @@ let userCache = {
     data: null,
     mtime: 0
 };
+// 概念礼装图鉴持有信息缓存（随 toplogin.json 修改时间失效）
+let equipOwnershipCache = {mtime: -1, map: new Map(), hash: ''};
+let equipServantNameCache = {key: '', map: new Map()};
 
 // 用户数据（toplogin.json）被替换后，强制下一次请求重新解析
 function invalidateUserDataCaches() {
@@ -346,6 +359,7 @@ function invalidateUserDataCaches() {
     coinCache.JP.mtimeSum = 0;
     userCache.data = null;
     userCache.mtime = 0;
+    equipOwnershipCache = {mtime: -1, map: new Map(), hash: ''};
     dataVersion++;
 }
 
@@ -400,6 +414,7 @@ async function getCurrentServantsMtimeSum() {
 
 const JP_CONSOLIDATED_PATH = path.join(config.paths.dataDir, 'consolidated_servants_jp.json');
 const CN_BASIC_SERVANT_PATH = path.join(config.paths.dataDir, 'basic_servant.json');
+const JP_BASIC_SERVANT_PATH = path.join(config.paths.dataDir, 'basic_servant_jp.json');
 const TOPLOGIN_PATH = path.join(config.paths.dataDir, 'toplogin.json');
 let jpServantsCache = {
     data: null,
@@ -465,6 +480,73 @@ async function readUserServantOverlay(servantMeta) {
         profileMap = buildServantProfiles(replaced, servantMeta);
     }
     return {collectionMap, grandSet, profileMap};
+}
+
+function hashEquipOwnership(map) {
+    const hash = crypto.createHash('md5');
+    for (const [id, entry] of map) {
+        hash.update(String(id));
+        hash.update('\0');
+        hash.update(JSON.stringify(entry));
+        hash.update('\0');
+    }
+    return hash.digest('hex');
+}
+
+// 概念礼装持有信息：背包 userSvt + 灵基保管室 userSvtStorage 的实例，以及图鉴合集状态。
+// 文件不存在或解析失败时返回空 Map（页面全部按未拥有显示）。
+async function readEquipOwnership() {
+    const mtime = await getFileMtime(TOPLOGIN_PATH);
+    if (equipOwnershipCache.mtime === mtime) return equipOwnershipCache;
+    let map = new Map();
+    if (mtime > 0) {
+        try {
+            const text = await fsp.readFile(TOPLOGIN_PATH, 'utf8');
+            const replaced = JSON.parse(text)?.cache?.replaced || {};
+            map = buildEquipOwnership(replaced);
+        } catch (err) {
+            console.error('读取礼装持有数据失败:', err.message);
+        }
+    }
+    equipOwnershipCache = {mtime, map, hash: hashEquipOwnership(map)};
+    return equipOwnershipCache;
+}
+
+// 礼装效果里的 [servantName 800100] 占位符按从者 ID 解析：
+// 优先用国服译名，国服没有该从者时退回日服名称；随两份基础从者数据修改时间失效。
+async function readEquipServantNames() {
+    const [cnMtime, jpMtime] = await Promise.all([
+        getFileMtime(CN_BASIC_SERVANT_PATH),
+        getFileMtime(JP_BASIC_SERVANT_PATH)
+    ]);
+    const key = `${cnMtime}|${jpMtime}`;
+    if (equipServantNameCache.key === key) return equipServantNameCache;
+
+    const readBasicList = async filePath => {
+        try {
+            const list = JSON.parse(await fsp.readFile(filePath, 'utf8'));
+            return Array.isArray(list) ? list : [];
+        } catch (err) {
+            return [];
+        }
+    };
+    const [cnList, jpList] = await Promise.all([
+        readBasicList(CN_BASIC_SERVANT_PATH),
+        readBasicList(JP_BASIC_SERVANT_PATH)
+    ]);
+    const map = new Map();
+    for (const [list, overwrite] of [[jpList, false], [cnList, true]]) {
+        for (const servant of list) {
+            const id = String(servant && servant.id || '');
+            if (!id) continue;
+            const name = String(servant && (servant.name || servant.originalName) || '').trim();
+            if (!name) continue;
+            if (!overwrite && map.has(id)) continue;
+            map.set(id, name);
+        }
+    }
+    equipServantNameCache = {key, map};
+    return equipServantNameCache;
 }
 
 // 日服从者：使用 JP 独立 consolidated 数据，名称优先映射到国服译名；
@@ -1164,6 +1246,111 @@ router.get('/event-detail/:id', async (req, res) => {
     } catch (error) {
         console.error(`获取活动详情失败 (ID: ${req.params.id}):`, error);
         res.status(500).json({ error: `无法获取活动 ${req.params.id} 详情` });
+    }
+});
+
+// API 路由 - 概念礼装图鉴全量目录（由 nice_equip 数据提取）
+router.get('/ces', async (req, res) => {
+    const server = resolveGameServer(req.query.server);
+    try {
+        const catalog = await ensureEquipCatalog();
+        if (!catalog || !Array.isArray(catalog.ces)) {
+            return res.status(404).json({error: '概念礼装图鉴数据尚未准备好，请等待礼装数据更新'});
+        }
+
+        const [ownershipState, catalogMtime, topMtime, servantNames, charaGraphIds] = await Promise.all([
+            readEquipOwnership(),
+            getFileMtime(EQUIP_CATALOG_PATH),
+            getFileMtime(TOPLOGIN_PATH),
+            readEquipServantNames(),
+            listCachedCECharaGraphIds()
+        ]);
+        const ownership = ownershipState.map;
+        const charaGraphHash = crypto.createHash('md5');
+        for (const id of [...charaGraphIds].sort()) charaGraphHash.update(`${id}\0`);
+        const charaGraphCacheKey = charaGraphHash.digest('hex');
+        const eTag = crypto.createHash('md5')
+            .update(`CES-${server}-${catalog.generatedAt || ''}-${catalogMtime}-${topMtime}-${ownershipState.hash}-${servantNames.key}-${charaGraphCacheKey}-${dataVersion}`)
+            .digest('hex');
+        res.setHeader('ETag', eTag);
+        allowRevalidation(res);
+        if (req.headers['if-none-match'] === eTag) {
+            return res.status(304).end();
+        }
+
+        // 日服礼装优先复用国服译名；日服独占礼装保留日文名
+        const cnNames = new Map();
+        for (const ce of catalog.ces) {
+            if (ce.server === 'CN') cnNames.set(String(ce.id), ce.name);
+        }
+        const ces = catalog.ces
+            .filter(ce => ce.server === server)
+            .map(ce => {
+                const id = String(ce.id);
+                const own = ownership.get(id);
+                return {
+                    ...ce,
+                    name: server === 'JP' && cnNames.has(id) ? cnNames.get(id) : ce.name,
+                    status: own ? own.status : '0',
+                    ownedCount: own ? own.ownedCount : 0,
+                    maxLimitCount: own ? own.maxLimitCount : 0,
+                    level: own ? own.level : 0,
+                    inventoryCount: own ? own.inventoryCount : 0,
+                    storageCount: own ? own.storageCount : 0,
+                    inventoryMaxLimitCount: own ? own.inventoryMaxLimitCount : 0,
+                    storageMaxLimitCount: own ? own.storageMaxLimitCount : 0,
+                    inventoryLevel: own ? own.inventoryLevel : 0,
+                    storageLevel: own ? own.storageLevel : 0,
+                    charaGraphLocal: `/images/ces/cg_${id}.png`,
+                    charaGraphCached: charaGraphIds.has(id),
+                    effects: resolveCEEffectsServantNames(ce.effects, servantNames.map)
+                };
+            });
+
+        res.json({
+            selectedServer: server,
+            generatedAt: catalog.generatedAt || null,
+            counts: {
+                cn: catalog.ces.filter(ce => ce.server === 'CN').length,
+                jp: catalog.ces.filter(ce => ce.server === 'JP').length,
+                selected: ces.length
+            },
+            ces
+        });
+    } catch (error) {
+        console.error('读取概念礼装图鉴数据失败:', error);
+        res.status(500).json({error: '无法读取概念礼装图鉴数据'});
+    }
+});
+
+// 按需缓存概念礼装大图：详情页首次使用 Atlas 地址显示，同时调用本接口落盘，
+// 下载完成后前端再切换到返回的本地地址；不参与全量数据更新的批量图片下载。
+router.get('/ces/:id/chara-graph', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const id = String(req.params.id || '');
+    if (!/^\d+$/.test(id)) {
+        return res.status(400).json({error: '礼装 ID 无效'});
+    }
+    const server = resolveGameServer(req.query.server);
+    try {
+        const catalog = await ensureEquipCatalog();
+        const ce = catalog && Array.isArray(catalog.ces)
+            ? catalog.ces.find(item => item.server === server && String(item.id) === id)
+            : null;
+        if (!ce) {
+            return res.status(404).json({error: '未找到概念礼装'});
+        }
+        if (!ce.charaGraph) {
+            return res.status(404).json({error: '该礼装没有大图资源'});
+        }
+        const url = await cacheCECharaGraphImage(ce);
+        if (!url) {
+            return res.status(404).json({error: '该礼装没有大图资源'});
+        }
+        res.json({url});
+    } catch (error) {
+        console.error('缓存概念礼装大图失败:', error);
+        res.status(500).json({error: '无法缓存概念礼装大图'});
     }
 });
 
