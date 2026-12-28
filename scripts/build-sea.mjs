@@ -12,9 +12,11 @@ async function main() {
     const flags = parseFlags();
     const info = writeBuildInfo();
     const version = info.version;
-    const folderName = `fgo-tools-v${version}-win-x64`;
-    const sevenzPath = path.join(repoRoot, 'dist', `${folderName}.7z`);
-    const zipPath = path.join(repoRoot, 'dist', `${folderName}.zip`);
+    // 产物目录不带版本号；压缩包文件名保留版本号
+    const folderName = 'fgo-tools-win-x64';
+    const packageName = `fgo-tools-v${version}-win-x64`;
+    const sevenzPath = path.join(repoRoot, 'dist', `${packageName}.7z`);
+    const zipPath = path.join(repoRoot, 'dist', `${packageName}.zip`);
 
     const bundlePath = await bundleServer();
     fs.mkdirSync(path.join(repoRoot, 'build'), {recursive: true});

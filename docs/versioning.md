@@ -39,7 +39,7 @@
 1. 更新版本号与 `CHANGELOG.md`，提交。
 2. `git tag vX.Y.Z` 并推送标签（需要发布时）。
 3. `.github/workflows/release.yml` 校验 tag 与 `package.json` 一致，运行测试，生成 `build-info`，打包便携包与 SEA 单 exe（默认同时生成 7z 与 zip），创建 GitHub Release。
-4. 产物命名：`fgo-tools-vX.Y.Z-win-x64.7z` / `.zip`（SEA 单 exe）、`fgo-tools-vX.Y.Z-win-x64-portable.7z` / `.zip`（Node 便携包）；只需 7z 时可加 `--no-zip`。
+4. 产物命名：压缩包文件名为 `fgo-tools-vX.Y.Z-win-x64.7z` / `.zip`（SEA 单 exe）、`fgo-tools-vX.Y.Z-win-x64-portable.7z` / `.zip`（Node 便携包），解压后的目录为 `fgo-tools-win-x64` / `fgo-tools-win-x64-portable`（目录不带版本号）；只需 7z 时可加 `--no-zip`。
 
 ## 本地构建命令
 

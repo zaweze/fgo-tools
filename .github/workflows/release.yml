@@ -18,8 +18,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: '26'
           cache: npm
@@ -30,8 +30,8 @@ jobs:
     needs: test
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: '26'
           cache: npm
@@ -66,7 +66,7 @@ jobs:
         shell: pwsh
         run: |
           $version = node -p "require('./package.json').version"
-          $exe = "dist/fgo-tools-v$version-win-x64/fgo-tools.exe"
+          $exe = "dist/fgo-tools-win-x64/fgo-tools.exe"
           $vi = (Get-Item $exe).VersionInfo
           if ($vi.ProductName -ne 'FGO Bond Calculator') { throw "ProductName 不正确：$($vi.ProductName)" }
           if ($vi.FileVersion -notlike "$version*") { throw "FileVersion 不正确：$($vi.FileVersion)" }
@@ -80,7 +80,7 @@ jobs:
         shell: pwsh
         run: |
           $version = node -p "require('./package.json').version"
-          $exe = "dist/fgo-tools-v$version-win-x64/fgo-tools.exe"
+          $exe = "dist/fgo-tools-win-x64/fgo-tools.exe"
           $env:PORT = "3123"
           $env:OPEN_BROWSER = "0"
           $env:SKIP_DATA_UPDATE = "1"

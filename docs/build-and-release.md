@@ -8,8 +8,8 @@
 
 | 形态 | 主要文件 | 说明 |
 |---|---|---|
-| SEA 单 exe | `fgo-tools-vX.Y.Z-win-x64/fgo-tools.exe` + `public/` | 单个 exe 内嵌后端与 Node 运行时，`public/` 外置；写入文件版本资源与图标 |
-| Node 便携包 | `fgo-tools-vX.Y.Z-win-x64-portable/` | 包含 `node.exe`、`server.cjs`、`public/` 与 `fgo-tools.cmd` 启动器 |
+| SEA 单 exe | `fgo-tools-win-x64/fgo-tools.exe` + `public/` | 单个 exe 内嵌后端与 Node 运行时，`public/` 外置；写入文件版本资源与图标 |
+| Node 便携包 | `fgo-tools-win-x64-portable/` | 包含 `node.exe`、`server.cjs`、`public/` 与 `fgo-tools.cmd` 启动器 |
 
 本地构建需要：
 
@@ -52,7 +52,7 @@ npm run build:portable -- --no-zip
 1. 生成 `public/build-info.json`。
 2. `scripts/build-server.mjs` 用 esbuild 把 `server/server.js` 及依赖打成单个 CJS 文件 `build/server.cjs`。
 3. 写入 `build/sea-config.json`，执行 `node --build-sea` 生成 `build/fgo-tools-sea.exe`。
-4. 复制到 `dist/fgo-tools-vX.Y.Z-win-x64/fgo-tools.exe`，由 `scripts/win-resources.mjs` 调用 `rcedit` 写入：
+4. 复制到 `dist/fgo-tools-win-x64/fgo-tools.exe`，由 `scripts/win-resources.mjs` 调用 `rcedit` 写入：
    - 图标：默认 `assets/fgo-tools.ico`（可用 `APP_ICON` 指定其他 `.ico`）
    - 版本信息：`ProductName=FGO Bond Calculator`、`FileDescription=FGO 羁绊计算器`、`CompanyName=fgo-tools contributors`、`OriginalFilename=fgo-tools.exe`、`Comments`（版本、commit、构建时间）；`FileVersion/ProductVersion` 由 `package.json` 的 SemVer 转为四位数字（如 `1.1.0` → `1.1.0.0`）
 5. 复制 `public/`（不含 `images/`）、`package.json`、`LICENSE`、`README.md`。
@@ -67,7 +67,7 @@ npm run build:portable -- --no-zip
 
 ### 打包相关行为
 
-- 产物目录 `dist/fgo-tools-v...` 如果正被运行中的应用占用，会改用 `build/` 下的临时暂存目录构建并只更新压缩包，不会让构建失败。
+- 产物目录 `dist/fgo-tools-win-x64` / `dist/fgo-tools-win-x64-portable` 如果正被运行中的应用占用，会改用 `build/` 下的临时暂存目录构建并只更新压缩包，不会让构建失败。
 - `data/`、`public/images/`、`config.local.json`、`toplogin.json` 不会进入压缩包；不要把它们手动打进发布包。
 - 图标 `assets/fgo-tools.ico` 的每个尺寸 PNG 条目不能超过 65535 字节：`rcedit` 写入图标组时会把条目大小按 16 位截断，超过会导致 Windows 大图标/缩略图视图加载失败而显示旧图标。构建脚本（`scripts/win-resources.mjs`）会在写入前校验并报错，重新生成图标时请保持各尺寸压缩后小于该上限（当前 256px 条目已优化压缩）。
 - 资源目录解析、程序目录不可写时的 `%LOCALAPPDATA%\fgo-tools` 回退、`FGO_DATA_DIR`/`APP_ROOT` 等运行环境说明见 README 的“可执行版本”与“常用环境变量”。
@@ -82,7 +82,7 @@ npm test
 npm run build:sea
 npm run build:portable
 
-$exe = "dist/fgo-tools-v1.1.0-win-x64/fgo-tools.exe"
+$exe = "dist/fgo-tools-win-x64/fgo-tools.exe"
 & $exe --version
 (Get-Item $exe).VersionInfo | Format-List *
 

@@ -17,9 +17,11 @@ async function main() {
     const flags = parseFlags();
     const info = writeBuildInfo();
     const version = info.version;
-    const folderName = `fgo-tools-v${version}-win-x64-portable`;
-    const sevenzPath = path.join(repoRoot, 'dist', `${folderName}.7z`);
-    const zipPath = path.join(repoRoot, 'dist', `${folderName}.zip`);
+    // 产物目录不带版本号；压缩包文件名保留版本号
+    const folderName = 'fgo-tools-win-x64-portable';
+    const packageName = `fgo-tools-v${version}-win-x64-portable`;
+    const sevenzPath = path.join(repoRoot, 'dist', `${packageName}.7z`);
+    const zipPath = path.join(repoRoot, 'dist', `${packageName}.zip`);
 
     const bundlePath = await bundleServer();
     const stagingDir = prepareStagingDir(path.join(repoRoot, 'dist', folderName), path.join(repoRoot, 'build', 'portable-staging'));
