@@ -6,10 +6,11 @@ const path = require('path');
 const appPaths = require('./appPaths');
 
 const DEFAULT_CONFIG_PATH = appPaths.configLocalPath;
-const FIELDS = ['topLoginDir', 'adbPath'];
+const FIELDS = ['topLoginDir', 'adbPath', 'proxyUrl'];
 const DEFAULTS = Object.freeze({
     topLoginDir: '',
     adbPath: '',
+    proxyUrl: '',
     initialSetupDone: false
 });
 
@@ -18,6 +19,7 @@ function normalizeLocalConfig(raw) {
     const normalized = {
         topLoginDir: '',
         adbPath: '',
+        proxyUrl: '',
         initialSetupDone: source.initialSetupDone === true
     };
     for (const field of FIELDS) {

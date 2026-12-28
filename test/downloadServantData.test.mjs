@@ -95,3 +95,19 @@ test('replaceImageLinks 对概念礼装文件按 collectionNo 分别处理', asy
     assert.equal(fs.readFileSync(filePath, 'utf8').startsWith('\uFEFF'), false);
     fs.rmSync(dir, {recursive: true, force: true});
 });
+
+test('buildConditionalHeaders 在本地文件不存在时不发送 If-Modified-Since', () => {
+    const dir = makeTempDir();
+    const filePath = path.join(dir, 'missing.json');
+    const cacheMeta = {
+        'missing.json': {lastModified: 'Mon, 28 Dec 2026 09:04:26 GMT'}
+    };
+
+    assert.deepEqual(downloader.buildConditionalHeaders('missing.json', filePath, {cacheMeta}), {});
+
+    fs.writeFileSync(filePath, '[]', 'utf8');
+    assert.deepEqual(downloader.buildConditionalHeaders('missing.json', filePath, {cacheMeta}), {
+        'If-Modified-Since': cacheMeta['missing.json'].lastModified
+    });
+    fs.rmSync(dir, {recursive: true, force: true});
+});

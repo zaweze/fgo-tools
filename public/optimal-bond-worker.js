@@ -1345,6 +1345,26 @@ function prepareOptimization(payload) {
             if (Number.isInteger(lockSlot)) lockedOwnSlots.add(lockSlot);
         }
     }
+    const fixedSupportSlot = !disableFriendSupport
+        && Number.isInteger(supportSlot) && supportSlot >= 0 && supportSlot < 6
+        && activePositions.includes(supportSlot) && !lockedOwnSlots.has(supportSlot)
+        ? supportSlot
+        : null;
+    // 未固定从者但锁了第二张礼装：该位置必须能同时装备两张礼装，只能由冠位从者占据。
+    // 这类槽位不能作为助战位，并且不能把第二礼装锁落到普通从者身上。
+    const extraOwnSlots = [];
+    if (mode === 'grand' || mode === 'pillar') {
+        for (const [slotKey, lock] of Object.entries(ceSlotLocks || {})) {
+            const slot = Number(slotKey);
+            if (!Number.isInteger(slot) || !activePositions.includes(slot)) continue;
+            if (!lock || !lock.extra) continue;
+            if (slot === fixedSupportSlot) continue;
+            if (lockedOwnSlots.has(slot)) continue;
+            extraOwnSlots.push(slot);
+        }
+        extraOwnSlots.sort((a, b) => a - b);
+        for (const slot of extraOwnSlots) lockedOwnSlots.add(slot);
+    }
     let possibleSupportPositions = [];
     if (!disableFriendSupport) {
         if (Number.isInteger(supportSlot) && supportSlot >= 0 && supportSlot < 6) {
@@ -1387,6 +1407,12 @@ function prepareOptimization(payload) {
     for (const key of requiredSupportCECounts.keys()) excludedSupportCEKeys.delete(key);
 
     const reject = (reason) => ({constraintError: reason});
+    if (mode === 'grand' && extraOwnSlots.length > 1) {
+        return reject('戴冠战只能固定一个位置的第二张礼装');
+    }
+    if (mode === 'pillar' && extraOwnSlots.length > 1) {
+        return reject('柱子战未固定从者时最多只能为一个位置保留第二张礼装，请固定其余位置的冠位从者');
+    }
     // ==================== 初始条件参数 ====================
     // mode 只在这里换算成一组初始条件，下游一律使用这些参数——
     // 普通 / 戴冠 / 柱子战的差异都只是这组初始条件取值的不同，不再散落 mode 分支：
@@ -1931,6 +1957,7 @@ function prepareOptimization(payload) {
         activeOwnSlotCount,
         inactiveSlots: [...inactiveSet],
         ceSlotLocks,
+        extraOwnSlots,
         disableFriendSupport: !!disableFriendSupport,
         servantSlotLocks,
         exactScoreOptions,
@@ -2100,7 +2127,7 @@ function solvePrepared(prepared, onProgress, directShard = null) {
         currentEvents, entries, traitIndex, rates, supportCombos, groups,
         grandPoolIds, eventSelfBonus, grandCandidates, partyStates, requiredAssignments,
         dpConflictKeyCount = 0, cePruned,
-        supportCrossMeta = null, requiredOwnCECounts = null
+        supportCrossMeta = null, requiredOwnCECounts = null, extraOwnSlots = []
     } = prepared;
 
     if (typeof window === 'undefined') globalThis.window = {};
@@ -2112,6 +2139,22 @@ function solvePrepared(prepared, onProgress, directShard = null) {
             CONTEXT.servantSlotLocks[String(lock.svtId)] = Number(slot);
         }
     }
+    const forcedGrandSlot = extraOwnSlots.length === 1
+        ? extraOwnSlots[0]
+        : null;
+    const runWithTemporaryServantSlotLock = (svtId, slot, fn) => {
+        if (!Number.isInteger(slot)) return fn();
+        const key = String(svtId);
+        const had = Object.prototype.hasOwnProperty.call(CONTEXT.servantSlotLocks, key);
+        const prev = CONTEXT.servantSlotLocks[key];
+        CONTEXT.servantSlotLocks[key] = slot;
+        try {
+            return fn();
+        } finally {
+            if (had) CONTEXT.servantSlotLocks[key] = prev;
+            else delete CONTEXT.servantSlotLocks[key];
+        }
+    };
     const supportScoringPositions = preparedSupportScoringPositions || [];
     // 精确前后排 DP 开关；frontStateDim 固定按最多 3 个前排位 + 1 分配；
     // 非精确模式为 1，状态布局与旧版完全一致。
@@ -3534,7 +3577,64 @@ function solvePrepared(prepared, onProgress, directShard = null) {
             let contextPruned = 0;
             let comboPruned = 0;
             for (const grand of grandCandidates) {
-                for (const grandEntry of grandEntriesBySvt.get(String(grand.id))) {
+                const grandId = String(grand.id);
+                const runGrand = () => {
+                    for (const grandEntry of grandEntriesBySvt.get(grandId)) {
+                        const result = runDPOptimize(grandEntry);
+                        evaluationCount += result.evaluationCount;
+                        dupSkipped += result.dupSkipped;
+                        cePruned += result.cePruned || 0;
+                        contextPruned += result.contextPruned || 0;
+                        comboPruned += result.comboPruned || 0;
+                        for (const item of result.topResults) {
+                            insertTopResult(merged, item);
+                        }
+                    }
+                };
+                if (forcedGrandSlot !== null) runWithTemporaryServantSlotLock(grandId, forcedGrandSlot, runGrand);
+                else runGrand();
+            }
+            return {
+                topResults: merged,
+                evaluationCount,
+                dupSkipped,
+                crossPruned,
+                contextPruned,
+                comboPruned,
+                bucketCacheHits,
+                bucketCacheMisses,
+                bucketCacheEvicted,
+                cePruned,
+                ...(merged.length === 0 ? {
+                    constraintError: '当前约束下没有可行方案（检查必选从者/礼装的 Cost、礼装位与职阶限制）'
+                } : {})
+            };
+        }
+        if (!modeCtx.requireGrandMandatory && forcedGrandSlot !== null) {
+            const grandEntries = entries.filter(entry => entry.isGrand);
+            if (grandEntries.length === 0) {
+                return {
+                    topResults: [],
+                    evaluationCount: 0,
+                    dupSkipped: 0,
+                    crossPruned,
+                    contextPruned: 0,
+                    comboPruned: 0,
+                    bucketCacheHits: 0,
+                    bucketCacheMisses: 0,
+                    bucketCacheEvicted: 0,
+                    cePruned: 0,
+                    constraintError: '锁定的第二张礼装要求该位置为冠位从者，但当前没有可用的冠位从者'
+                };
+            }
+            const merged = [];
+            let evaluationCount = 0;
+            let dupSkipped = 0;
+            let cePruned = 0;
+            let contextPruned = 0;
+            let comboPruned = 0;
+            for (const grandEntry of grandEntries) {
+                const runGrand = () => {
                     const result = runDPOptimize(grandEntry);
                     evaluationCount += result.evaluationCount;
                     dupSkipped += result.dupSkipped;
@@ -3544,7 +3644,8 @@ function solvePrepared(prepared, onProgress, directShard = null) {
                     for (const item of result.topResults) {
                         insertTopResult(merged, item);
                     }
-                }
+                };
+                runWithTemporaryServantSlotLock(String(grandEntry.svt.id), forcedGrandSlot, runGrand);
             }
             return {
                 topResults: merged,

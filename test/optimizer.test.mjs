@@ -960,6 +960,51 @@ test('DP handles grand mode like enumeration', () => {
     assert.ok(dp.topResults[0].team.some(m => m && String(m.servant.id) === '99'));
 });
 
+test('戴冠战/柱子战：未固定从者但锁定第二张礼装时强制该位置为冠位并保留礼装锁', () => {
+    for (const mode of ['grand', 'pillar']) {
+        const grand = makeServant({id: 9900, name: 'grand', cost: 12});
+        grand.isGrandSvt = true;
+        const normals = Array.from({length: 5}, (_, i) => makeServant({
+            id: 9901 + i, name: 'normal' + i, cost: 9, traits: ['attributeStar']
+        }));
+        const payload = {
+            costLimit: 200,
+            cePool: [
+                {type: 'universal', universalType: 'chaldea_lunchtime', cost: 12, name: 'lunch'},
+                {type: 'universal', universalType: 'bond_5_ce', cost: 12, name: 'bond5'}
+            ],
+            supportCEPool: [],
+            servantPool: [grand, ...normals],
+            mode,
+            selectedClass: mode === 'grand' ? 'saber' : '',
+            grandServants: mode === 'grand' ? [grand] : [],
+            baseBond: 1000,
+            constraints: {},
+            // 只锁槽位 2 的两张礼装，不固定该位从者；第二礼装锁隐含该位必须是冠位从者
+            ceSlotLocks: {
+                2: {
+                    kind: 'bond',
+                    key: 'universal:chaldea_lunchtime',
+                    extra: {kind: 'bond', key: 'universal:bond_5_ce'}
+                }
+            },
+            userOptions: {baseBond: 1000, servantOwned: true, servantUpgradable: true}
+        };
+        const prepared = prepareOptimization(payload);
+        assert.deepEqual(prepared.extraOwnSlots, [2], `${mode} 应识别未固定从者的第二礼装锁槽位`);
+        assert.ok(prepared.supportScoringPositions.every(pos => pos !== 2), `${mode} 该槽位不能作为助战位`);
+        assert.deepEqual(encodePreparedForTransfer(prepared, 1).base.extraOwnSlots, [2], `${mode} 预处理转移应保留冠位槽信息`);
+        const result = optimize({prepared});
+        assert.ok(result.topResults.length > 0, `${mode} 应有可行结果`);
+        const team = result.topResults[0].team;
+        assert.equal(String(team[2]?.servant?.id), '9900', `${mode} 锁定第二礼装的槽位应为冠位从者`);
+        assert.ok(team[2].servant.isGrandSvt, `${mode} 该从者应标记为冠位`);
+        assert.equal(team[2].isSupport, false, `${mode} 该槽位不能变成助战位`);
+        assert.equal(team[2].ce?.universalType, 'chaldea_lunchtime', `${mode} 主礼装载入锁定礼装`);
+        assert.equal(team[2].extraCE?.universalType, 'bond_5_ce', `${mode} 第二礼装槽装入锁定礼装`);
+    }
+});
+
 test('柱子战：每个上场冠位从者各多1个免费额外礼装位，普通从者没有', () => {
     const grandA = makeServant({id: 31, name: '冠位A', cost: 12});
     grandA.isGrandSvt = true;

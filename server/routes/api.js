@@ -18,6 +18,7 @@ const {
 const {parseConsolidatedServants, isConsolidatedServantsCurrent} = require('../dataSchema');
 const buildInfo = require('../buildInfo');
 const localConfig = require('../localConfig');
+const {normalizeProxyUrl, getHttpAgents} = require('../httpAgents');
 const {
     copyLatestToploginData,
     cacheCECharaGraphImage,
@@ -54,9 +55,18 @@ router.post('/local-config', async (req, res) => {
     try {
         const body = req.body && typeof req.body === 'object' ? req.body : {};
         const previousTopLoginDir = localConfig.get().topLoginDir;
+        let proxyUrl;
+        if (Object.prototype.hasOwnProperty.call(body, 'proxyUrl')) {
+            try {
+                proxyUrl = normalizeProxyUrl(body.proxyUrl);
+            } catch (error) {
+                return res.status(400).json({error: `代理配置无效：${error.message}`});
+            }
+        }
         const saved = await localConfig.save({
             topLoginDir: body.topLoginDir,
-            adbPath: body.adbPath
+            adbPath: body.adbPath,
+            proxyUrl
         });
         let userDataUpdated = false;
         if (saved.topLoginDir && saved.topLoginDir !== previousTopLoginDir) {
@@ -153,7 +163,8 @@ function fetchQuestNameFromApi(qid, server = 'CN') {
     return new Promise((resolve, reject) => {
         const questPath = server === 'JP' ? `/nice/JP/quest/${qid}` : `${config.api.endpoints.questDetail}${qid}`;
         const url = `${config.api.baseUrl}${questPath}`;
-        const req = https.get(url, (res) => {
+        const {httpsAgent} = getHttpAgents();
+        const req = https.get(url, {agent: httpsAgent}, (res) => {
             if (res.statusCode !== 200) {
                 res.resume();
                 return resolve(null);

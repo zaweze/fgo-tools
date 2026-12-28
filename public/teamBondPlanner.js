@@ -139,6 +139,28 @@ function setCESlotPlaceholder(placeholder, ce) {
     placeholder.appendChild(img);
 }
 
+// 为主礼装槽/额外礼装槽补齐悬停操作按钮并绑定事件。
+function ensureCESlotActions(ceArea, index, field = 'ce') {
+    if (!ceArea) return null;
+    ceArea.querySelectorAll('.slot-ce-action-btn').forEach(button => button.remove());
+    let actions = ceArea.querySelector('.slot-ce-hover-actions');
+    if (!actions) {
+        actions = document.createElement('div');
+        actions.className = 'slot-ce-hover-actions';
+        actions.innerHTML = `<button type="button" class="slot-ce-btn-set">指定</button><button type="button" class="slot-ce-btn-clear">清除</button>`;
+        ceArea.appendChild(actions);
+    }
+    if (actions.dataset.bound !== '1') {
+        actions.dataset.bound = '1';
+        actions.addEventListener('click', event => {
+            event.stopPropagation();
+            if (event.target.closest('.slot-ce-btn-set')) openSlotCEPicker(index, field);
+            else if (event.target.closest('.slot-ce-btn-clear')) clearSlotCE(index, field);
+        });
+    }
+    return actions;
+}
+
 // 页面先按「效果」显示礼装，只有午餐/午茶保留礼装名
 function getCEDisplayName(ce) {
     if (ce && ce.custom) return '自定义礼装';
@@ -558,6 +580,7 @@ function updateTeamDisplay(team) {
                     slotElement.appendChild(ceExtraElement);
                 }
             }
+            ensureCESlotActions(ceExtraElement, i, 'ce2');
             
             // 填充内容
             const extraCePlaceholder = ceExtraElement.querySelector('.slot-placeholder');
@@ -575,7 +598,9 @@ function updateTeamDisplay(team) {
                 // 加成率取自共享规则模块：午茶按携带方取 5% / 15%，固定值礼装显示点数
                 extraCeRate.textContent = formatCEBonus(teamMember.extraCE, isSupport);
             }
-            ceExtraElement.style.display = 'block';
+            // .slot-ce 使用 flex 布局；文字礼装依赖 align-self: stretch 撑满槽位，
+            // 不能用 block 覆盖，否则黄色底块会收缩成一行文字高度。
+            ceExtraElement.style.removeProperty('display');
         } else {
             if (ceExtraElement) {
                 ceExtraElement.remove();
@@ -1270,8 +1295,12 @@ function calculateOptimalBond() {
     slotPlans.forEach((plan, index) => {
         if (plan.servantId && plan.role !== 'support') servantSlotLocks[index] = {svtId: String(plan.servantId), formKey: plan.formKey || null};
         const svt = plan.servantId ? allServants.find(item => String(item.id) === String(plan.servantId)) : null;
+        const isGrandSvt = !!svt && (svt.isGrandSvt === true || svt.isGrandSvt === 'true' || svt.isGrandSvt === 1 || svt.isGrandSvt === '1');
+        // 未固定从者但锁了第二张礼装时，第二礼装槽位本身已经隐含「该位必须是冠位从者」。
+        // 不能因为还没固定具体冠位就丢掉 ce2 锁，交给 Worker 按冠位槽位约束处理。
         const canUseExtraCE = (currentTeamMode === 'grand' || currentTeamMode === 'pillar')
-            && (plan.role === 'support' || (svt && (svt.isGrandSvt === true || svt.isGrandSvt === 'true' || svt.isGrandSvt === 1 || svt.isGrandSvt === '1')));
+            && (plan.role === 'support'
+                || ((plan.role === 'normal' || !plan.role) && (!plan.servantId || isGrandSvt)));
         const ceLock = {...(plan.ce || {}), ...(canUseExtraCE && plan.ce2 ? {extra: plan.ce2} : {})};
         if (Object.keys(ceLock).length > 0) ceSlotLocks[index] = ceLock;
     });
@@ -1781,7 +1810,7 @@ function getConstraintServantChips() {
 }
 
 function getConstraintFaceUrl(svt) {
-    return `/images/servants/f_${svt.id}.png`;
+    return svt.faceLocal || `/images/servants/f_${svt.id}.png`;
 }
 
 // 从者约束 chip：必选在前、排除在后；同一从者只能在一个状态里
@@ -2653,7 +2682,8 @@ function normalizeSavedSlotPlan(saved) {
         }
         plan.ce = normalizeSavedCELock(saved.ce, 'own');
         const isGrand = svt && (svt.isGrandSvt === true || svt.isGrandSvt === 'true' || svt.isGrandSvt === 1 || svt.isGrandSvt === '1');
-        if (isGrand) plan.ce2 = normalizeSavedCELock(saved.ce2, 'own');
+        // 未固定从者时第二张礼装锁仍然有效：计算时会要求该位置由冠位从者占据。
+        if (!plan.servantId || isGrand) plan.ce2 = normalizeSavedCELock(saved.ce2, 'own');
     } else if (role === 'support') {
         plan.ce = normalizeSavedCELock(saved.ce, 'support');
         plan.ce2 = normalizeSavedCELock(saved.ce2, 'support');
@@ -3913,24 +3943,8 @@ function initSlotActions() {
             });
         }
         const ceArea = slot.querySelector('.slot-ce:not(.slot-ce-extra)');
-        if (ceArea) {
-            ceArea.querySelectorAll('.slot-ce-action-btn').forEach(button => button.remove());
-            let ceActions = ceArea.querySelector('.slot-ce-hover-actions');
-            if (!ceActions) {
-                ceActions = document.createElement('div');
-                ceActions.className = 'slot-ce-hover-actions';
-                ceActions.innerHTML = `<button type="button" class="slot-ce-btn-set">指定</button><button type="button" class="slot-ce-btn-clear">清除</button>`;
-                ceArea.appendChild(ceActions);
-            }
-            if (ceActions.dataset.bound !== '1') {
-                ceActions.dataset.bound = '1';
-                ceActions.addEventListener('click', event => {
-                    event.stopPropagation();
-                    if (event.target.closest('.slot-ce-btn-set')) openSlotCEPicker(index);
-                    else if (event.target.closest('.slot-ce-btn-clear')) clearSlotCE(index);
-                });
-            }
-        }
+        ensureCESlotActions(ceArea, index, 'ce');
+        ensureCESlotActions(slot.querySelector('.slot-ce-extra'), index, 'ce2');
     });
     const disableFriendSupportChk = document.getElementById('disable-friend-support');
     if (disableFriendSupportChk && disableFriendSupportChk.dataset.bound !== '1') {
@@ -4176,22 +4190,11 @@ function ensureGrandSupportExtraCE(index, planOverride = null) {
         extra.innerHTML = `
             <div class="slot-placeholder">未设置</div>
             <div class="slot-cost">0</div>
-            <div class="slot-bonus-rate">+0%</div>
-            <div class="slot-ce-hover-actions">
-                <button type="button" class="slot-ce-btn-set">指定</button>
-                <button type="button" class="slot-ce-btn-clear">清除</button>
-            </div>`;
+            <div class="slot-bonus-rate">+0%</div>`;
         mainCE.after(extra);
         initSlotDrag();
-        extra.querySelector('.slot-ce-btn-set').addEventListener('click', event => {
-            event.stopPropagation();
-            openSlotCEPicker(index, 'ce2');
-        });
-        extra.querySelector('.slot-ce-btn-clear').addEventListener('click', event => {
-            event.stopPropagation();
-            clearSlotCE(index, 'ce2');
-        });
     }
+    ensureCESlotActions(extra, index, 'ce2');
     const ce2 = slotCEFromPlan(index, 'ce2', plan);
     const ph = extra.querySelector('.slot-placeholder');
     if (ph) {

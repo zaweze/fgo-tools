@@ -907,6 +907,11 @@
             </div>
             <p class="local-config-field-note">用于「用户数据抓包」检测设备与安装证书；未配置时使用该功能会提示回来选择。</p>
         </div>
+        <div class="local-config-field">
+            <label for="local-config-proxy">代理地址（可选）</label>
+            <input id="local-config-proxy" type="text" placeholder="例如 http://127.0.0.1:10808" autocomplete="off" spellcheck="false">
+            <p class="local-config-field-note">用于服务端从 Atlas 下载数据与图片；支持 http:// 或 https:// 代理（不支持 SOCKS），留空直连，保存后对后续下载生效。</p>
+        </div>
         <p class="local-config-field-note">点击「选择目录」或「选择文件」时，会在运行本服务的电脑上打开系统选择窗口。</p>
         <div class="capture-actions local-config-actions">
             <button id="local-config-save" class="capture-btn primary">保存</button>

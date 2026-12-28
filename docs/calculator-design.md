@@ -112,7 +112,7 @@ total     = Σ points_s
 - 模式：通常 / 冠位戴冠战 / 第二部终章柱子战；支持 6 槽拖动交换、槽位锁定、职业/活动/从者/礼装筛选。从者筛选为四项递进下拉单选：全部（含未拥有）、仅已拥有（含满级/待开放）、已拥有且(可升级或15绊+)、已拥有且可升级。柱子战模式在从者约束旁显示序号限制问号；活动加成旁显示玛修第二部主线 +20% 说明。
 - 配置区块：全局约束、搜索约束、活动加成选择、关卡设置与戴冠战出战职阶设定均可折叠展开；前3个默认折叠，关卡设置与戴冠战职阶默认展开。从者筛选位于搜索约束第一行，关卡设置中的基础羁绊与玩家助战开关同一行。
 - 组队面板礼装槽：午餐、午茶和单张卡特性礼装显示 `EquipFaces` 横条小图，hover 显示礼装名称；FSN 从者加成（同效果多张卡）、通用5%/2.5%/英灵极点、英灵肖像仍显示文字名称。
-- 本地配置：页面「本地配置」按钮与首次使用自动弹窗通过 `/api/local-config` 读写 `config.local.json`（账号数据目录、ADB 路径，默认为空）；路径通过 `/api/local-config/pick` 在服务端弹出系统文件/目录选择窗口获取绝对路径；抓包缺少 ADB 配置时返回 `CONFIG_MISSING` 并引导到配置弹窗。
+- 本地配置：页面「本地配置」按钮与首次使用自动弹窗通过 `/api/local-config` 读写 `config.local.json`（账号数据目录、ADB 路径、Atlas 下载代理地址，默认为空）；路径通过 `/api/local-config/pick` 在服务端弹出系统文件/目录选择窗口获取绝对路径；代理地址支持 HTTP/HTTPS 代理，用于服务端访问 Atlas，保存后对后续下载请求生效；抓包缺少 ADB 配置时返回 `CONFIG_MISSING` 并引导到配置弹窗。
 - 图片：从者头像 `public/images/servants/f_<id>.png`、竖幅/形态立绘 `nf_<id>[_<形态>].png` 与礼装横条图 `public/images/ces/ef_<id>.png` 优先本地显示，未下载完成时回退 Atlas 远程图片；礼装槽按 `EquipFaces` 150:68 比例显示横条图。
 - Worker 消息：
   - 准备：`{action:'prepare', payload, batchSize}` → `{status:'prepared', data:{base, batches}}`（或 `constraintError` / `earlyResult`）；

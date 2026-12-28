@@ -8,6 +8,7 @@ const {pipeline, Transform} = require('stream');
 const {StringDecoder} = require('string_decoder');
 const config = require('../config');
 const localConfig = require('./localConfig');
+const {getHttpAgents, closeHttpAgents} = require('./httpAgents');
 const {extractTopLoginTime, formatTopLoginTime} = require('./toploginTime');
 const {buildBondCECatalog, loadBondCECatalog, ensureBondCECatalog} = require('./bondCEs');
 const {buildEquipCatalog, loadEquipCatalog, isEquipCatalogOutdated} = require('./equipCatalog');
@@ -38,10 +39,9 @@ const ACCEPT_ENCODING = String(config.api.acceptEncoding || 'gzip, deflate')
     .filter(enc => enc === 'identity' || typeof DECODERS[enc] === 'function')
     .join(', ');
 
-// 复用 TLS 连接：上千个图片请求不必每张重新握手
-const maxSockets = config.dataUpdate.maxSockets || config.dataUpdate.concurrencyLimit || 16;
-const httpsAgent = new https.Agent({keepAlive: true, maxSockets});
-const httpAgent = new http.Agent({keepAlive: true, maxSockets});
+function closeDownloadAgents() {
+    closeHttpAgents();
+}
 
 function sleep(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
@@ -72,6 +72,7 @@ function requestDownload(url, filePath, options = {}) {
             reject(err instanceof Error ? err : new Error(String(err)));
         };
 
+        const {httpsAgent, httpAgent} = getHttpAgents();
         const req = client.get(url, {agent: isHttps ? httpsAgent : httpAgent, headers}, (response) => {
             const {statusCode, headers: resHeaders} = response;
 
@@ -311,9 +312,12 @@ function updateCacheMeta(fileName, info) {
 // 条件请求头：只用 If-Modified-Since。实测带 content-encoding 的响应会返回加了编码后缀的
 // etag（如 "dl5ma68qrwasai4f-zstd"），回传 If-None-Match 必然失配（304 响应里才是原始的
 // "dl5ma68qrwasai4f"），失配后还会直接返回 200，If-Modified-Since 就没机会生效了
-function buildConditionalHeaders(fileName) {
+function buildConditionalHeaders(fileName, filePath, options = {}) {
     if (config.api.useConditionalRequest === false) return {};
-    const entry = loadCacheMeta()[fileName];
+    // 本地文件已不存在时不能再带条件请求头，否则服务端会返回 304，
+    // 但此时没有可复用的本地文件，文件将一直无法重新下载。
+    if (filePath && !fs.existsSync(filePath)) return {};
+    const entry = (options.cacheMeta || loadCacheMeta())[fileName];
     if (!entry) return {};
 
     const headers = {};
@@ -365,12 +369,27 @@ async function ensureDataFile({label, fileName, url, checkInterval}) {
 // 拉取数据文件（带条件请求），命中 304 则原样保留本地文件
 async function fetchAndNormalize(label, fileName, url, filePath) {
     try {
-        const result = await downloadFile(url, filePath, {
+        const baseHeaders = {'Accept-Encoding': ACCEPT_ENCODING};
+        let result = await downloadFile(url, filePath, {
             timeout: config.dataUpdate.requestTimeout,
-            headers: Object.assign({'Accept-Encoding': ACCEPT_ENCODING}, buildConditionalHeaders(fileName))
+            headers: Object.assign({}, baseHeaders, buildConditionalHeaders(fileName, filePath))
         });
 
+        // 极端情况：本地文件在请求期间被删除，服务端仍返回 304。此时必须无条件重下，
+        // 不能把不存在的本地文件当成“内容未变化”直接复用。
+        if (result.notModified && !fs.existsSync(filePath)) {
+            console.warn(`${label}服务端返回 304，但本地文件不存在，改为重新下载...`);
+            result = await downloadFile(url, filePath, {
+                timeout: config.dataUpdate.requestTimeout,
+                headers: baseHeaders
+            });
+        }
+
         if (result.notModified) {
+            if (!fs.existsSync(filePath)) {
+                console.error(`${label}服务端返回 304，但本地文件不存在，无法复用本地文件`);
+                return false;
+            }
             // 内容未变化：只记下本次确认时间，文件内容与 mtime 都不动，避开下游缓存重载
             console.log(`${label}服务端内容未变化（304），直接复用本地文件，用时 ${(result.elapsedMs / 1000).toFixed(1)}s`);
             updateCacheMeta(fileName, {checkedAt: Date.now()});
@@ -617,6 +636,70 @@ function applyAttributeOverride(traits, attribute) {
     return [...traits.filter(name => !ATTRIBUTE_TRAIT_NAMES.has(name)), mapped];
 }
 
+function sortedAssetKeys(map) {
+    return Object.keys(map || {}).filter(key => map[key]).sort((a, b) => {
+        const na = Number(a);
+        const nb = Number(b);
+        if (Number.isFinite(na) && Number.isFinite(nb)) return na - nb;
+        return String(a).localeCompare(String(b));
+    });
+}
+
+function firstAssetUrl(map) {
+    for (const key of sortedAssetKeys(map)) {
+        if (typeof map[key] === 'string' && map[key]) return map[key];
+    }
+    return '';
+}
+
+/**
+ * 头像优先使用 extraAssets.facesChange：先匹配基础头像对应的再临阶段，
+ * 没有同阶段变化版时取第一个变化版；变化版使用独立的本地文件名避免旧缓存。
+ */
+function resolveServantFaceAsset(basicServant, fullServant) {
+    const id = String((basicServant && basicServant.id) ?? (fullServant && fullServant.id) ?? '');
+    const extraAssets = (fullServant && fullServant.extraAssets) || {};
+    const normalFaces = extraAssets.faces || {};
+    let normalUrl = basicServant && typeof basicServant.face === 'string' ? basicServant.face : '';
+    if (!normalUrl) normalUrl = firstAssetUrl(normalFaces.ascension) || firstAssetUrl(normalFaces.costume);
+
+    const faceChange = extraAssets.facesChange || {};
+    const changedAscension = faceChange.ascension || {};
+    const normalAscension = normalFaces.ascension || {};
+    const normalStage = normalUrl
+        ? Object.keys(normalAscension).find(stage => normalAscension[stage] === normalUrl) || ''
+        : '';
+    let changedUrl = normalStage ? changedAscension[normalStage] || '' : '';
+    if (!changedUrl) changedUrl = firstAssetUrl(changedAscension) || firstAssetUrl(faceChange.costume);
+
+    const url = changedUrl || normalUrl;
+    if (!id || !url) return {url, localPath: '', fileName: '', changed: false};
+    const fileName = `f_${id}${changedUrl ? '_change' : ''}.png`;
+    return {url, localPath: `/images/servants/${fileName}`, fileName, changed: !!changedUrl};
+}
+
+function resolveServantNarrowFigureAsset(fullServant, formKey) {
+    const extraAssets = fullServant && fullServant.extraAssets;
+    if (!extraAssets) return null;
+    const normal = extraAssets.narrowFigure || {};
+    const change = extraAssets.narrowFigureChange || {};
+    let bucket = '';
+    let key = '';
+    if (typeof formKey === 'string' && formKey.startsWith('asc')) {
+        bucket = 'ascension';
+        key = String(Math.min(Number(formKey.slice(3)) + 1, 4));
+    } else if (typeof formKey === 'string' && formKey.startsWith('cos:')) {
+        bucket = 'costume';
+        key = formKey.slice(4);
+    } else {
+        return null;
+    }
+    const changedUrl = change[bucket] && change[bucket][key];
+    const normalUrl = normal[bucket] && normal[bucket][key];
+    const url = changedUrl || normalUrl;
+    return url ? {url, changed: !!changedUrl} : null;
+}
+
 /**
  * 构建单个从者的形态列表
  * @param {Object} basicServant - basic_servant.json 中的从者（带 costume 名称/id）
@@ -645,15 +728,10 @@ function buildServantForms(basicServant, fullServant, nowSeconds = Math.floor(Da
     const costumeCost = (ascensionAdd.overwriteCost && ascensionAdd.overwriteCost.costume) || {};
     const baseCost = Number((fullServant && fullServant.cost) ?? (basicServant && basicServant.cost) ?? 0);
     const servantId = (basicServant && basicServant.id) ?? (fullServant && fullServant.id);
-    const narrowFigure = (fullServant && fullServant.extraAssets && fullServant.extraAssets.narrowFigure) || {};
-    const narrowAscension = narrowFigure.ascension || {};
-    const narrowCostume = narrowFigure.costume || {};
-
-    const buildFormImage = (key) => {
+    const buildFormImage = (key, changed) => {
         if (!servantId) return undefined;
-        return `/images/servants/nf_${servantId}_${key.replace(':', '_')}.png`;
+        return `/images/servants/nf_${servantId}_${key.replace(':', '_')}${changed ? '_change' : ''}.png`;
     };
-    const hasNarrowFigure = (url) => typeof url === 'string' && url.length > 0;
 
     const forms = [];
 
@@ -671,10 +749,10 @@ function buildServantForms(basicServant, fullServant, nowSeconds = Math.floor(Da
         const traits = applyAttributeOverride([...new Set([...baseSet, ...extraTraits])], ascensionAttr[representative]);
         const cost = ascensionCost[representative] !== undefined ? Number(ascensionCost[representative]) : baseCost;
         const form = {k: `asc${representative}`, n: battleForm.name, c: cost, t: traits};
-        const imageUrl = narrowAscension[String(Math.min(Number(representative) + 1, 4))];
-        if (hasNarrowFigure(imageUrl)) {
-            form.img = buildFormImage(form.k);
-            form.remoteImg = imageUrl;
+        const imageAsset = resolveServantNarrowFigureAsset(fullServant, form.k);
+        if (imageAsset) {
+            form.img = buildFormImage(form.k, imageAsset.changed);
+            form.remoteImg = imageAsset.url;
         }
         forms.push(form);
     }
@@ -691,36 +769,36 @@ function buildServantForms(basicServant, fullServant, nowSeconds = Math.floor(Da
             : baseCost;
         const name = basicCostume && basicCostume.shortName ? basicCostume.shortName.trim() : '';
         const form = { k: `cos:${costumeKey}`, n: name || '灵衣', c: cost, t: traits };
-        if (hasNarrowFigure(narrowCostume[costumeKey])) {
-            form.img = buildFormImage(form.k);
-            form.remoteImg = narrowCostume[costumeKey];
+        const imageAsset = resolveServantNarrowFigureAsset(fullServant, form.k);
+        if (imageAsset) {
+            form.img = buildFormImage(form.k, imageAsset.changed);
+            form.remoteImg = imageAsset.url;
         }
         forms.push(form);
     }
 
-    // 特性与 Cost 完全相同的形态只保留一个（再临优先于灵衣）
-    const seen = new Set();
-    return forms.filter(form => {
+    // 特性与 Cost 完全相同的形态只保留一个（再临优先于灵衣）；
+    // 如果同组中有变化后立绘，则保留变化后的形态，确保界面实际显示变化后版本。
+    const bySignature = new Map();
+    for (const form of forms) {
         const signature = `${form.c}|${form.t.slice().sort().join(',')}`;
-        if (seen.has(signature)) return false;
-        seen.add(signature);
-        return true;
-    });
+        const current = bySignature.get(signature);
+        if (!current) {
+            bySignature.set(signature, form);
+            continue;
+        }
+        const currentChanged = typeof current.img === 'string' && current.img.includes('_change');
+        const formChanged = typeof form.img === 'string' && form.img.includes('_change');
+        if (formChanged && !currentChanged) bySignature.set(signature, form);
+    }
+    return [...bySignature.values()];
 }
 
 // 形态键 → nice 数据里的窄幅立绘 URL（asc0..3 对应 ascension 1..4；asc4 也取第 4 张，
 // 因为状态 3 与 4 共用最后一套形象）
 function resolveFormImageUrl(fullServant, formKey) {
-    const narrowFigure = fullServant && fullServant.extraAssets && fullServant.extraAssets.narrowFigure;
-    if (!narrowFigure) return null;
-    if (formKey.startsWith('asc')) {
-        const stage = Math.min(Number(formKey.slice(3)) + 1, 4);
-        return (narrowFigure.ascension || {})[String(stage)] || null;
-    }
-    if (formKey.startsWith('cos:')) {
-        return (narrowFigure.costume || {})[formKey.slice(4)] || null;
-    }
-    return null;
+    const asset = resolveServantNarrowFigureAsset(fullServant, formKey);
+    return asset ? asset.url : null;
 }
 
 // 从已解析的全量从者数据中提取 extraTraits
@@ -852,14 +930,16 @@ async function downloadAllServantImages(servants, fullServants) {
                 const servantDetail = fullServantMap.get(servant.id.toString());
                 try {
                     // 下载头像
-                    const filename = `f_${servant.id}.png`;
+                    const faceAsset = resolveServantFaceAsset(servant, servantDetail);
+                    const filename = faceAsset.fileName || `f_${servant.id}.png`;
                     const filepath = path.join(imageDir, filename);
+                    const faceUrl = faceAsset.url || servant.face;
 
                     try {
                         await fsp.access(filepath);
                         successCount++;
                     } catch {
-                        await downloadImage(servant.face, filepath);
+                        await downloadImage(faceUrl, filepath);
                         successCount++;
                     }
 
@@ -1215,6 +1295,10 @@ async function generateConsolidatedData(basicServants, extraTraits, fullServants
                 }
             }
 
+            const faceAsset = resolveServantFaceAsset(servant, detailData);
+            if (faceAsset.url) mergedServant.face = faceAsset.url;
+            if (faceAsset.localPath) mergedServant.faceLocal = faceAsset.localPath;
+
             // 3. 形态（再临/灵衣）的完整特性与 Cost，供优化器按形态计算
             const forms = buildServantForms(servant, detailData, nowSeconds);
             if (forms.length > 0) {
@@ -1476,6 +1560,11 @@ module.exports = {
     downloadAllData,
     startFullDataUpdater,
     buildServantForms,
+    resolveServantFaceAsset,
+    resolveServantNarrowFigureAsset,
+    downloadImage,
+    closeDownloadAgents,
+    buildConditionalHeaders,
     generateConsolidatedData,
     copyLatestToploginData,
     checkAndUpdateBasicServantJpData,
@@ -1491,3 +1580,19 @@ module.exports = {
     normalizeEquipImageLinks,
     replaceImageLinks
 };
+
+if (require.main === module) {
+    (async () => {
+        try {
+            console.log('开始手动数据同步...');
+            await downloadAllData();
+            await updateFullDataOnce();
+            console.log('手动数据同步完成');
+        } catch (err) {
+            console.error('手动数据同步失败:', err);
+            process.exitCode = 1;
+        } finally {
+            closeDownloadAgents();
+        }
+    })();
+}

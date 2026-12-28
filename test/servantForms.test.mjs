@@ -160,6 +160,119 @@ test('buildServantForms：形态立绘路径按形态键生成，缺失资源时
     assert.equal(byKey.get('asc2'), undefined);
 });
 
+test('buildServantForms：窄幅立绘优先使用 narrowFigureChange 并提供独立本地文件名', () => {
+    const forms = buildServantForms(
+        basic({id: 403800}),
+        full({
+            id: 403800,
+            ascensionAdd: {
+                individuality: {ascension: {'1': [{name: 'traitA'}], '2': [{name: 'traitB'}], '3': [{name: 'traitC'}]}}
+            },
+            extraAssets: {
+                narrowFigure: {
+                    ascension: {'1': 'https://x/nf1.png', '2': 'https://x/nf2.png', '4': 'https://x/nf4.png'},
+                    costume: {}
+                },
+                narrowFigureChange: {
+                    ascension: {'2': 'https://x/nf2d.png'},
+                    costume: {}
+                }
+            }
+        })
+    );
+    const byKey = new Map(forms.map(form => [form.k, form]));
+    assert.equal(byKey.get('asc0').img, '/images/servants/nf_403800_asc0.png');
+    assert.equal(byKey.get('asc0').remoteImg, 'https://x/nf1.png');
+    assert.equal(byKey.get('asc1').img, '/images/servants/nf_403800_asc1_change.png');
+    assert.equal(byKey.get('asc1').remoteImg, 'https://x/nf2d.png');
+    assert.equal(byKey.get('asc3').img, '/images/servants/nf_403800_asc3.png');
+    assert.equal(byKey.get('asc3').remoteImg, 'https://x/nf4.png');
+
+    assert.deepEqual(downloader.resolveServantNarrowFigureAsset({
+        extraAssets: {
+            narrowFigure: {ascension: {}, costume: {'800190': 'https://x/c.png'}},
+            narrowFigureChange: {ascension: {}, costume: {'800190': 'https://x/cd.png'}}
+        }
+    }, 'cos:800190'), {url: 'https://x/cd.png', changed: true});
+});
+
+test('buildServantForms：同特性同 Cost 时优先保留带变化后立绘的形态', () => {
+    const forms = buildServantForms(
+        basic({id: 403800}),
+        full({
+            id: 403800,
+            extraAssets: {
+                narrowFigure: {
+                    ascension: {'1': 'https://x/nf1.png', '2': 'https://x/nf2.png'},
+                    costume: {}
+                },
+                narrowFigureChange: {
+                    ascension: {'2': 'https://x/nf2d.png'},
+                    costume: {}
+                }
+            }
+        })
+    );
+    assert.equal(forms.length, 1);
+    assert.equal(forms[0].k, 'asc1');
+    assert.equal(forms[0].img, '/images/servants/nf_403800_asc1_change.png');
+    assert.equal(forms[0].remoteImg, 'https://x/nf2d.png');
+});
+
+test('resolveServantFaceAsset：有 facesChange 时使用变化后头像', () => {
+    const changed = downloader.resolveServantFaceAsset(
+        {id: 403800, face: 'https://x/f1.png'},
+        {
+            id: 403800,
+            extraAssets: {
+                faces: {ascension: {'1': 'https://x/f1.png', '2': 'https://x/f2.png'}, costume: {}},
+                facesChange: {ascension: {'2': 'https://x/f2d.png'}, costume: {}}
+            }
+        }
+    );
+    assert.deepEqual(changed, {
+        url: 'https://x/f2d.png',
+        localPath: '/images/servants/f_403800_change.png',
+        fileName: 'f_403800_change.png',
+        changed: true
+    });
+
+    const stageMatched = downloader.resolveServantFaceAsset(
+        {id: 1, face: 'https://x/f1.png'},
+        {
+            id: 1,
+            extraAssets: {
+                faces: {ascension: {'1': 'https://x/f1.png', '2': 'https://x/f2.png'}, costume: {}},
+                facesChange: {ascension: {'1': 'https://x/f1d.png', '2': 'https://x/f2d.png'}, costume: {}}
+            }
+        }
+    );
+    assert.equal(stageMatched.url, 'https://x/f1d.png');
+
+    const costumeOnly = downloader.resolveServantFaceAsset(
+        {id: 2, face: 'https://x/f1.png'},
+        {
+            id: 2,
+            extraAssets: {
+                faces: {ascension: {'1': 'https://x/f1.png'}, costume: {}},
+                facesChange: {ascension: {}, costume: {'100': 'https://x/fc.png'}}
+            }
+        }
+    );
+    assert.equal(costumeOnly.url, 'https://x/fc.png');
+
+    const normal = downloader.resolveServantFaceAsset(
+        {id: 3, face: 'https://x/f.png'},
+        {id: 3, extraAssets: {faces: {ascension: {'1': 'https://x/f.png'}, costume: {}}, facesChange: {}}}
+    );
+    assert.deepEqual(normal, {
+        url: 'https://x/f.png',
+        localPath: '/images/servants/f_3.png',
+        fileName: 'f_3.png',
+        changed: false
+    });
+});
+
 test('getServantForms：有 forms 时直接返回，没有时兜底为单形态', () => {
     const withForms = { forms: [{ k: 'asc0', n: '第一阶段', c: 12, t: ['a'] }] };
     assert.equal(getServantForms(withForms), withForms.forms);

@@ -1588,7 +1588,7 @@ function showPage(page) {
         const hasTraitTooltip = traitTooltip.length > 0;
 
         // 构造本地图片路径
-        const localImagePath = `/images/servants/f_${servant.id}.png`;
+        const localImagePath = servant.faceLocal || `/images/servants/f_${servant.id}.png`;
 
         // 获取有效灵衣列表
         const validCostumes = getValidCostumes(servant);
@@ -2141,7 +2141,7 @@ function syncEventsDockTop() {
 window.refreshServantsData = refreshServantsData;
 
 // ==================== 本地配置（config.local.json） ====================
-let localConfigState = {topLoginDir: '', adbPath: '', initialSetupDone: false};
+let localConfigState = {topLoginDir: '', adbPath: '', proxyUrl: '', initialSetupDone: false};
 let localConfigLoaded = false;
 
 function setLocalConfigNotice(message, isError = false) {
@@ -2159,6 +2159,7 @@ async function loadLocalConfig(force = false) {
     localConfigState = {
         topLoginDir: typeof data.topLoginDir === 'string' ? data.topLoginDir : '',
         adbPath: typeof data.adbPath === 'string' ? data.adbPath : '',
+        proxyUrl: typeof data.proxyUrl === 'string' ? data.proxyUrl : '',
         initialSetupDone: data.initialSetupDone === true
     };
     localConfigLoaded = true;
@@ -2179,8 +2180,10 @@ async function openLocalConfigModal(options = {}) {
     }
     const topLoginInput = document.getElementById('local-config-toplogin');
     const adbInput = document.getElementById('local-config-adb');
+    const proxyInput = document.getElementById('local-config-proxy');
     if (topLoginInput) topLoginInput.value = config.topLoginDir || '';
     if (adbInput) adbInput.value = config.adbPath || '';
+    if (proxyInput) proxyInput.value = config.proxyUrl || '';
     if (options.notice) {
         setLocalConfigNotice(options.notice, true);
     } else if (!config.initialSetupDone) {
@@ -2223,6 +2226,7 @@ async function closeLocalConfigModal() {
                 localConfigState = {
                     topLoginDir: typeof data.topLoginDir === 'string' ? data.topLoginDir : localConfigState.topLoginDir,
                     adbPath: typeof data.adbPath === 'string' ? data.adbPath : localConfigState.adbPath,
+                    proxyUrl: typeof data.proxyUrl === 'string' ? data.proxyUrl : localConfigState.proxyUrl,
                     initialSetupDone: true
                 };
                 localConfigLoaded = true;
@@ -2237,20 +2241,23 @@ async function saveLocalConfig() {
     const saveButton = document.getElementById('local-config-save');
     const topLoginInput = document.getElementById('local-config-toplogin');
     const adbInput = document.getElementById('local-config-adb');
+    const proxyInput = document.getElementById('local-config-proxy');
     const topLoginDir = topLoginInput ? topLoginInput.value.trim() : '';
     const adbPath = adbInput ? adbInput.value.trim() : '';
+    const proxyUrl = proxyInput ? proxyInput.value.trim() : '';
     if (saveButton) saveButton.disabled = true;
     try {
         const response = await fetch('/api/local-config', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({topLoginDir, adbPath})
+            body: JSON.stringify({topLoginDir, adbPath, proxyUrl})
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.error || `保存失败（${response.status}）`);
         localConfigState = {
             topLoginDir: typeof data.topLoginDir === 'string' ? data.topLoginDir : topLoginDir,
             adbPath: typeof data.adbPath === 'string' ? data.adbPath : adbPath,
+            proxyUrl: typeof data.proxyUrl === 'string' ? data.proxyUrl : proxyUrl,
             initialSetupDone: true
         };
         localConfigLoaded = true;
