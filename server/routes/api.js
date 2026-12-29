@@ -1312,6 +1312,9 @@ router.get('/ces', async (req, res) => {
                     storageMaxLimitCount: own ? own.storageMaxLimitCount : 0,
                     inventoryLevel: own ? own.inventoryLevel : 0,
                     storageLevel: own ? own.storageLevel : 0,
+                    inventoryLimitBreakCounts: own ? own.inventoryLimitBreakCounts : [0, 0, 0, 0, 0],
+                    storageLimitBreakCounts: own ? own.storageLimitBreakCounts : [0, 0, 0, 0, 0],
+                    limitBreakCounts: own ? own.limitBreakCounts : [0, 0, 0, 0, 0],
                     charaGraphLocal: `/images/ces/cg_${id}.png`,
                     charaGraphCached: charaGraphIds.has(id),
                     effects: resolveCEEffectsServantNames(ce.effects, servantNames.map)

@@ -143,7 +143,8 @@ function extractEquipEntries(equipList, server) {
  * 才算「持有」（status='2'）。没有实例但存在图鉴合集记录（status 1 或 2）记为
  * 「已开图鉴」（status='1'）；否则为「未获得」（status='0'）。
  * 实例同时来自物品栏 userSvt 与灵基保管室 userSvtStorage；分别统计数量，并各自取
- * 突破数与等级的最大值；汇总字段保留两处合计/最大值供筛选与排序使用。
+ * 突破数与等级的最大值；同时记录每张礼装的突破阶段分布（下标为突破数 0-4），
+ * 汇总字段保留两处合计/最大值供筛选与排序使用。
  */
 function buildEquipOwnership(replaced) {
     const collected = new Map();
@@ -157,6 +158,8 @@ function buildEquipOwnership(replaced) {
                 storageMaxLimitCount: 0,
                 inventoryLevel: 0,
                 storageLevel: 0,
+                inventoryLimitBreakCounts: [0, 0, 0, 0, 0],
+                storageLimitBreakCounts: [0, 0, 0, 0, 0],
                 collectionStatus: '0'
             };
             collected.set(id, entry);
@@ -174,10 +177,12 @@ function buildEquipOwnership(replaced) {
             if (!id || id === 'undefined') continue;
             const entry = ensure(id);
             entry[`${prefix}Count`] += 1;
+            const limitCount = Math.min(4, Math.max(0, Math.floor(Number(item.limitCount) || 0)));
             entry[`${prefix}MaxLimitCount`] = Math.max(
                 entry[`${prefix}MaxLimitCount`],
-                Number(item.limitCount) || 0
+                limitCount
             );
+            entry[`${prefix}LimitBreakCounts`][limitCount] += 1;
             entry[`${prefix}Level`] = Math.max(entry[`${prefix}Level`], Number(item.lv) || 0);
         }
     }
@@ -200,6 +205,15 @@ function buildEquipOwnership(replaced) {
         const level = hasInstances
             ? Math.max(entry.inventoryLevel, entry.storageLevel)
             : 0;
+        const inventoryLimitBreakCounts = hasInstances
+            ? entry.inventoryLimitBreakCounts.slice()
+            : [0, 0, 0, 0, 0];
+        const storageLimitBreakCounts = hasInstances
+            ? entry.storageLimitBreakCounts.slice()
+            : [0, 0, 0, 0, 0];
+        const limitBreakCounts = inventoryLimitBreakCounts.map(
+            (count, stage) => count + storageLimitBreakCounts[stage]
+        );
         ownership.set(id, {
             status,
             ownedCount: hasInstances ? entry.inventoryCount + entry.storageCount : 0,
@@ -210,7 +224,10 @@ function buildEquipOwnership(replaced) {
             inventoryMaxLimitCount: hasInstances ? entry.inventoryMaxLimitCount : 0,
             storageMaxLimitCount: hasInstances ? entry.storageMaxLimitCount : 0,
             inventoryLevel: hasInstances ? entry.inventoryLevel : 0,
-            storageLevel: hasInstances ? entry.storageLevel : 0
+            storageLevel: hasInstances ? entry.storageLevel : 0,
+            inventoryLimitBreakCounts,
+            storageLimitBreakCounts,
+            limitBreakCounts
         });
     }
     return ownership;

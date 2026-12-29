@@ -216,7 +216,10 @@ test('buildEquipOwnership 以实例判定持有，并汇总背包、保管室与
         inventoryMaxLimitCount: 4,
         storageMaxLimitCount: 3,
         inventoryLevel: 80,
-        storageLevel: 60
+        storageLevel: 60,
+        inventoryLimitBreakCounts: [1, 0, 0, 0, 1],
+        storageLimitBreakCounts: [0, 0, 1, 1, 0],
+        limitBreakCounts: [1, 0, 1, 1, 1]
     });
     // 只有合集记录、没有实例（如已经用掉的经验卡）不再算持有，而是已开图鉴
     assert.deepEqual(ownership.get('2'), {
@@ -229,7 +232,10 @@ test('buildEquipOwnership 以实例判定持有，并汇总背包、保管室与
         inventoryMaxLimitCount: 0,
         storageMaxLimitCount: 0,
         inventoryLevel: 0,
-        storageLevel: 0
+        storageLevel: 0,
+        inventoryLimitBreakCounts: [0, 0, 0, 0, 0],
+        storageLimitBreakCounts: [0, 0, 0, 0, 0],
+        limitBreakCounts: [0, 0, 0, 0, 0]
     });
     // status=1 仅图鉴登记、未持有
     assert.deepEqual(ownership.get('3'), {
@@ -242,7 +248,10 @@ test('buildEquipOwnership 以实例判定持有，并汇总背包、保管室与
         inventoryMaxLimitCount: 0,
         storageMaxLimitCount: 0,
         inventoryLevel: 0,
-        storageLevel: 0
+        storageLevel: 0,
+        inventoryLimitBreakCounts: [0, 0, 0, 0, 0],
+        storageLimitBreakCounts: [0, 0, 0, 0, 0],
+        limitBreakCounts: [0, 0, 0, 0, 0]
     });
     // 只有实例、没有合集记录时仍视为拥有
     assert.deepEqual(ownership.get('9300010'), {
@@ -255,7 +264,10 @@ test('buildEquipOwnership 以实例判定持有，并汇总背包、保管室与
         inventoryMaxLimitCount: 2,
         storageMaxLimitCount: 0,
         inventoryLevel: 55,
-        storageLevel: 0
+        storageLevel: 0,
+        inventoryLimitBreakCounts: [0, 0, 1, 0, 0],
+        storageLimitBreakCounts: [0, 0, 0, 0, 0],
+        limitBreakCounts: [0, 0, 1, 0, 0]
     });
     // 仅图鉴收录（无实例）时属于已开图鉴，不输出突破/等级
     const collectionOnly = equipCatalog.buildEquipOwnership({
@@ -271,7 +283,10 @@ test('buildEquipOwnership 以实例判定持有，并汇总背包、保管室与
         inventoryMaxLimitCount: 0,
         storageMaxLimitCount: 0,
         inventoryLevel: 0,
-        storageLevel: 0
+        storageLevel: 0,
+        inventoryLimitBreakCounts: [0, 0, 0, 0, 0],
+        storageLimitBreakCounts: [0, 0, 0, 0, 0],
+        limitBreakCounts: [0, 0, 0, 0, 0]
     });
     assert.equal(ownership.has('missing'), false);
     assert.equal(equipCatalog.buildEquipOwnership({}).size, 0);

@@ -10,7 +10,11 @@ import {
     getCEEffectGroupLabel,
     getCEBondBonusText,
     getCEBondBonusTitle,
-    getCEMaxState
+    getCEMaxState,
+    getCELimitBreakState,
+    getCELimitBreakCounts,
+    getCELimitBreakBreakdownRows,
+    formatCELimitBreakBreakdown
 } from './modules/ceCodex.js';
 import { DEFAULT_PAGE_SIZE, renderPagination } from './modules/pagination.js';
 
@@ -83,6 +87,8 @@ let loadToken = 0;
 let stateRestored = false;
 let searchTimer = null;
 let ceDetailImageRequestId = 0;
+let limitBreakdownTooltip = null;
+let limitBreakdownTrigger = null;
 
 function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, ch => ({
@@ -92,6 +98,125 @@ function escapeHtml(value) {
         '"': '&quot;',
         "'": '&#39;'
     }[ch]));
+}
+
+function limitBreakStateLabel(state) {
+    if (!state.upgradable) return '不可升级';
+    if (state.lit >= state.stageCount) return '满破';
+    return state.lit > 0 ? `突破 ${state.lit}/${state.stageCount}` : '未突破';
+}
+
+function serializeLimitBreakRows(rows) {
+    return rows.map(row => `${row.lit}:${row.count}`).join(',');
+}
+
+function applyLimitBreakdownTrigger(el, rows) {
+    if (!Array.isArray(rows) || rows.length === 0) return false;
+    el.dataset.lbBreakdown = serializeLimitBreakRows(rows);
+    el.classList.add('lb-breakdown-trigger');
+    return true;
+}
+
+// 四角星由 CSS 绘制，这里只生成 4 个相连的图标节点
+function createLimitBreakStars(ce, limitCount, breakdownRows = null) {
+    const state = getCELimitBreakState(ce, limitCount);
+    const wrap = document.createElement('span');
+    const label = limitBreakStateLabel(state);
+    if (!state.upgradable) {
+        wrap.className = 'ce-limit-unupgradable';
+        wrap.textContent = label;
+        wrap.title = label;
+        return wrap;
+    }
+    const hasBreakdown = applyLimitBreakdownTrigger(wrap, breakdownRows);
+    wrap.className = hasBreakdown ? 'lb-stars lb-breakdown-trigger' : 'lb-stars';
+    if (!hasBreakdown) wrap.title = label;
+    wrap.setAttribute('role', 'img');
+    wrap.setAttribute('aria-label', label);
+    for (let i = 0; i < state.stageCount; i++) {
+        const star = document.createElement('span');
+        star.className = i < state.lit ? 'lb-star is-lit' : 'lb-star';
+        wrap.appendChild(star);
+    }
+    return wrap;
+}
+
+function buildLimitBreakdownTooltip(encoded) {
+    const fragment = document.createDocumentFragment();
+    const rows = String(encoded || '').split(',').map(part => {
+        const [litValue, countValue] = part.split(':');
+        return {
+            lit: Math.min(4, Math.max(0, Math.floor(Number(litValue) || 0))),
+            count: Math.max(0, Math.floor(Number(countValue) || 0))
+        };
+    }).filter(row => row.count > 0);
+    for (const row of rows) {
+        const line = document.createElement('div');
+        line.className = 'lb-breakdown-row';
+        const stars = document.createElement('span');
+        stars.className = 'lb-stars lb-breakdown-stars';
+        stars.setAttribute('aria-hidden', 'true');
+        for (let i = 0; i < 4; i++) {
+            const star = document.createElement('span');
+            star.className = i < row.lit ? 'lb-star is-lit' : 'lb-star';
+            stars.appendChild(star);
+        }
+        const multiplier = document.createElement('span');
+        multiplier.className = 'lb-breakdown-multiplier';
+        multiplier.textContent = `x${row.count}`;
+        line.append(stars, multiplier);
+        fragment.appendChild(line);
+    }
+    return fragment;
+}
+
+function ensureLimitBreakdownTooltip() {
+    if (limitBreakdownTooltip) return limitBreakdownTooltip;
+    const tooltip = document.createElement('div');
+    tooltip.className = 'lb-breakdown-tooltip';
+    tooltip.setAttribute('role', 'tooltip');
+    tooltip.hidden = true;
+    document.body.appendChild(tooltip);
+    limitBreakdownTooltip = tooltip;
+    return tooltip;
+}
+
+function positionLimitBreakdownTooltip() {
+    if (!limitBreakdownTooltip || !limitBreakdownTrigger || limitBreakdownTooltip.hidden) return;
+    const rect = limitBreakdownTrigger.getBoundingClientRect();
+    const tipRect = limitBreakdownTooltip.getBoundingClientRect();
+    const margin = 8;
+    const gap = 6;
+    let left = rect.left + rect.width / 2 - tipRect.width / 2;
+    left = Math.min(Math.max(left, margin), window.innerWidth - tipRect.width - margin);
+    let top = rect.bottom + gap;
+    if (top + tipRect.height > window.innerHeight - margin) {
+        top = rect.top - tipRect.height - gap;
+    }
+    top = Math.max(margin, top);
+    limitBreakdownTooltip.style.left = `${Math.round(left)}px`;
+    limitBreakdownTooltip.style.top = `${Math.round(top)}px`;
+}
+
+function showLimitBreakdownTooltip(trigger) {
+    const encoded = trigger && trigger.dataset ? trigger.dataset.lbBreakdown : '';
+    if (!encoded) return;
+    const tooltip = ensureLimitBreakdownTooltip();
+    tooltip.replaceChildren(buildLimitBreakdownTooltip(encoded));
+    tooltip.hidden = false;
+    limitBreakdownTrigger = trigger;
+    positionLimitBreakdownTooltip();
+}
+
+function hideLimitBreakdownTooltip() {
+    if (!limitBreakdownTooltip) return;
+    limitBreakdownTooltip.hidden = true;
+    limitBreakdownTrigger = null;
+}
+
+function findLimitBreakdownTrigger(target) {
+    if (!(target instanceof Element)) return null;
+    return target.closest('[data-lb-breakdown]');
 }
 
 function saveCEState() {
@@ -202,7 +327,6 @@ function formatOwnershipDetail(ce) {
     if (status === '1') return '已开图鉴（未持有）';
     if (status !== '2') return '未获得';
     const count = Number(ce.ownedCount) || 0;
-    const limit = Number(ce.maxLimitCount) || 0;
     const level = Number(ce.level) || 0;
     const parts = [count > 0 ? `持有 ${count} 张` : '已持有（图鉴收录）'];
     const inventoryCount = Number(ce.inventoryCount) || 0;
@@ -210,7 +334,6 @@ function formatOwnershipDetail(ce) {
     if (inventoryCount > 0 || storageCount > 0) {
         parts.push(`物品栏 ${inventoryCount} 张 / 保管室 ${storageCount} 张`);
     }
-    parts.push(getCEMaxState(ce, limit, level).limitMax ? '满破' : `最高突破 ${limit}`);
     if (level > 0) parts.push(`Lv.${level}`);
     return parts.join(' · ');
 }
@@ -294,19 +417,36 @@ function buildEffectGroupsHTML(ce) {
 
 function buildDetailInfoHTML(ce) {
     const rows = [
-        ['No.', ce.collectionNo],
-        ['ID', ce.id],
-        ['稀有度', starsText(ce.rarity)],
-        ['Cost', ce.cost],
-        ['类别', getCECategoryLabel(ce)],
-        ['等级上限', ce.lvMax],
-        ['满级 ATK / HP', `${ce.atkMax} / ${ce.hpMax}`],
-        ['持有', formatOwnershipDetail(ce)],
-        ...(ce.bondBonus ? [['羁绊加成', getCEBondBonusTitle(ce)]] : [])
+        ['No.', escapeHtml(ce.collectionNo)],
+        ['ID', escapeHtml(ce.id)],
+        ['稀有度', escapeHtml(starsText(ce.rarity))],
+        ['Cost', escapeHtml(ce.cost)],
+        ['类别', escapeHtml(getCECategoryLabel(ce))],
+        ['等级上限', escapeHtml(ce.lvMax)],
+        ['满级 ATK / HP', escapeHtml(`${ce.atkMax} / ${ce.hpMax}`)],
+        ['持有', escapeHtml(formatOwnershipDetail(ce)), true]
     ];
-    const metaHtml = rows.map(([label, value]) =>
-        `<div class="ce-detail-meta-row"><span class="ce-detail-label">${escapeHtml(label)}</span>` +
-        `<span>${escapeHtml(value)}</span></div>`
+    const inventoryCount = Number(ce.inventoryCount) || 0;
+    const storageCount = Number(ce.storageCount) || 0;
+    const totalCount = Math.max(Number(ce.ownedCount) || 0, inventoryCount + storageCount);
+    const hasOwnedCopies = String(ce.status || '0') === '2' && totalCount > 0;
+    if (hasOwnedCopies) {
+        const breakdownRows = totalCount > 1
+            ? getCELimitBreakBreakdownRows(getCELimitBreakCounts(ce, 'total'))
+            : [];
+        rows.push([
+            '满破状态',
+            createLimitBreakStars(ce, ce.maxLimitCount, breakdownRows).outerHTML,
+            true
+        ]);
+    }
+    if (ce.bondBonus) {
+        rows.push(['羁绊加成', escapeHtml(getCEBondBonusTitle(ce))]);
+    }
+    const metaHtml = rows.map(([label, valueHtml, wide]) =>
+        `<div class="ce-detail-meta-row${wide ? ' ce-detail-meta-row-wide' : ''}">` +
+        `<span class="ce-detail-label">${escapeHtml(label)}</span>` +
+        `<span>${valueHtml}</span></div>`
     ).join('');
     return `<div class="ce-detail-meta">${metaHtml}</div>` +
         `<div class="ce-detail-effects">${buildEffectGroupsHTML(ce)}</div>`;
@@ -328,6 +468,7 @@ function setCEDetailImageSource(src, fallbackSources, requestId) {
 }
 
 function openCEDetail(id) {
+    hideLimitBreakdownTooltip();
     const ce = allCEs.find(item => String(item.id) === String(id));
     if (!ce || !ceDetailModal) return;
     if (ceDetailTitle) ceDetailTitle.textContent = ce.name;
@@ -424,7 +565,7 @@ function updateCESummary() {
     ceFilterSummary.textContent = `当前显示: ${conditions.length > 0 ? conditions.join('，') : '全部概念礼装'}`;
 }
 
-function buildOwnershipStatusCell(ce, locationCount, value, kind) {
+function buildOwnershipStatusCell(ce, locationCount, value, kind, limitCounts = null) {
     const cell = document.createElement('td');
     cell.className = 'ce-ownership-cell';
     if (String(ce.status || '0') !== '2' || locationCount <= 0) {
@@ -432,10 +573,11 @@ function buildOwnershipStatusCell(ce, locationCount, value, kind) {
         return cell;
     }
     if (kind === 'limit') {
-        const limit = Number(value) || 0;
-        const limitMax = getCEMaxState(ce, limit, 0).limitMax;
-        cell.textContent = limitMax ? '满破' : `突破 ${limit}`;
-        if (limitMax) cell.classList.add('ce-owned-limit-max');
+        const breakdownRows = locationCount > 1
+            ? getCELimitBreakBreakdownRows(limitCounts)
+            : [];
+        cell.classList.add('ce-ownership-limit-cell');
+        cell.appendChild(createLimitBreakStars(ce, value, breakdownRows));
         return cell;
     }
     const level = Number(value) || 0;
@@ -448,7 +590,7 @@ function buildOwnershipStatusCell(ce, locationCount, value, kind) {
     return cell;
 }
 
-function buildOwnershipCountCell(ce, count, kind) {
+function buildOwnershipCountCell(ce, count, kind, limitCounts = null) {
     const cell = document.createElement('td');
     cell.className = 'ce-ownership-cell';
     const status = String(ce.status || '0');
@@ -466,7 +608,18 @@ function buildOwnershipCountCell(ce, count, kind) {
     }
     const numericCount = Number(count) || 0;
     cell.textContent = String(numericCount);
-    if (kind === 'total') {
+    let hasBreakdown = false;
+    if (numericCount > 1 && getCELimitBreakState(ce, 0).upgradable) {
+        hasBreakdown = applyLimitBreakdownTrigger(
+            cell,
+            getCELimitBreakBreakdownRows(limitCounts)
+        );
+    }
+    if (!hasBreakdown && numericCount > 1) {
+        const fallbackTitle = formatCELimitBreakBreakdown(ce, limitCounts);
+        if (fallbackTitle) cell.title = fallbackTitle;
+    }
+    if (!hasBreakdown && !cell.title && kind === 'total') {
         const inventoryCount = Number(ce.inventoryCount) || 0;
         const storageCount = Number(ce.storageCount) || 0;
         cell.title = `总持有 ${numericCount} 张：物品栏 ${inventoryCount} 张 / 保管室 ${storageCount} 张`;
@@ -482,25 +635,28 @@ function buildOwnershipCells(ce) {
             kind: 'inventory',
             count: owned ? Number(ce.inventoryCount) || 0 : 0,
             limit: ce.inventoryMaxLimitCount,
-            level: ce.inventoryLevel
+            level: ce.inventoryLevel,
+            limitCounts: getCELimitBreakCounts(ce, 'inventory')
         },
         {
             kind: 'storage',
             count: owned ? Number(ce.storageCount) || 0 : 0,
             limit: ce.storageMaxLimitCount,
-            level: ce.storageLevel
+            level: ce.storageLevel,
+            limitCounts: getCELimitBreakCounts(ce, 'storage')
         },
         {
             kind: 'total',
             count: owned ? Number(ce.ownedCount) || 0 : 0,
             limit: ce.maxLimitCount,
-            level: ce.level
+            level: ce.level,
+            limitCounts: getCELimitBreakCounts(ce, 'total')
         }
     ];
     for (const group of groups) {
-        cells.push(buildOwnershipStatusCell(ce, group.count, group.limit, 'limit'));
+        cells.push(buildOwnershipStatusCell(ce, group.count, group.limit, 'limit', group.limitCounts));
         cells.push(buildOwnershipStatusCell(ce, group.count, group.level, 'level'));
-        cells.push(buildOwnershipCountCell(ce, group.count, group.kind));
+        cells.push(buildOwnershipCountCell(ce, group.count, group.kind, group.limitCounts));
     }
     return cells;
 }
@@ -529,6 +685,7 @@ function buildCEStatCell(base, max) {
 
 function renderCETable() {
     if (!ceList) return;
+    hideLimitBreakdownTooltip();
     if (ceLoading) ceLoading.style.display = 'none';
     if (filteredCEs.length === 0) {
         ceList.innerHTML = '<p class="no-data">没有匹配的概念礼装</p>';
@@ -890,6 +1047,20 @@ function bindCEEvents() {
         });
     }
     window.addEventListener('pagehide', saveCEState);
+    document.addEventListener('mouseover', event => {
+        const trigger = findLimitBreakdownTrigger(event.target);
+        if (trigger && trigger !== limitBreakdownTrigger) {
+            showLimitBreakdownTooltip(trigger);
+        }
+    });
+    document.addEventListener('mouseout', event => {
+        if (!limitBreakdownTrigger) return;
+        const related = event.relatedTarget;
+        if (related instanceof Node && limitBreakdownTrigger.contains(related)) return;
+        hideLimitBreakdownTooltip();
+    });
+    window.addEventListener('scroll', hideLimitBreakdownTooltip, true);
+    window.addEventListener('resize', hideLimitBreakdownTooltip);
     renderCategoryOptions();
 }
 

@@ -65,6 +65,54 @@ export function getCEMaxState(ce, limitCount, level) {
     };
 }
 
+// 展示用：可升级礼装按 0-4 个突破阶段显示；没有满破阶段的礼装（lvMax <= 1）标记为不可升级
+export const CE_LIMIT_BREAK_STAGE_COUNT = 4;
+
+export function getCELimitBreakState(ce, limitCount) {
+    const {upgradable} = getCEMaxState(ce, limitCount, 0);
+    if (!upgradable) {
+        return {upgradable: false, lit: 0, stageCount: CE_LIMIT_BREAK_STAGE_COUNT};
+    }
+    const lit = Math.min(CE_LIMIT_BREAK_STAGE_COUNT, Math.max(0, Math.floor(Number(limitCount) || 0)));
+    return {upgradable: true, lit, stageCount: CE_LIMIT_BREAK_STAGE_COUNT};
+}
+
+const CE_LIMIT_BREAK_COUNT_FIELDS = {
+    inventory: 'inventoryLimitBreakCounts',
+    storage: 'storageLimitBreakCounts',
+    total: 'limitBreakCounts'
+};
+
+// 各张礼装的突破阶段分布，数组下标即点亮的四角星数量（0-4）；旧数据缺少分布时返回 null
+export function getCELimitBreakCounts(ce, location = 'total') {
+    const field = CE_LIMIT_BREAK_COUNT_FIELDS[location] || CE_LIMIT_BREAK_COUNT_FIELDS.total;
+    const raw = ce && ce[field];
+    if (!Array.isArray(raw)) return null;
+    return Array.from({length: CE_LIMIT_BREAK_STAGE_COUNT + 1}, (_, stage) => {
+        const value = Number(raw[stage]);
+        return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+    });
+}
+
+// 悬停明细：每行一种突破阶段，按阶段从高到低排列，lit 即该张礼装点亮的四角星数量
+export function getCELimitBreakBreakdownRows(counts) {
+    if (!Array.isArray(counts)) return [];
+    const rows = [];
+    for (let stage = CE_LIMIT_BREAK_STAGE_COUNT; stage >= 0; stage--) {
+        const count = Math.max(0, Math.floor(Number(counts[stage]) || 0));
+        if (count > 0) rows.push({lit: stage, count});
+    }
+    return rows;
+}
+
+// 文本形式：每行一种突破阶段，按阶段从高到低排列，如 "4亮x2\n2亮x1"
+export function formatCELimitBreakBreakdown(ce, counts) {
+    if (!getCELimitBreakState(ce, 0).upgradable) return '不可升级';
+    return getCELimitBreakBreakdownRows(counts)
+        .map(row => `${row.lit}亮x${row.count}`)
+        .join('\n');
+}
+
 export function getCEPrimaryEffects(ce) {
     const effects = Array.isArray(ce && ce.effects) ? ce.effects : [];
     if (effects.length === 0) return [];

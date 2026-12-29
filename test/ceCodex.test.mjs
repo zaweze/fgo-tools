@@ -11,6 +11,10 @@ import {
     getCEBondBonusText,
     getCEBondBonusTitle,
     getCEMaxState,
+    getCELimitBreakState,
+    getCELimitBreakCounts,
+    getCELimitBreakBreakdownRows,
+    formatCELimitBreakBreakdown,
     getCESearchText,
     getCESortValue,
     prepareCEs,
@@ -127,6 +131,45 @@ test('getCEMaxState 可升级礼装按满破/满级判断，不可升级礼装�
         limitMax: false,
         levelMax: false
     });
+});
+
+test('getCELimitBreakState 按展示口径给出 0-4 个点亮阶段，不可升级礼装单独标记', () => {
+    const ce = makeCE({lvMax: 100});
+    assert.deepEqual(getCELimitBreakState(ce, 0), {upgradable: true, lit: 0, stageCount: 4});
+    assert.deepEqual(getCELimitBreakState(ce, 1), {upgradable: true, lit: 1, stageCount: 4});
+    assert.deepEqual(getCELimitBreakState(ce, 3), {upgradable: true, lit: 3, stageCount: 4});
+    assert.deepEqual(getCELimitBreakState(ce, 4), {upgradable: true, lit: 4, stageCount: 4});
+    assert.deepEqual(getCELimitBreakState(ce, 9), {upgradable: true, lit: 4, stageCount: 4});
+    assert.deepEqual(getCELimitBreakState(ce, -1), {upgradable: true, lit: 0, stageCount: 4});
+    // lvMax=1 的经验卡、活动奖励礼装没有满破阶段，不显示 4 个图标
+    assert.deepEqual(getCELimitBreakState({...ce, lvMax: 1}, 4), {upgradable: false, lit: 0, stageCount: 4});
+    assert.deepEqual(getCELimitBreakState({...ce, lvMax: 0}, 0), {upgradable: false, lit: 0, stageCount: 4});
+});
+
+test('getCELimitBreakCounts 与 formatCELimitBreakBreakdown 按各张突破阶段生成悬停明细', () => {
+    const ce = makeCE({
+        lvMax: 100,
+        inventoryLimitBreakCounts: [1, 1, 1, 0, 2],
+        storageLimitBreakCounts: [1, 0, 0, 0, 0],
+        limitBreakCounts: [2, 1, 1, 0, 2]
+    });
+    assert.deepEqual(getCELimitBreakCounts(ce, 'inventory'), [1, 1, 1, 0, 2]);
+    assert.deepEqual(getCELimitBreakCounts(ce, 'storage'), [1, 0, 0, 0, 0]);
+    assert.deepEqual(getCELimitBreakCounts(ce, 'total'), [2, 1, 1, 0, 2]);
+    assert.equal(getCELimitBreakCounts(makeCE(), 'total'), null);
+    assert.deepEqual(getCELimitBreakBreakdownRows([2, 1, 1, 0, 2]), [
+        {lit: 4, count: 2},
+        {lit: 2, count: 1},
+        {lit: 1, count: 1},
+        {lit: 0, count: 2}
+    ]);
+    assert.deepEqual(getCELimitBreakBreakdownRows(null), []);
+    assert.equal(formatCELimitBreakBreakdown(ce, [2, 1, 1, 0, 2]), '4亮x2\n2亮x1\n1亮x1\n0亮x2');
+    assert.equal(formatCELimitBreakBreakdown(ce, [1, 1, 1, 0, 2]), '4亮x2\n2亮x1\n1亮x1\n0亮x1');
+    assert.equal(formatCELimitBreakBreakdown(ce, [0, 0, 0, 0, 0]), '');
+    assert.equal(formatCELimitBreakBreakdown(ce, null), '');
+    // 没有满破阶段的礼装不按各张突破阶段展示
+    assert.equal(formatCELimitBreakBreakdown(makeCE({lvMax: 1}), [5, 0, 0, 0, 0]), '不可升级');
 });
 
 test('不可升级礼装按满破/满级处理，参与满破筛选与排序', () => {
