@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node server/server.js",
     "dev": "nodemon server/server.js",
+    "postinstall": "node scripts/patch-http-mitm-proxy.mjs",
     "test": "node --test \"test/**/*.test.mjs\"",
     "build-info": "node scripts/build-info.mjs",
     "build:server": "node scripts/build-server.mjs",
